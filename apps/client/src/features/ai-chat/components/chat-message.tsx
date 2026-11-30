@@ -9,6 +9,7 @@ import {
   IconDatabaseSearch,
   IconChevronRight,
   IconExternalLink,
+  IconLayoutSidebarRight,
   IconPencil,
 } from "@tabler/icons-react";
 import { AiMarkdown } from "@/features/ai/components/ai-markdown";
@@ -91,7 +92,19 @@ type Props = {
   editDisabled?: boolean;
   onEditingChange?: (editing: boolean) => void;
   onOpenCitation?: OpenCitationHandler;
+  onPreviewCitation?: PreviewCitationHandler;
 };
+
+export type CitationPreview = {
+  sourcePageId: string;
+  title: string;
+  href: string;
+};
+
+export type PreviewCitationHandler = (
+  citation: CitationPreview,
+  trigger: HTMLAnchorElement,
+) => void;
 
 export type OpenCitationHandler = (
   sourcePageId: string,
@@ -111,6 +124,7 @@ export default function ChatMessage({
   editDisabled = false,
   onEditingChange,
   onOpenCitation,
+  onPreviewCitation,
 }: Props) {
   const navigate = useNavigate();
   const { t } = useTranslation();
@@ -324,6 +338,7 @@ export default function ChatMessage({
               answerMode={qaMetadata.answerMode}
               retrievalQuery={qaMetadata.retrievalQuery}
               onOpenCitation={onOpenCitation}
+              onPreviewCitation={onPreviewCitation}
             />
           )}
       </div>
@@ -340,6 +355,7 @@ function KnowledgeEvidence({
   answerMode,
   retrievalQuery,
   onOpenCitation,
+  onPreviewCitation,
 }: {
   answer: string;
   question: string;
@@ -349,6 +365,7 @@ function KnowledgeEvidence({
   answerMode?: "knowledge" | "no_match" | "general";
   retrievalQuery?: string;
   onOpenCitation?: OpenCitationHandler;
+  onPreviewCitation?: PreviewCitationHandler;
 }) {
   const { t } = useTranslation();
   const evidenceBySourceId = new Map(
@@ -392,20 +409,75 @@ function KnowledgeEvidence({
           <div className={classes.citationSources}>
             {citations.map((source) => {
               const evidence = evidenceBySourceId.get(source.sourcePageId);
-              const quote = pickCitationQuote(
-                evidence?.excerpts.map((excerpt) => excerpt.text) ?? [],
-                answer,
-                question,
-              );
+              const excerpts = evidence?.excerpts.map(({ text }) => text) ?? [];
+              const quote = pickCitationQuote(excerpts, answer, question);
+              const href = quote
+                ? buildCitationHref(source.url, quote)
+                : source.url;
+              if (onPreviewCitation) {
+                const lead =
+                  excerpts.find((text) => quote && text.includes(quote)) ??
+                  excerpts[0];
+                return (
+                  <a
+                    key={source.sourcePageId}
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={classes.citationPreviewLink}
+                    aria-label={t("Preview source: {{title}}", {
+                      title: source.title,
+                    })}
+                    onClick={(event) => {
+                      if (
+                        event.button !== 0 ||
+                        event.ctrlKey ||
+                        event.metaKey ||
+                        event.shiftKey ||
+                        event.altKey
+                      )
+                        return;
+                      event.preventDefault();
+                      onPreviewCitation(
+                        {
+                          sourcePageId: source.sourcePageId,
+                          title: source.title,
+                          href,
+                        },
+                        event.currentTarget,
+                      );
+                    }}
+                  >
+                    <IconFile
+                      size={16}
+                      aria-hidden="true"
+                      className={classes.citationPreviewIcon}
+                    />
+                    <span className={classes.citationPreviewCopy}>
+                      <span className={classes.citationPreviewTitle}>
+                        {source.title}
+                      </span>
+                      {lead && (
+                        <span className={classes.citationPreviewExcerpt}>
+                          {lead}
+                        </span>
+                      )}
+                    </span>
+                    <IconLayoutSidebarRight
+                      size={16}
+                      aria-hidden="true"
+                      className={classes.citationPreviewIcon}
+                    />
+                  </a>
+                );
+              }
               return (
                 <div
                   key={source.sourcePageId}
                   className={classes.citationSource}
                 >
                   <a
-                    href={
-                      quote ? buildCitationHref(source.url, quote) : source.url
-                    }
+                    href={href}
                     target="_blank"
                     rel="noopener noreferrer"
                     className={classes.citationSourceLink}

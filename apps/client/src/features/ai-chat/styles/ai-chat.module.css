@@ -14,6 +14,78 @@
   width: 100%;
 }
 
+.citationLayout {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+
+.citationLayout > .main {
+  min-width: 0;
+}
+
+.citationPanel {
+  display: flex;
+  flex: 0 0 clamp(340px, 44%, 640px);
+  flex-direction: column;
+  min-width: 0;
+  height: calc(100vh - 45px - 2 * var(--mantine-spacing-md));
+  border-inline-start: 1px solid var(--mantine-color-default-border);
+  background: var(--mantine-color-body);
+}
+
+.citationPanelHeader {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+  border-bottom: 1px solid var(--mantine-color-default-border);
+  font-weight: 600;
+  font-size: var(--mantine-font-size-sm);
+}
+
+.citationPanelBody {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+}
+
+.citationDrawer {
+  display: flex;
+  flex-direction: column;
+}
+
+.citationDocument {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.citationOriginalLink {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+  color: var(--mantine-primary-color-light-color);
+  font-size: var(--mantine-font-size-xs);
+  text-underline-offset: 3px;
+}
+
+.citationFrame {
+  display: block;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  border: 0;
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+
 .knowledgeScopeBar {
   display: flex;
   align-items: center;
@@ -190,4 +262,3 @@
   margin-bottom: var(--mantine-spacing-xl);
   padding: 6px 0;
 }
-

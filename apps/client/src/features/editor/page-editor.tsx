@@ -104,6 +104,61 @@ interface PageEditorProps {
   canComment?: boolean;
 }
 
+function useCitationScroll(
+  editor: Editor | null,
+  citationParam: string | null,
+) {
+  useEffect(() => {
+    const quote = readCitationQuote(citationParam);
+    if (!editor || !quote) return;
+    let attempts = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    let stopFollowing = () => {};
+    const tryScroll = () => {
+      if (editor.isDestroyed) return;
+      const range = findCitationRange(editor.state.doc, quote);
+      if (range) {
+        stopFollowing = scrollToCitation(editor.view, range);
+      } else if (attempts++ < 10) {
+        timer = setTimeout(tryScroll, 300);
+      }
+    };
+    tryScroll();
+    return () => {
+      clearTimeout(timer);
+      stopFollowing();
+    };
+  }, [editor, citationParam]);
+}
+
+export function PageSnapshot({
+  content,
+  pageId,
+  citationParam = null,
+}: {
+  content: PageEditorProps["content"];
+  pageId?: string;
+  citationParam?: string | null;
+}) {
+  const { t } = useTranslation();
+  const [editor, setEditor] = useState<Editor | null>(null);
+  useCitationScroll(editor, citationParam);
+
+  return (
+    <EditorProvider
+      editable={false}
+      immediatelyRender={true}
+      extensions={mainExtensions}
+      content={content}
+      editorProps={{ attributes: { "aria-label": t("Page content") } }}
+      onCreate={({ editor }) => {
+        if (pageId) Object.assign(editor.storage, { pageId });
+        if (citationParam) setEditor(editor);
+      }}
+    />
+  );
+}
+
 export default function PageEditor({
   pageId,
   editable,
@@ -459,42 +514,12 @@ export default function PageEditor({
     }
   }, [yjsConnectionStatus, isSynced]);
 
-  useEffect(() => {
-    const quote = readCitationQuote(citationParam);
-    if (!editor || showStatic || !quote) return;
-    let attempts = 0;
-    let timer: ReturnType<typeof setTimeout>;
-    let stopFollowing = () => {};
-    const tryScroll = () => {
-      if (editor.isDestroyed) return;
-      const range = findCitationRange(editor.state.doc, quote);
-      if (range) {
-        stopFollowing = scrollToCitation(editor.view, range);
-      } else if (attempts++ < 10) {
-        timer = setTimeout(tryScroll, 300);
-      }
-    };
-    tryScroll();
-    return () => {
-      clearTimeout(timer);
-      stopFollowing();
-    };
-  }, [editor, showStatic, citationParam]);
+  useCitationScroll(showStatic ? null : editor, citationParam);
 
   return (
     <TransclusionLookupProvider>
       {showStatic ? (
-        <EditorProvider
-          editable={false}
-          immediatelyRender={true}
-          extensions={mainExtensions}
-          content={content}
-          editorProps={{
-            attributes: {
-              "aria-label": t("Page content"),
-            },
-          }}
-        />
+        <PageSnapshot content={content} />
       ) : (
         <div className="editor-container" style={{ position: "relative" }}>
           <div ref={menuContainerRef}>

@@ -9,7 +9,10 @@ import type {
   AiChatToolCall,
   AiQaProgressStage,
 } from "../types/ai-chat.types";
-import ChatMessage, { type OpenCitationHandler } from "./chat-message";
+import ChatMessage, {
+  type OpenCitationHandler,
+  type PreviewCitationHandler,
+} from "./chat-message";
 import classes from "../styles/ai-chat.module.css";
 
 function ChatMessageErrorFallback() {
@@ -32,6 +35,7 @@ type Props = {
   onEditMessage?: (messageId: string, content: string) => void;
   onEditingStateChange?: (editing: boolean) => void;
   onOpenCitation?: OpenCitationHandler;
+  onPreviewCitation?: PreviewCitationHandler;
 };
 
 function precedingQuestion(messages: AiChatMessage[], index: number) {
@@ -55,6 +59,7 @@ export default function ChatMessageList({
   onEditMessage,
   onEditingStateChange,
   onOpenCitation,
+  onPreviewCitation,
 }: Props) {
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -221,6 +226,7 @@ export default function ChatMessageList({
                 handleEditingChange(msg.id, editing)
               }
               onOpenCitation={onOpenCitation}
+              onPreviewCitation={onPreviewCitation}
             />
           </ErrorBoundary>
         ))}
