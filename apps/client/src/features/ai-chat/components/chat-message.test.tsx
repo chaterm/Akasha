@@ -7,7 +7,9 @@ import ChatMessage from "./chat-message";
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string, values?: Record<string, unknown>) =>
-      key.replace("{{count}}", String(values?.count ?? "{{count}}")),
+      key.replace(/{{(\w+)}}/g, (token, name) =>
+        String(values?.[name] ?? token),
+      ),
   }),
 }));
 
@@ -582,5 +584,80 @@ describe("ChatMessage knowledge evidence", () => {
     onOpenCitation.mockClear();
     expect(fireEvent.click(link, { ctrlKey: true })).toBe(true);
     expect(onOpenCitation).not.toHaveBeenCalled();
+  });
+
+  it("previews both current and legacy citations while preserving their original links", () => {
+    const onPreviewCitation = vi.fn();
+    const source = {
+      sourcePageId: "page-1",
+      title: "Handbook",
+      url: "/p/handbook#policy",
+    };
+    const legacy = {
+      sourcePageId: "page-2",
+      title: "Legacy page",
+      url: "/p/legacy",
+    };
+    const text = "Annual leave is calculated in working days.";
+    render(
+      <MantineProvider>
+        <MemoryRouter>
+          <ChatMessage
+            message={{
+              id: "message-preview",
+              chatId: "chat-1",
+              role: "assistant",
+              content: text,
+              toolCalls: null,
+              metadata: {
+                answerMode: "knowledge",
+                citations: [source, legacy],
+                citationEvidence: [
+                  {
+                    ...source,
+                    excerpts: [
+                      {
+                        text,
+                        sourceRange: { startOffset: 0, endOffset: text.length },
+                        quoteHash: "sha256:leave",
+                      },
+                    ],
+                  },
+                ],
+              },
+              createdAt: "2026-07-24T00:00:00.000Z",
+            }}
+            onPreviewCitation={onPreviewCitation}
+          />
+        </MemoryRouter>
+      </MantineProvider>,
+    );
+    fireEvent.click(screen.getByText("Answer sources").closest("summary")!);
+    const link = screen.getByRole("link", { name: "Preview source: Handbook" });
+    const href = link.getAttribute("href");
+    expect(href).toContain("?cite=");
+    expect(href).toMatch(/#policy$/);
+    expect(link.textContent).toContain(text);
+    expect(fireEvent.click(link)).toBe(false);
+    expect(onPreviewCitation).toHaveBeenCalledWith(
+      { sourcePageId: source.sourcePageId, title: source.title, href },
+      link,
+    );
+    onPreviewCitation.mockClear();
+    expect(fireEvent.click(link, { metaKey: true })).toBe(true);
+    expect(onPreviewCitation).not.toHaveBeenCalled();
+    const legacyLink = screen.getByRole("link", {
+      name: "Preview source: Legacy page",
+    });
+    expect(legacyLink.getAttribute("target")).toBe("_blank");
+    expect(fireEvent.click(legacyLink)).toBe(false);
+    expect(onPreviewCitation).toHaveBeenCalledWith(
+      {
+        sourcePageId: legacy.sourcePageId,
+        title: legacy.title,
+        href: legacy.url,
+      },
+      legacyLink,
+    );
   });
 });

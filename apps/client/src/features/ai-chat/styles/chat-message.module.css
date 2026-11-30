@@ -631,6 +631,56 @@
   white-space: nowrap;
 }
 
+.citationPreviewLink {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  border: 1px solid
+    light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-5));
+  border-radius: var(--mantine-radius-sm);
+  background: light-dark(
+    var(--mantine-color-white),
+    var(--mantine-color-dark-7)
+  );
+  padding: 9px 11px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.citationPreviewLink:hover,
+.citationPreviewLink:focus-visible {
+  border-color: var(--mantine-primary-color-light-color);
+  text-decoration: none;
+}
+
+.citationPreviewIcon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--mantine-primary-color-light-color);
+}
+
+.citationPreviewCopy {
+  flex: 1;
+  min-width: 0;
+}
+
+.citationPreviewTitle {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.citationPreviewExcerpt {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 3px;
+  color: var(--mantine-color-dimmed);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 .citationExcerpt {
   display: -webkit-box;
   margin: 6px 0 0 !important;

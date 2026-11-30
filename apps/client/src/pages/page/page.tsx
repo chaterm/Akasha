@@ -1,4 +1,8 @@
-import { useParams } from "react-router-dom";
+import { useOutletContext, useParams, useSearchParams } from "react-router-dom";
+import { PageSnapshot } from "@/features/editor/page-editor";
+import { TransclusionLookupProvider } from "@/features/editor/components/transclusion/transclusion-lookup-context";
+import { CITATION_PARAM } from "@/features/editor/utils/citation-link";
+import editorClasses from "@/features/editor/styles/editor.module.css";
 import { usePageQuery } from "@/features/page/queries/page-query";
 import { FullEditor } from "@/features/editor/full-editor";
 import HistoryModal from "@/features/page-history/components/history-modal";
@@ -13,7 +17,7 @@ import { useSetAtom } from "jotai";
 import { asideStateAtom } from "@/components/layouts/global/hooks/atoms/sidebar-atom";
 import { EmptyState } from "@/components/ui/empty-state.tsx";
 import { IconAlertTriangle, IconFileOff } from "@tabler/icons-react";
-import { Button } from "@mantine/core";
+import { Button, Center, Loader } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { ErrorBoundary } from "react-error-boundary";
 import {
@@ -60,6 +64,8 @@ export default function Page() {
 
 function PageContent({ pageSlug }: { pageSlug: string | undefined }) {
   const { t } = useTranslation();
+  const embedded = useOutletContext<boolean | null>() === true;
+  const [search] = useSearchParams();
 
   const {
     data: page,
@@ -67,17 +73,19 @@ function PageContent({ pageSlug }: { pageSlug: string | undefined }) {
     isError,
     error,
   } = usePageQuery({ pageId: extractPageSlugId(pageSlug) });
-  const { data: space } = useGetSpaceBySlugQuery(page?.space?.slug);
+  const { data: space } = useGetSpaceBySlugQuery(
+    embedded ? undefined : page?.space?.slug,
+  );
   const setAsideState = useSetAtom(asideStateAtom);
 
   useEffect(() => {
-    setAsideState({ tab: "", isAsideOpen: false });
-  }, [page?.id, setAsideState]);
+    if (!embedded) setAsideState({ tab: "", isAsideOpen: false });
+  }, [page?.id, setAsideState, embedded]);
 
-  useCommentDeepLink(page?.id);
+  useCommentDeepLink(embedded ? undefined : page?.id);
 
   useEffect(() => {
-    if (!page?.id || isLoading || isError) return;
+    if (embedded || !page?.id || isLoading || isError) return;
 
     void recordPageVisit(page.id)
       .then(() =>
@@ -86,7 +94,7 @@ function PageContent({ pageSlug }: { pageSlug: string | undefined }) {
         }),
       )
       .catch(() => undefined);
-  }, [page?.id, isLoading, isError]);
+  }, [page?.id, isLoading, isError, embedded]);
 
   const canEdit = !page?.deletedAt && (page?.permissions?.canEdit ?? false);
   const openInEditMode = useOpenInEditModeOnce(page?.id);
@@ -95,7 +103,11 @@ function PageContent({ pageSlug }: { pageSlug: string | undefined }) {
     canEdit || space?.settings?.comments?.allowViewerComments === true;
 
   if (isLoading) {
-    return <></>;
+    return embedded ? (
+      <Center p="xl">
+        <Loader size="sm" />
+      </Center>
+    ) : null;
   }
 
   if (isError || !page) {
@@ -123,6 +135,26 @@ function PageContent({ pageSlug }: { pageSlug: string | undefined }) {
     }
     return (
       <EmptyState icon={IconFileOff} title={t("Error fetching page data.")} />
+    );
+  }
+
+  if (embedded) {
+    return (
+      <main className={editorClasses.editor}>
+        <div className="page-title">
+          <div className="ProseMirror">
+            <h1>{page.title || t("Untitled")}</h1>
+          </div>
+        </div>
+        <TransclusionLookupProvider>
+          <PageSnapshot
+            key={page.id}
+            pageId={page.id}
+            content={page.content}
+            citationParam={search.get(CITATION_PARAM)}
+          />
+        </TransclusionLookupProvider>
+      </main>
     );
   }
 
