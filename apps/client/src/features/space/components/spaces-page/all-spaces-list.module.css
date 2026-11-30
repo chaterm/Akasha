@@ -14,3 +14,129 @@
     border-radius: var(--mantine-radius-sm);
   }
 }
+
+/* 头像在上，文字在下；类型色只出现在左上角的柔光、类型胶囊和悬停边框上 */
+.spaceCard {
+  --tone: var(--mantine-color-blue-6);
+
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 18px 14px;
+  border-radius: var(--mantine-radius-lg);
+  border: 1px solid
+    light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-5));
+  background:
+    radial-gradient(
+      160px 120px at 0 0,
+      color-mix(in srgb, var(--tone) 9%, transparent),
+      transparent 70%
+    ),
+    var(--mantine-color-body);
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms ease;
+
+  &[data-space-type="user"] {
+    --tone: var(--mantine-color-teal-6);
+  }
+
+  &[data-space-type="private"] {
+    --tone: var(--mantine-color-violet-6);
+  }
+
+  &:hover,
+  &:focus-within {
+    border-color: color-mix(in srgb, var(--tone) 35%, transparent);
+    box-shadow: 0 8px 24px
+      light-dark(
+        color-mix(in srgb, var(--tone) 12%, transparent),
+        rgba(0, 0, 0, 0.35)
+      );
+  }
+
+  &:hover .actions,
+  &:focus-within .actions {
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    &:hover {
+      transform: translateY(-2px);
+    }
+
+    &:hover .avatar {
+      transform: scale(1.06) rotate(-3deg);
+    }
+  }
+}
+
+.avatar {
+  display: inline-flex;
+  border-radius: var(--mantine-radius-md);
+  box-shadow: 0 2px 6px light-dark(rgba(31, 35, 41, 0.12), rgba(0, 0, 0, 0.4));
+  transition: transform 220ms ease;
+}
+
+.typeTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  color: light-dark(
+    color-mix(in srgb, var(--tone) 85%, black),
+    color-mix(in srgb, var(--tone) 60%, white)
+  );
+  background: color-mix(in srgb, var(--tone) 10%, transparent);
+}
+
+/* 名称叠在整卡链接层之上，截断时的 tooltip 才能触发 */
+.name {
+  position: relative;
+  z-index: 1;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.desc {
+  min-height: calc(var(--mantine-font-size-xs) * 1.55 * 2);
+}
+
+.footer {
+  margin-top: auto;
+  min-height: 28px;
+}
+
+.memberCount {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 整张卡片可点击进入空间，操作按钮叠在上层 */
+.cardLink::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+/* 操作按钮悬停时出现；触屏没有 hover，常显 */
+.actions {
+  position: relative;
+  z-index: 1;
+  opacity: 0;
+  transition: opacity 150ms ease;
+
+  @media (hover: none) {
+    opacity: 1;
+  }
+}

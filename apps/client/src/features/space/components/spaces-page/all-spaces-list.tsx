@@ -9,17 +9,18 @@ import {
   Tooltip,
   VisuallyHidden,
   Badge,
-  Card,
   Center,
   Loader,
   SimpleGrid,
-  Stack,
 } from "@mantine/core";
 import {
   IconDots,
   IconSettings,
   IconEye,
   IconEyeOff,
+  IconLock,
+  IconUser,
+  IconUsers,
 } from "@tabler/icons-react";
 import StarButton from "@/features/favorite/components/star-button";
 import {
@@ -119,23 +120,115 @@ function SpaceLink({ space, inTable }: { space: ISpace; inTable?: boolean }) {
   );
 }
 
+type SpaceType = "public" | "user" | "private";
+
+function getSpaceType(space: ISpace): SpaceType {
+  if (!space.personalOwnerId) return "public";
+  return space.isDefaultPersonal ? "user" : "private";
+}
+
+const SPACE_TYPE_VISUALS: Record<
+  SpaceType,
+  { label: string; color: string; Icon: typeof IconUsers }
+> = {
+  public: { label: "Public space", color: "blue", Icon: IconUsers },
+  user: { label: "User space", color: "teal", Icon: IconUser },
+  private: { label: "Private space", color: "violet", Icon: IconLock },
+};
+
 function SpaceTypeBadge({ space }: { space: ISpace }) {
   const { t } = useTranslation();
-  const label = !space.personalOwnerId
-    ? t("Public space")
-    : space.isDefaultPersonal
-      ? t("Default personal space")
-      : t("Private space");
+  const { label, color, Icon } = SPACE_TYPE_VISUALS[getSpaceType(space)];
 
   return (
     <Badge
       variant="light"
-      color={space.personalOwnerId ? "gray" : "blue"}
+      color={color}
       size="sm"
-      title={label}
+      title={t(label)}
+      leftSection={<Icon size={12} stroke={2} />}
     >
-      {label}
+      {t(label)}
     </Badge>
+  );
+}
+
+function SpaceCard({
+  space,
+  actions,
+}: {
+  space: ISpace;
+  actions: React.ReactNode;
+}) {
+  const { t } = useTranslation();
+  const type = getSpaceType(space);
+  const { label, Icon } = SPACE_TYPE_VISUALS[type];
+
+  return (
+    <div className={classes.spaceCard} data-space-type={type}>
+      <Group justify="space-between" align="flex-start" wrap="nowrap">
+        <span className={classes.avatar}>
+          <CustomAvatar
+            name={space.name}
+            avatarUrl={space.logo}
+            type={AvatarIconType.SPACE_ICON}
+            color="initials"
+            variant="filled"
+            size={40}
+            radius="md"
+          />
+        </span>
+        <span className={classes.typeTag}>
+          <Icon size={13} stroke={2} />
+          {t(label)}
+        </span>
+      </Group>
+      <Box style={{ minWidth: 0 }}>
+        <Anchor
+          underline="never"
+          className={clsx(classes.spaceLink, classes.cardLink)}
+          component={Link}
+          to={getSpaceUrl(space.slug)}
+          aria-label={space.name}
+          onMouseEnter={() => prefetchSpace(space.slug, space.id)}
+        >
+          <AutoTooltipText
+            className={classes.name}
+            lineClamp={1}
+            style={{ minWidth: 0 }}
+          >
+            {space.name}
+          </AutoTooltipText>
+        </Anchor>
+        <Text
+          size="xs"
+          c="dimmed"
+          lineClamp={2}
+          mt={4}
+          className={classes.desc}
+        >
+          {space.description || t("No description")}
+        </Text>
+      </Box>
+      <Group
+        className={classes.footer}
+        justify="space-between"
+        align="center"
+        gap="xs"
+        wrap="nowrap"
+      >
+        <Text
+          size="xs"
+          c="dimmed"
+          className={classes.memberCount}
+          style={{ whiteSpace: "nowrap" }}
+        >
+          <IconUsers size={13} stroke={1.8} />
+          {formatMemberCount(space.memberCount, t)}
+        </Text>
+        <Box className={classes.actions}>{actions}</Box>
+      </Group>
+    </div>
   );
 }
 
@@ -222,28 +315,13 @@ export default function AllSpacesList({
           {emptyMessage}
         </Text>
       ) : view === "cards" ? (
-        <SimpleGrid cols={{ base: 1, xs: 2, sm: 3 }}>
+        <SimpleGrid cols={{ base: 1, xs: 2, sm: 3, lg: 4, xl: 5 }}>
           {spaces.map((space) => (
-            <Card key={space.id} withBorder radius="md" padding="md">
-              <Stack gap="sm" h="100%">
-                <SpaceLink space={space} />
-                {space.description && (
-                  <Text size="sm" c="dimmed" lineClamp={2}>
-                    {space.description}
-                  </Text>
-                )}
-                <Group
-                  mt="auto"
-                  justify="space-between"
-                  align="center"
-                  gap="xs"
-                  wrap="nowrap"
-                >
-                  <SpaceTypeBadge space={space} />
-                  {renderActions(space)}
-                </Group>
-              </Stack>
-            </Card>
+            <SpaceCard
+              key={space.id}
+              space={space}
+              actions={renderActions(space)}
+            />
           ))}
         </SimpleGrid>
       ) : (

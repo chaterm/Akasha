@@ -187,9 +187,7 @@ it.each([true, false])(
       name: "Filter by space type",
     });
     fireEvent.click(typeFilter);
-    fireEvent.click(
-      screen.getByRole("option", { name: "Default personal space" }),
-    );
+    fireEvent.click(screen.getByRole("option", { name: "User space" }));
     expect(mocks.getSpaces).toHaveBeenLastCalledWith(
       expect.objectContaining({
         type: "personal",

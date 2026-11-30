@@ -81,6 +81,23 @@ export class SpaceRepo {
       .execute();
   }
 
+  async countSelfCreatedPersonalSpaces(opts: {
+    userId: string;
+    workspaceId: string;
+    trx?: KyselyTransaction;
+  }): Promise<number> {
+    const db = dbOrTx(this.db, opts.trx);
+    const row = await db
+      .selectFrom('spaces')
+      .select((eb) => eb.fn.countAll<string>().as('count'))
+      .where('workspaceId', '=', opts.workspaceId)
+      .where('personalOwnerId', '=', opts.userId)
+      .where('isDefaultPersonal', '=', false)
+      .where('deletedAt', 'is', null)
+      .executeTakeFirst();
+    return Number(row?.count ?? 0);
+  }
+
   async lockPersonalSpacesForUser(
     userId: string,
     workspaceId: string,

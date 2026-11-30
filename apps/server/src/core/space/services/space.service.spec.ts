@@ -22,6 +22,7 @@ describe('SpaceService personal spaces', () => {
     service.spaceRepo = {
       slugExists: jest.fn().mockResolvedValue(false),
       insertSpace: jest.fn().mockResolvedValue({ id: 'space-1' }),
+      countSelfCreatedPersonalSpaces: jest.fn().mockResolvedValue(0),
     };
 
     await service.create(user.id, workspaceId, {
@@ -38,6 +39,58 @@ describe('SpaceService personal spaces', () => {
       }),
       undefined,
     );
+  });
+
+  it('rejects creating more than 20 self-created private spaces', async () => {
+    const service = Object.create(SpaceService.prototype) as any;
+    service.spaceRepo = {
+      slugExists: jest.fn().mockResolvedValue(false),
+      insertSpace: jest.fn(),
+      lockPersonalSpacesForUser: jest.fn().mockResolvedValue(undefined),
+      countSelfCreatedPersonalSpaces: jest.fn().mockResolvedValue(20),
+    };
+
+    await expect(
+      service.create(
+        user.id,
+        workspaceId,
+        { name: 'Notes', slug: 'notes', type: 'personal' },
+        trx,
+      ),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({
+        code: 'PERSONAL_SPACE_LIMIT_REACHED',
+      }),
+    });
+    expect(service.spaceRepo.lockPersonalSpacesForUser).toHaveBeenCalledWith(
+      user.id,
+      workspaceId,
+      trx,
+    );
+    expect(service.spaceRepo.insertSpace).not.toHaveBeenCalled();
+  });
+
+  it('allows the 20th self-created private space and skips the quota for public spaces', async () => {
+    const service = Object.create(SpaceService.prototype) as any;
+    service.spaceRepo = {
+      slugExists: jest.fn().mockResolvedValue(false),
+      insertSpace: jest.fn().mockResolvedValue({ id: 'space-1' }),
+      lockPersonalSpacesForUser: jest.fn().mockResolvedValue(undefined),
+      countSelfCreatedPersonalSpaces: jest.fn().mockResolvedValue(19),
+    };
+
+    await service.create(
+      user.id,
+      workspaceId,
+      { name: 'Notes', slug: 'notes', type: 'personal' },
+      trx,
+    );
+    await service.create(user.id, workspaceId, { name: 'Team', slug: 'team' });
+
+    expect(service.spaceRepo.insertSpace).toHaveBeenCalledTimes(2);
+    expect(
+      service.spaceRepo.countSelfCreatedPersonalSpaces,
+    ).toHaveBeenCalledTimes(1);
   });
 
   function createService(overrides?: {
