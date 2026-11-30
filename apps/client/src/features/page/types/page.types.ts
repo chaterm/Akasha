@@ -19,6 +19,7 @@ export interface IPage {
   position: string;
   hasChildren: boolean;
   canEdit?: boolean;
+  canRestore?: boolean;
   creator: ICreator;
   lastUpdatedBy: ILastUpdatedBy;
   deletedBy: IDeletedBy;

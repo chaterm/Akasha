@@ -118,6 +118,7 @@ export class PageController {
     @AgentAccess() agentAccess?: AgentAccessContext,
   ) {
     const page = await this.pageRepo.findById(dto.pageId, {
+      workspaceId: user.workspaceId,
       includeSpace: true,
       includeContent: true,
       includeCreator: true,
@@ -826,7 +827,9 @@ export class PageController {
         'Agent API keys cannot change Page location',
       );
     }
-    const page = await this.pageRepo.findById(updatePageDto.pageId);
+    const page = await this.pageRepo.findById(updatePageDto.pageId, {
+      workspaceId: user.workspaceId,
+    });
 
     if (!page) {
       throw new NotFoundException('Page not found');
@@ -870,7 +873,9 @@ export class PageController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    const page = await this.pageRepo.findById(deletePageDto.pageId);
+    const page = await this.pageRepo.findById(deletePageDto.pageId, {
+      workspaceId: workspace.id,
+    });
 
     if (!page) {
       throw new NotFoundException('Page not found');
@@ -887,7 +892,7 @@ export class PageController {
           ),
         );
       }
-      await this.pageService.forceDelete(deletePageDto.pageId, workspace.id);
+      await this.pageService.forceDelete(page.id, workspace.id);
 
       this.auditService.log({
         event: AuditEvent.PAGE_DELETED,
@@ -906,11 +911,7 @@ export class PageController {
     } else {
       await this.pageAccessService.validateCanEdit(page, user);
 
-      await this.pageService.removePage(
-        deletePageDto.pageId,
-        user.id,
-        workspace.id,
-      );
+      await this.pageService.removePage(page.id, user.id, workspace.id);
 
       this.auditService.log({
         event: AuditEvent.PAGE_TRASHED,
@@ -936,7 +937,9 @@ export class PageController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    const page = await this.pageRepo.findById(pageIdDto.pageId);
+    const page = await this.pageRepo.findById(pageIdDto.pageId, {
+      workspaceId: workspace.id,
+    });
 
     if (!page) {
       throw new NotFoundException('Page not found');
@@ -949,7 +952,7 @@ export class PageController {
 
     await this.pageAccessService.validateCanEdit(page, user);
 
-    await this.pageRepo.restorePage(pageIdDto.pageId, workspace.id);
+    await this.pageRepo.restorePage(page.id, workspace.id);
 
     this.auditService.log({
       event: AuditEvent.PAGE_RESTORED,
@@ -964,7 +967,8 @@ export class PageController {
       },
     });
 
-    return this.pageRepo.findById(pageIdDto.pageId, {
+    return this.pageRepo.findById(page.id, {
+      workspaceId: workspace.id,
       includeHasChildren: true,
     });
   }
@@ -1040,7 +1044,7 @@ export class PageController {
 
       return this.pageService.getDeletedSpacePages(
         deletedPageDto.spaceId,
-        user.id,
+        user,
         pagination,
       );
     }
@@ -1053,7 +1057,9 @@ export class PageController {
     @Body() pagination: PaginationOptions,
     @AuthUser() user: User,
   ) {
-    const page = await this.pageRepo.findById(dto.pageId);
+    const page = await this.pageRepo.findById(dto.pageId, {
+      workspaceId: user.workspaceId,
+    });
     if (!page) {
       throw new NotFoundException('Page not found');
     }
@@ -1069,7 +1075,9 @@ export class PageController {
     @Body() dto: PageIdDto,
     @AuthUser() user: User,
   ) {
-    const page = await this.pageRepo.findById(dto.pageId);
+    const page = await this.pageRepo.findById(dto.pageId, {
+      workspaceId: user.workspaceId,
+    });
     if (!page || page.deletedAt) {
       throw new NotFoundException('Page not found');
     }
@@ -1090,7 +1098,9 @@ export class PageController {
       throw new NotFoundException('Page history not found');
     }
 
-    const page = await this.pageRepo.findById(history.pageId);
+    const page = await this.pageRepo.findById(history.pageId, {
+      workspaceId: user.workspaceId,
+    });
     if (!page) {
       throw new NotFoundException('Page not found');
     }
@@ -1113,7 +1123,9 @@ export class PageController {
       throw new NotFoundException('Page history not found');
     }
 
-    const page = await this.pageRepo.findById(history.pageId);
+    const page = await this.pageRepo.findById(history.pageId, {
+      workspaceId: user.workspaceId,
+    });
     if (!page) {
       throw new NotFoundException('Page not found');
     }

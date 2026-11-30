@@ -31,14 +31,26 @@ import { UserInfo } from "@/components/common/user-info.tsx";
 import Paginate from "@/components/common/paginate.tsx";
 import { useCursorPaginate } from "@/hooks/use-cursor-paginate";
 import { useRestorePageModal } from "@/features/page/hooks/use-restore-page-modal.tsx";
+import { useSpaceAbility } from "@/features/space/permissions/use-space-ability";
+import {
+  SpaceCaslAction,
+  SpaceCaslSubject,
+} from "@/features/space/permissions/permissions.type";
+import type { IPage } from "@/features/page/types/page.types";
 
 export default function Trash() {
   const { t } = useTranslation();
   const { spaceSlug } = useParams();
   const { cursor, goNext, goPrev } = useCursorPaginate();
   const { data: space } = useGetSpaceBySlugQuery(spaceSlug);
+  const spaceAbility = useSpaceAbility(space?.membership?.permissions);
+  const canPermanentlyDelete = spaceAbility.can(
+    SpaceCaslAction.Manage,
+    SpaceCaslSubject.Settings,
+  );
   const { data: deletedPages, isLoading } = useDeletedPagesQuery(space?.id, {
-    cursor, limit: 50
+    cursor,
+    limit: 50,
   });
   const restorePageMutation = useRestorePageMutation();
   const deletePageMutation = useDeletePageMutation();
@@ -78,7 +90,7 @@ export default function Trash() {
 
   const hasPages = deletedPages && deletedPages.items.length > 0;
 
-  const handlePageClick = (page: any) => {
+  const handlePageClick = (page: IPage) => {
     setSelectedPage({ title: page.title, content: page.content });
     setModalOpened(true);
   };
@@ -148,37 +160,45 @@ export default function Trash() {
                       </Text>
                     </Table.Td>
                     <Table.Td>
-                      <Menu>
-                        <Menu.Target>
-                          <ActionIcon
-                            variant="subtle"
-                            color="gray"
-                            aria-label={t("Page actions")}
-                          >
-                            <IconDots size={20} stroke={1.5} />
-                          </ActionIcon>
-                        </Menu.Target>
-                        <Menu.Dropdown>
-                          <Menu.Item
-                            leftSection={<IconRestore size={16} />}
-                            onClick={() =>
-                              openRestoreModal({
-                                title: page.title,
-                                onConfirm: () => handleRestorePage(page.id),
-                              })
-                            }
-                          >
-                            {t("Restore")}
-                          </Menu.Item>
-                          <Menu.Item
-                            color="red"
-                            leftSection={<IconTrash size={16} />}
-                            onClick={() => openDeleteModal(page.id, page.title)}
-                          >
-                            {t("Delete")}
-                          </Menu.Item>
-                        </Menu.Dropdown>
-                      </Menu>
+                      {(page.canRestore || canPermanentlyDelete) && (
+                        <Menu>
+                          <Menu.Target>
+                            <ActionIcon
+                              variant="subtle"
+                              color="gray"
+                              aria-label={t("Page actions")}
+                            >
+                              <IconDots size={20} stroke={1.5} />
+                            </ActionIcon>
+                          </Menu.Target>
+                          <Menu.Dropdown>
+                            {page.canRestore && (
+                              <Menu.Item
+                                leftSection={<IconRestore size={16} />}
+                                onClick={() =>
+                                  openRestoreModal({
+                                    title: page.title,
+                                    onConfirm: () => handleRestorePage(page.id),
+                                  })
+                                }
+                              >
+                                {t("Restore")}
+                              </Menu.Item>
+                            )}
+                            {canPermanentlyDelete && (
+                              <Menu.Item
+                                color="red"
+                                leftSection={<IconTrash size={16} />}
+                                onClick={() =>
+                                  openDeleteModal(page.id, page.title)
+                                }
+                              >
+                                {t("Delete")}
+                              </Menu.Item>
+                            )}
+                          </Menu.Dropdown>
+                        </Menu>
+                      )}
                     </Table.Td>
                   </Table.Tr>
                 ))}
@@ -191,7 +211,8 @@ export default function Trash() {
           </Text>
         )}
 
-        {deletedPages && deletedPages.items.length > 0 && (
+        {(deletedPages?.meta?.hasPrevPage ||
+          deletedPages?.meta?.hasNextPage) && (
           <Paginate
             hasPrevPage={deletedPages.meta?.hasPrevPage}
             hasNextPage={deletedPages.meta?.hasNextPage}

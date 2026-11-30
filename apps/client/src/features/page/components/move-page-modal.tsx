@@ -83,13 +83,16 @@ export default function MovePageModal({
           <SpaceSelect
             value={currentSpaceSlug}
             clearable={false}
+            canEditPages
             onChange={handleChange}
           />
           <Group justify="end" mt="md">
             <Button onClick={onClose} variant="default">
               {t("Cancel")}
             </Button>
-            <Button onClick={handlePageMove}>{t("Move")}</Button>
+            <Button onClick={handlePageMove} disabled={!targetSpace}>
+              {t("Move")}
+            </Button>
           </Group>
         </Modal.Body>
       </Modal.Content>

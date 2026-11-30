@@ -585,7 +585,11 @@ export class PageRepo {
     });
   }
 
-  async getDeletedPagesInSpace(spaceId: string, pagination: PaginationOptions) {
+  async getDeletedPagesInSpace(
+    spaceId: string,
+    workspaceId: string,
+    pagination: PaginationOptions,
+  ) {
     const query = this.db
       .selectFrom('pages')
       .select(this.baseFields)
@@ -593,6 +597,7 @@ export class PageRepo {
       .select((eb) => this.withSpace(eb))
       .select((eb) => this.withDeletedBy(eb))
       .where('spaceId', '=', spaceId)
+      .where('workspaceId', '=', workspaceId)
       .where('deletedAt', 'is not', null)
       // Only include pages that are either root pages (no parent) or whose parent is not deleted
       // This prevents showing orphaned pages when their parent has been soft-deleted

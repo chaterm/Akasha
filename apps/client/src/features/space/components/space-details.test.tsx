@@ -6,8 +6,8 @@ import SpaceDetails from "./space-details";
 const context = vi.hoisted(() => ({
   userId: "creator",
   isAdmin: false,
-  isOwner: false,
   isDefaultPersonal: false,
+  isPersonal: true,
 }));
 
 vi.mock("jotai", async (importOriginal) => ({
@@ -18,7 +18,7 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock("@/hooks/use-user-role.tsx", () => ({
-  default: () => ({ isAdmin: context.isAdmin, isOwner: context.isOwner }),
+  default: () => ({ isAdmin: context.isAdmin }),
 }));
 vi.mock("@/features/space/queries/space-query.ts", () => ({
   useSpaceQuery: () => ({
@@ -26,7 +26,7 @@ vi.mock("@/features/space/queries/space-query.ts", () => ({
       id: "space-1",
       name: "Notes",
       creatorId: "creator",
-      personalOwnerId: "creator",
+      personalOwnerId: context.isPersonal ? "creator" : null,
       isDefaultPersonal: context.isDefaultPersonal,
     },
   }),
@@ -68,6 +68,7 @@ describe("personal space settings actions", () => {
       userId: "creator",
       isAdmin: false,
       isDefaultPersonal: false,
+      canManageSettings: true,
       canDelete: true,
       canExport: true,
     },
@@ -75,6 +76,7 @@ describe("personal space settings actions", () => {
       userId: "admin",
       isAdmin: true,
       isDefaultPersonal: false,
+      canManageSettings: true,
       canDelete: true,
       canExport: true,
     },
@@ -82,6 +84,7 @@ describe("personal space settings actions", () => {
       userId: "creator",
       isAdmin: false,
       isDefaultPersonal: true,
+      canManageSettings: true,
       canDelete: false,
       canExport: true,
     },
@@ -89,6 +92,7 @@ describe("personal space settings actions", () => {
       userId: "admin",
       isAdmin: true,
       isDefaultPersonal: true,
+      canManageSettings: true,
       canDelete: false,
       canExport: true,
     },
@@ -96,16 +100,43 @@ describe("personal space settings actions", () => {
       userId: "other",
       isAdmin: false,
       isDefaultPersonal: false,
+      canManageSettings: false,
       canDelete: false,
       canExport: false,
     },
+    {
+      userId: "space-admin",
+      isAdmin: false,
+      isDefaultPersonal: false,
+      isPersonal: false,
+      canManageSettings: true,
+      canDelete: true,
+      canExport: true,
+    },
   ])(
     "shows the permitted actions for %j",
-    ({ userId, isAdmin, isDefaultPersonal, canDelete, canExport }) => {
-      Object.assign(context, { userId, isAdmin, isDefaultPersonal });
+    ({
+      userId,
+      isAdmin,
+      isDefaultPersonal,
+      isPersonal = true,
+      canManageSettings,
+      canDelete,
+      canExport,
+    }) => {
+      Object.assign(context, {
+        userId,
+        isAdmin,
+        isDefaultPersonal,
+        isPersonal,
+        canManageSettings,
+      });
       render(
         <MantineProvider env="test">
-          <SpaceDetails spaceId="space-1" canManageSettings />
+          <SpaceDetails
+            spaceId="space-1"
+            canManageSettings={canManageSettings}
+          />
         </MantineProvider>,
       );
 

@@ -243,7 +243,11 @@ describe('PageController', () => {
 
 describe('PageController page permissions', () => {
   const workspace = { id: 'workspace-1' } as Workspace;
-  const owner = { id: 'owner-1', role: UserRole.OWNER } as User;
+  const owner = {
+    id: 'owner-1',
+    role: UserRole.OWNER,
+    workspaceId: workspace.id,
+  } as User;
   const page = {
     id: 'page-1',
     spaceId: 'space-1',

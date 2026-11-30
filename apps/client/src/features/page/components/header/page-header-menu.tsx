@@ -99,6 +99,12 @@ import { formatBytes } from "@/lib/utils.tsx";
 import { IPage } from "@/features/page/types/page.types.ts";
 import { PageSplitWarning } from "@/features/page-split/components/page-split-warning.tsx";
 import { usePageContentStats } from "@/features/page-split/hooks/use-page-content-stats.ts";
+import { useGetSpaceBySlugQuery } from "@/features/space/queries/space-query.ts";
+import { useSpaceAbility } from "@/features/space/permissions/use-space-ability";
+import {
+  SpaceCaslAction,
+  SpaceCaslSubject,
+} from "@/features/space/permissions/permissions.type";
 import {
   PAGE_IMAGE_LIMIT,
   PAGE_SIZE_LIMIT_BYTES,
@@ -206,6 +212,10 @@ function PageActionMenu({ readOnly }: PageActionMenuProps) {
   const { data: page, isLoading } = usePageQuery({
     pageId: extractPageSlugId(pageSlug),
   });
+  const { data: space } = useGetSpaceBySlugQuery(spaceSlug);
+  const spaceAbility = useSpaceAbility(space?.membership?.permissions);
+  const canMove =
+    !readOnly && spaceAbility.can(SpaceCaslAction.Edit, SpaceCaslSubject.Page);
   const { openDeleteModal } = useDeletePageModal();
   const { handleDelete } = useTreeMutation(page?.spaceId ?? "");
   const [exportOpened, { open: openExportModal, close: closeExportModal }] =
@@ -248,7 +258,7 @@ function PageActionMenu({ readOnly }: PageActionMenuProps) {
   const { data: serverCooldown, refetch: refetchCooldown } =
     usePagePublishCooldownQuery(page?.id);
   const { data: compileStatus, refetch: refetchCompileStatus } =
-    usePageCompileStatusQuery(page?.id);
+    usePageCompileStatusQuery(page?.deletedAt ? undefined : page?.id);
   const [publishCooldown, setPublishCooldown] = useState<{
     expiresAt: number;
     step: number;
@@ -694,7 +704,7 @@ function PageActionMenu({ readOnly }: PageActionMenuProps) {
 
           <Menu.Divider />
 
-          {!readOnly && (
+          {canMove && (
             <Menu.Item
               leftSection={<IconArrowRight size={16} />}
               onClick={openMovePageModal}

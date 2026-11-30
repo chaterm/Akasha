@@ -97,6 +97,13 @@ describe('PageService', () => {
       } as any),
     ).rejects.toMatchObject({ status: 403 });
     expect(pageRepo.updatePage).not.toHaveBeenCalled();
+    await expect(
+      service.update({ ...pending, deletedAt: new Date() }, dto, {
+        id: 'writer',
+      } as any),
+    ).rejects.toMatchObject({ status: 404 });
+    expect(pageRepo.updatePage).not.toHaveBeenCalled();
+    expect(gateway.handleYjsEvent).not.toHaveBeenCalled();
   });
   function createSubject() {
     const pageRepo = {

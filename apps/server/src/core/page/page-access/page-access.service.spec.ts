@@ -1,11 +1,16 @@
 import { withApiKeyAccess } from '../../../common/auth/api-key-access';
 import { UserRole } from '../../../common/helpers/types/permission';
 import { PageAccessService } from './page-access.service';
+import { NotFoundException } from '@nestjs/common';
 
 describe('PageAccessService API key policy', () => {
-  const page = { id: 'page-1', spaceId: 'shared-1' } as any;
+  const page = {
+    id: 'page-1',
+    workspaceId: 'workspace-1',
+    spaceId: 'shared-1',
+  } as any;
   const apiUser = withApiKeyAccess(
-    { id: 'user-1', role: UserRole.MEMBER } as any,
+    { id: 'user-1', workspaceId: 'workspace-1', role: UserRole.MEMBER } as any,
     { apiKeyId: 'key-1', personalSpaceId: 'personal-1' },
   );
 
@@ -71,7 +76,10 @@ describe('PageAccessService API key policy', () => {
       service.validateCanReadSourceWithPermissions(page, apiUser),
     ).resolves.toEqual({ canEdit: true, hasRestriction: true });
 
-    expect(spaceAbility.createForUser).toHaveBeenCalledWith(apiUser, 'shared-1');
+    expect(spaceAbility.createForUser).toHaveBeenCalledWith(
+      apiUser,
+      'shared-1',
+    );
     expect(pagePermissionRepo.canUserEditPage).toHaveBeenCalledWith(
       'user-1',
       'page-1',
@@ -105,4 +113,28 @@ describe('PageAccessService API key policy', () => {
       expect(spaceAbility.createForUser).not.toHaveBeenCalled();
     },
   );
+
+  it('requires pages to belong to the caller workspace before applying owner permissions', async () => {
+    const { service, pagePermissionRepo, spaceAbility } = createService();
+    const owner = {
+      ...apiUser,
+      role: UserRole.OWNER,
+      workspaceId: 'workspace-2',
+    };
+
+    await expect(service.validateCanView(page, owner)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    await expect(
+      service.validateCanReadSourceWithPermissions(page, owner),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.validateCanEdit(page, owner)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    await expect(
+      service.validateCanComment(page, owner, owner.workspaceId),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(pagePermissionRepo.hasRestrictedAncestor).not.toHaveBeenCalled();
+    expect(spaceAbility.createForUser).not.toHaveBeenCalled();
+  });
 });

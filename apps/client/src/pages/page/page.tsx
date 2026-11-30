@@ -100,7 +100,8 @@ function PageContent({ pageSlug }: { pageSlug: string | undefined }) {
   const openInEditMode = useOpenInEditModeOnce(page?.id);
   const saveHistorySnapshot = useHistorySnapshot(page?.id);
   const canComment =
-    canEdit || space?.settings?.comments?.allowViewerComments === true;
+    !page?.deletedAt &&
+    (canEdit || space?.settings?.comments?.allowViewerComments === true);
 
   if (isLoading) {
     return embedded ? (

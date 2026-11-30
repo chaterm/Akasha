@@ -35,7 +35,7 @@ export default function TopMenu() {
   const [currentUser] = useAtom(currentUserAtom);
   const { logout } = useAuth();
   const { colorScheme, setColorScheme } = useMantineColorScheme();
-  const { isOwner } = useUserRole();
+  const { isAdmin, isOwner } = useUserRole();
 
   const user = currentUser?.user;
   const workspace = currentUser?.workspace;
@@ -83,7 +83,7 @@ export default function TopMenu() {
           {t("My spaces")}
         </Menu.Item>
 
-        {isOwner && (
+        {isAdmin && (
           <Menu.Item
             component={Link}
             to={APP_ROUTE.SETTINGS.WORKSPACE.GENERAL}
@@ -93,7 +93,7 @@ export default function TopMenu() {
           </Menu.Item>
         )}
 
-        {isOwner && (
+        {isAdmin && (
           <Menu.Item
             component={Link}
             to={APP_ROUTE.SETTINGS.WORKSPACE.MEMBERS}

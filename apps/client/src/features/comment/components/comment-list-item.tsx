@@ -83,10 +83,10 @@ function CommentListItem({
 
   async function handleResolveComment() {
     if (!canResolve) return;
-    
+
     try {
       const isResolved = comment.resolvedAt != null;
-      
+
       await resolveCommentMutation.mutateAsync({
         commentId: comment.id,
         pageId: comment.pageId,
@@ -152,10 +152,13 @@ function CommentListItem({
                 onEditComment={handleEditToggle}
                 onDeleteComment={handleDeleteComment}
                 onResolveComment={handleResolveComment}
-                canEdit={currentUser?.user?.id === comment.creatorId}
+                canEdit={
+                  canComment && currentUser?.user?.id === comment.creatorId
+                }
                 canManage={
-                  currentUser?.user?.id === comment.creatorId ||
-                  userSpaceRole === "admin"
+                  canComment &&
+                  (currentUser?.user?.id === comment.creatorId ||
+                    userSpaceRole === "admin")
                 }
                 isResolved={comment.resolvedAt != null}
                 isParentComment={!comment.parentCommentId}

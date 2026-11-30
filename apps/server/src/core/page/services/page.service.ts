@@ -64,6 +64,7 @@ import { sql } from 'kysely';
 import { TransclusionService } from '../transclusion/transclusion.service';
 import { LabelRepo } from '@akasha/db/repos/label/label.repo';
 import { ErrorCode, errorBody } from '../../../common/errors/error-codes';
+import { UserRole } from '../../../common/helpers/types/permission';
 import {
   PageAttachmentRehomeService,
   remapAttachmentsInJson,
@@ -238,6 +239,10 @@ export class PageService {
     updatePageDto: UpdatePageDto,
     user: User,
   ): Promise<Page> {
+    if (page.deletedAt) {
+      throw new NotFoundException('Page not found');
+    }
+
     const fillingWeeklyDraft =
       isWeeklyReportDraft(page.content as any) &&
       updatePageDto.content !== undefined &&
@@ -991,27 +996,39 @@ export class PageService {
 
   async getDeletedSpacePages(
     spaceId: string,
-    userId: string,
+    user: User,
     pagination: PaginationOptions,
-  ): Promise<CursorPaginationResult<Page>> {
+  ): Promise<CursorPaginationResult<Page & { canRestore: boolean }>> {
     const result = await this.pageRepo.getDeletedPagesInSpace(
       spaceId,
+      user.workspaceId,
       pagination,
     );
 
-    if (result.items.length > 0) {
-      const pageIds = result.items.map((p) => p.id);
-      const accessibleIds =
-        await this.pagePermissionRepo.filterAccessiblePageIds({
-          pageIds,
-          userId,
-          spaceId,
-        });
-      const accessibleSet = new Set(accessibleIds);
-      result.items = result.items.filter((p) => accessibleSet.has(p.id));
+    if (user.role === UserRole.OWNER) {
+      return {
+        ...result,
+        items: result.items.map((page) => ({ ...page, canRestore: true })),
+      };
     }
 
-    return result;
+    const accessiblePages =
+      await this.pagePermissionRepo.filterAccessiblePageIdsWithPermissions(
+        result.items.map((page) => page.id),
+        user.id,
+      );
+    const editPermissions = new Map(
+      accessiblePages.map(({ id, canEdit }) => [id, canEdit]),
+    );
+    return {
+      ...result,
+      items: result.items
+        .filter((page) => editPermissions.has(page.id))
+        .map((page) => ({
+          ...page,
+          canRestore: editPermissions.get(page.id) === true,
+        })),
+    };
   }
 
   async forceDelete(pageId: string, workspaceId: string): Promise<void> {
@@ -1021,11 +1038,13 @@ export class PageService {
           .selectFrom('pages')
           .select(['id'])
           .where('id', '=', pageId)
+          .where('workspaceId', '=', workspaceId)
           .unionAll((exp) =>
             exp
               .selectFrom('pages as p')
               .select(['p.id'])
-              .innerJoin('page_descendants as pd', 'pd.id', 'p.parentPageId'),
+              .innerJoin('page_descendants as pd', 'pd.id', 'p.parentPageId')
+              .where('p.workspaceId', '=', workspaceId),
           ),
       )
       .selectFrom('page_descendants')
@@ -1052,7 +1071,11 @@ export class PageService {
     }
 
     if (pageIds.length > 0) {
-      await this.db.deleteFrom('pages').where('id', 'in', pageIds).execute();
+      await this.db
+        .deleteFrom('pages')
+        .where('workspaceId', '=', workspaceId)
+        .where('id', 'in', pageIds)
+        .execute();
       this.eventEmitter.emit(EventName.PAGE_DELETED, {
         pageIds: pageIds,
         workspaceId,
