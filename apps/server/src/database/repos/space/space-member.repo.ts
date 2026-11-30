@@ -31,6 +31,7 @@ import {
   PERMISSION_CACHE_TTL_MS,
 } from '../../../common/helpers/cache-keys';
 import { UserType } from '../../../common/auth/user-type';
+import { SpaceRole } from '../../../common/helpers/types/permission';
 
 @Injectable()
 export class SpaceMemberRepo {
@@ -390,7 +391,7 @@ export class SpaceMemberRepo {
 
   async getUserSpaceIdsByHighestRole(
     userId: string,
-    role: string,
+    roles: string[],
   ): Promise<string[]> {
     const rows = await this.db
       .selectFrom('spaceMembers')
@@ -414,7 +415,7 @@ export class SpaceMemberRepo {
 
     const spaceIds: string[] = [];
     for (const [spaceId, spaceRoles] of rolesBySpace) {
-      if (findHighestUserSpaceRole(spaceRoles) === role) {
+      if (roles.includes(findHighestUserSpaceRole(spaceRoles))) {
         spaceIds.push(spaceId);
       }
     }
@@ -466,10 +467,15 @@ export class SpaceMemberRepo {
         .where('deletedAt', 'is', null);
     }
 
-    if (pagination.role) {
+    if (pagination.role || pagination.canEditPages) {
+      const roles = pagination.canEditPages
+        ? [SpaceRole.ADMIN, SpaceRole.WRITER].filter(
+            (role) => !pagination.role || role === pagination.role,
+          )
+        : [pagination.role];
       const roleSpaceIds = await this.getUserSpaceIdsByHighestRole(
         userId,
-        pagination.role,
+        roles,
       );
       if (roleSpaceIds.length === 0) {
         return emptyCursorPaginationResult<Space>(pagination.limit, 0);

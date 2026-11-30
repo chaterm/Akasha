@@ -19,7 +19,7 @@ export default function SpaceTrash() {
     return <></>;
   }
 
-  if (spaceAbility.cannot(SpaceCaslAction.Manage, SpaceCaslSubject.Page)) {
+  if (spaceAbility.cannot(SpaceCaslAction.Edit, SpaceCaslSubject.Page)) {
     return <></>;
   }
 

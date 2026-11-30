@@ -1,6 +1,7 @@
 import { PaginationOptions } from '../../pagination/pagination-options';
 
 export interface SpaceListOptions extends PaginationOptions {
+  canEditPages?: boolean;
   type?: 'public' | 'personal' | 'created-personal' | 'favorites';
   ownerId?: string;
   favoriteUserId?: string;

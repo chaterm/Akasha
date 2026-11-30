@@ -13,6 +13,7 @@ export type PersonalSpaceKind = "default" | "created";
 export type SpaceView = "list" | "cards";
 
 export interface SpaceQueryParams extends QueryParams {
+  canEditPages?: boolean;
   type?: SpaceFilterType;
   personalKind?: PersonalSpaceKind;
   sortByType?: boolean;

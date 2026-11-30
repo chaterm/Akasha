@@ -934,7 +934,7 @@ export class McpService {
   ) {
     return this.pageService.getDeletedSpacePages(
       this.personalSpaceId(ctx),
-      ctx.user.id,
+      ctx.user,
       this.pagination(args),
     );
   }
