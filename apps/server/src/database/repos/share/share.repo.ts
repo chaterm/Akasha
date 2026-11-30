@@ -39,6 +39,7 @@ export class ShareRepo {
   async findById(
     shareId: string,
     opts?: {
+      workspaceId?: string;
       includeSharedPage?: boolean;
       includeCreator?: boolean;
       withLock?: boolean;
@@ -65,6 +66,10 @@ export class ShareRepo {
       query = query.where('id', '=', shareId);
     } else {
       query = query.where(sql`LOWER(key)`, '=', shareId.toLowerCase());
+    }
+
+    if (opts?.workspaceId) {
+      query = query.where('workspaceId', '=', opts.workspaceId);
     }
 
     return query.executeTakeFirst();

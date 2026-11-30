@@ -1,4 +1,8 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Page, User } from '@akasha/db/types/entity.types';
 import { PagePermissionRepo } from '@akasha/db/repos/page/page-permission.repo';
 import SpaceAbilityFactory from '../../casl/abilities/space-ability.factory';
@@ -16,6 +20,18 @@ export class PageAccessService {
     private readonly spaceAbility: SpaceAbilityFactory,
     private readonly spaceRepo: SpaceRepo,
   ) {}
+
+  async assertPagePermissionsAvailable(page: Page): Promise<void> {
+    const space = await this.spaceRepo.findById(page.spaceId, page.workspaceId);
+    if (!space) {
+      throw new NotFoundException('Space not found');
+    }
+    if (space.personalOwnerId && space.isDefaultPersonal === false) {
+      throw new ForbiddenException(
+        'Page permissions are unavailable in self-created private spaces',
+      );
+    }
+  }
 
   async validateCanView(page: Page, user: User): Promise<void> {
     if (user.role === UserRole.OWNER) {
@@ -42,7 +58,9 @@ export class PageAccessService {
     user: User,
   ): Promise<{ canEdit: boolean; hasRestriction: boolean }> {
     if (user.role === UserRole.OWNER) {
-      return { canEdit: true, hasRestriction: false };
+      const hasRestriction =
+        await this.pagePermissionRepo.hasRestrictedAncestor(page.id);
+      return { canEdit: true, hasRestriction };
     }
 
     const ability = await this.spaceAbility.createForUser(user, page.spaceId);
@@ -85,7 +103,9 @@ export class PageAccessService {
     user: User,
   ): Promise<{ hasRestriction: boolean }> {
     if (user.role === UserRole.OWNER) {
-      return { hasRestriction: false };
+      const hasRestriction =
+        await this.pagePermissionRepo.hasRestrictedAncestor(page.id);
+      return { hasRestriction };
     }
 
     const ability = await this.spaceAbility.createForUser(user, page.spaceId);

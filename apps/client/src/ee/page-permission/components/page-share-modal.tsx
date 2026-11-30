@@ -23,7 +23,7 @@ import { useHasFeature } from "@/ee/hooks/use-feature";
 import { Feature } from "@/ee/features";
 import { useAtom } from "jotai";
 import { workspaceAtom } from "@/features/user/atoms/current-user-atom";
-import { useSpaceQuery } from "@/features/space/queries/space-query";
+import { useGetSpaceBySlugQuery } from "@/features/space/queries/space-query";
 
 type PageShareModalProps = {
   readOnly?: boolean;
@@ -31,7 +31,7 @@ type PageShareModalProps = {
 
 export function PageShareModal({ readOnly }: PageShareModalProps) {
   const { t } = useTranslation();
-  const { pageSlug, spaceSlug } = useParams();
+  const { pageSlug } = useParams();
   const pageSlugId = extractPageSlugId(pageSlug);
   const [opened, { open, close }] = useDisclosure(false);
   const hasPagePermissions = useHasFeature(Feature.PAGE_PERMISSIONS);
@@ -40,19 +40,23 @@ export function PageShareModal({ readOnly }: PageShareModalProps) {
   );
 
   const [workspace] = useAtom(workspaceAtom);
-  const { data: space } = useSpaceQuery(spaceSlug);
-  const workspaceSharingDisabled = workspace?.settings?.sharing?.disabled === true;
-  const spaceSharingDisabled = space?.settings?.sharing?.disabled === true;
-
   const { data: page } = usePageQuery({ pageId: pageSlugId });
   const pageId = page?.id;
+  const { data: space } = useGetSpaceBySlugQuery(page?.space?.slug);
+  const showAccessTab =
+    space && !(space.personalOwnerId && space.isDefaultPersonal === false);
+  const workspaceSharingDisabled =
+    workspace?.settings?.sharing?.disabled === true;
+  const spaceSharingDisabled = space?.settings?.sharing?.disabled === true;
   const isRestricted = page?.permissions?.hasRestriction ?? false;
 
   const { data: share } = useShareForPageQuery(pageId);
   const isPubliclyShared = !!share;
 
   const { data: restrictionInfo, isLoading: restrictionLoading } =
-    usePageRestrictionInfoQuery(opened && hasPagePermissions ? pageId : undefined);
+    usePageRestrictionInfoQuery(
+      opened && hasPagePermissions && showAccessTab ? pageId : undefined,
+    );
 
   return (
     <>
@@ -72,7 +76,9 @@ export function PageShareModal({ readOnly }: PageShareModalProps) {
         }
         variant="default"
         onClick={() => {
-          setActiveTab(isPubliclyShared ? "publish" : hasPagePermissions ? "access" : "publish");
+          setActiveTab(
+            isPubliclyShared || !hasPagePermissions ? "publish" : "access",
+          );
           open();
         }}
       >
@@ -86,9 +92,13 @@ export function PageShareModal({ readOnly }: PageShareModalProps) {
         size={600}
         closeButtonProps={{ "aria-label": t("Close") }}
       >
-        <Tabs value={activeTab} color="dark" onChange={setActiveTab}>
+        <Tabs
+          value={showAccessTab ? activeTab : "publish"}
+          color="dark"
+          onChange={setActiveTab}
+        >
           <Tabs.List mb="md">
-            <Tabs.Tab value="access">{t("Access")}</Tabs.Tab>
+            {showAccessTab && <Tabs.Tab value="access">{t("Access")}</Tabs.Tab>}
             <Tabs.Tab
               value="publish"
               rightSection={
@@ -101,35 +111,39 @@ export function PageShareModal({ readOnly }: PageShareModalProps) {
             </Tabs.Tab>
           </Tabs.List>
 
-          <Tabs.Panel value="access">
-            {!hasPagePermissions ? (
-              <Stack align="center" py="md">
-                <IconLock size={20} stroke={1.5} />
-                <Text size="sm" ta="center" fw={500}>
-                  {t("Page permissions")}
-                </Text>
-                <Text size="sm" c="dimmed" ta="center">
-                  {t(
-                    "Control who can view and edit individual pages. Available with an enterprise license.",
-                  )}
-                </Text>
-              </Stack>
-            ) : restrictionLoading || !pageId || !restrictionInfo ? (
-              <Center py="xl">
-                <Loader size="sm" />
-              </Center>
-            ) : (
-              <PagePermissionTab
-                pageId={pageId}
-                restrictionInfo={restrictionInfo}
-              />
-            )}
-          </Tabs.Panel>
+          {showAccessTab && (
+            <Tabs.Panel value="access">
+              {!hasPagePermissions ? (
+                <Stack align="center" py="md">
+                  <IconLock size={20} stroke={1.5} />
+                  <Text size="sm" ta="center" fw={500}>
+                    {t("Page permissions")}
+                  </Text>
+                  <Text size="sm" c="dimmed" ta="center">
+                    {t(
+                      "Control who can view and edit individual pages. Available with an enterprise license.",
+                    )}
+                  </Text>
+                </Stack>
+              ) : restrictionLoading || !pageId || !restrictionInfo ? (
+                <Center py="xl">
+                  <Loader size="sm" />
+                </Center>
+              ) : (
+                <PagePermissionTab
+                  pageId={pageId}
+                  spaceSlug={space.slug}
+                  restrictionInfo={restrictionInfo}
+                />
+              )}
+            </Tabs.Panel>
+          )}
 
           <Tabs.Panel value="publish">
             <PublishTab
               pageId={pageId}
-              readOnly={readOnly}
+              spaceSlug={page?.space?.slug}
+              readOnly={readOnly || !space}
               isRestricted={isRestricted}
               workspaceSharingDisabled={workspaceSharingDisabled}
               spaceSharingDisabled={spaceSharingDisabled}

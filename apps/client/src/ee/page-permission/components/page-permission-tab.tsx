@@ -11,7 +11,7 @@ import {
   ThemeIcon,
 } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import { Link, useParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { IconArrowRight, IconLock, IconShieldLock } from "@tabler/icons-react";
 import { MultiMemberSelect } from "@/features/space/components/multi-member-select";
 import {
@@ -31,15 +31,16 @@ import { buildPageUrl } from "@/features/page/page.utils";
 
 type PagePermissionTabProps = {
   pageId: string;
+  spaceSlug: string;
   restrictionInfo: IPageRestrictionInfo;
 };
 
 export function PagePermissionTab({
   pageId,
+  spaceSlug,
   restrictionInfo,
 }: PagePermissionTabProps) {
   const { t } = useTranslation();
-  const { spaceSlug } = useParams();
   const [memberIds, setMemberIds] = useState<string[]>([]);
   const [role, setRole] = useState<string>(PagePermissionRole.WRITER);
 

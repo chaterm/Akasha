@@ -11,6 +11,7 @@ describe('PageAccessService API key policy', () => {
 
   const createService = () => {
     const pagePermissionRepo = {
+      hasRestrictedAncestor: jest.fn(),
       canUserEditPage: jest.fn().mockResolvedValue({
         hasAnyRestriction: true,
         canAccess: true,
@@ -85,4 +86,23 @@ describe('PageAccessService API key policy', () => {
       service.validateCanReadSourceWithPermissions(personalPage, apiUser),
     ).resolves.toEqual({ canEdit: true, hasRestriction: true });
   });
+
+  it.each([true, false])(
+    'reports the actual restriction state (%s) for workspace owners',
+    async (hasRestriction) => {
+      const { service, pagePermissionRepo, spaceAbility } = createService();
+      const owner = { ...apiUser, role: UserRole.OWNER };
+      pagePermissionRepo.hasRestrictedAncestor.mockResolvedValue(
+        hasRestriction,
+      );
+
+      await expect(
+        service.validateCanReadSourceWithPermissions(page, owner),
+      ).resolves.toEqual({ canEdit: true, hasRestriction });
+      await expect(service.validateCanEdit(page, owner)).resolves.toEqual({
+        hasRestriction,
+      });
+      expect(spaceAbility.createForUser).not.toHaveBeenCalled();
+    },
+  );
 });

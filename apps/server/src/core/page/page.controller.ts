@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   ForbiddenException,
   HttpCode,
@@ -64,7 +65,7 @@ import {
   UserRole,
 } from '../../common/helpers/types/permission';
 import { InjectKysely } from 'nestjs-kysely';
-import { KyselyDB } from '@akasha/db/types/kysely.types';
+import { KyselyDB, KyselyTransaction } from '@akasha/db/types/kysely.types';
 import { executeTx } from '@akasha/db/utils';
 import { resolvePageAuthorDisplay } from './services/page-author-display';
 import { RestorePageAuthorsDto } from './dto/restore-page-authors.dto';
@@ -258,14 +259,16 @@ export class PageController {
 
   @HttpCode(HttpStatus.OK)
   @Post('permission-info')
-  async getPagePermissionInfo(@Body() dto: PageIdDto, @AuthUser() user: User) {
-    const page = await this.pageRepo.findById(dto.pageId);
-    if (!page) {
-      throw new NotFoundException('Page not found');
-    }
-
+  async getPagePermissionInfo(
+    @Body() dto: PageIdDto,
+    @AuthUser() user: User,
+    @AuthWorkspace() workspace: Workspace,
+  ) {
+    const page = await this.findPageForPermissions(dto.pageId, workspace.id);
     const permissions =
       await this.pageAccessService.validateCanViewWithPermissions(page, user);
+    await this.pageAccessService.assertPagePermissionsAvailable(page);
+
     const pageAccess = await this.pagePermissionRepo.findPageAccessByPageId(
       page.id,
     );
@@ -276,7 +279,9 @@ export class PageController {
       | { id: string; slugId: string; title: string }
       | undefined;
     if (restrictedAncestor && restrictedAncestor.depth > 0) {
-      const ancestor = await this.pageRepo.findById(restrictedAncestor.pageId);
+      const ancestor = await this.pageRepo.findById(restrictedAncestor.pageId, {
+        workspaceId: workspace.id,
+      });
       if (ancestor) {
         inheritedFrom = {
           id: ancestor.id,
@@ -307,13 +312,11 @@ export class PageController {
     @Body() dto: PageIdDto,
     @Body() pagination: PaginationOptions,
     @AuthUser() user: User,
+    @AuthWorkspace() workspace: Workspace,
   ) {
-    const page = await this.pageRepo.findById(dto.pageId);
-    if (!page) {
-      throw new NotFoundException('Page not found');
-    }
-
+    const page = await this.findPageForPermissions(dto.pageId, workspace.id);
     await this.pageAccessService.validateCanView(page, user);
+    await this.pageAccessService.assertPagePermissionsAvailable(page);
 
     const pageAccess = await this.pagePermissionRepo.findPageAccessByPageId(
       page.id,
@@ -344,69 +347,73 @@ export class PageController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    const page = await this.pageRepo.findById(dto.pageId);
-    if (!page || page.deletedAt || page.workspaceId !== workspace.id) {
-      throw new NotFoundException('Page not found');
-    }
-
-    await this.pageAccessService.validateCanEdit(page, user);
-
-    await executeTx(this.db, async (trx) => {
-      let pageAccess = await this.pagePermissionRepo.findPageAccessByPageId(
-        page.id,
-        trx,
-      );
-      if (!pageAccess) {
-        pageAccess = await this.pagePermissionRepo.insertPageAccess(
-          {
-            pageId: page.id,
-            workspaceId: workspace.id,
-            spaceId: page.spaceId,
-            accessLevel: PageAccessLevel.RESTRICTED,
-            creatorId: user.id,
-          },
+    await this.updatePagePermissions(
+      dto.pageId,
+      user,
+      workspace.id,
+      async (page, trx) => {
+        let pageAccess = await this.pagePermissionRepo.findPageAccessByPageId(
+          page.id,
           trx,
         );
-      }
-
-      const existing = await this.pagePermissionRepo.findPagePermissionByUserId(
-        pageAccess.id,
-        user.id,
-        trx,
-      );
-      if (existing) {
-        await this.pagePermissionRepo.updatePagePermissionRole(
-          pageAccess.id,
-          PagePermissionRole.WRITER,
-          { userId: user.id },
-          trx,
-        );
-      } else {
-        await this.pagePermissionRepo.insertPagePermissions(
-          [
+        if (!pageAccess) {
+          pageAccess = await this.pagePermissionRepo.insertPageAccess(
             {
-              pageAccessId: pageAccess.id,
-              userId: user.id,
-              role: PagePermissionRole.WRITER,
-              addedById: user.id,
+              pageId: page.id,
+              workspaceId: workspace.id,
+              spaceId: page.spaceId,
+              accessLevel: PageAccessLevel.RESTRICTED,
+              creatorId: user.id,
             },
-          ],
-          trx,
-        );
-      }
-    });
+            trx,
+          );
+        }
+
+        const existing =
+          await this.pagePermissionRepo.findPagePermissionByUserId(
+            pageAccess.id,
+            user.id,
+            trx,
+          );
+        if (existing) {
+          await this.pagePermissionRepo.updatePagePermissionRole(
+            pageAccess.id,
+            PagePermissionRole.WRITER,
+            { userId: user.id },
+            trx,
+          );
+        } else {
+          await this.pagePermissionRepo.insertPagePermissions(
+            [
+              {
+                pageAccessId: pageAccess.id,
+                userId: user.id,
+                role: PagePermissionRole.WRITER,
+                addedById: user.id,
+              },
+            ],
+            trx,
+          );
+        }
+      },
+    );
   }
 
   @HttpCode(HttpStatus.OK)
   @Post('remove-restriction')
-  async removePageRestriction(@Body() dto: PageIdDto, @AuthUser() user: User) {
-    const page = await this.pageRepo.findById(dto.pageId);
-    if (!page || page.deletedAt) {
-      throw new NotFoundException('Page not found');
-    }
-
-    await this.pageAccessService.validateCanEdit(page, user);
-    await this.pagePermissionRepo.deletePageAccess(page.id);
+  async removePageRestriction(
+    @Body() dto: PageIdDto,
+    @AuthUser() user: User,
+    @AuthWorkspace() workspace: Workspace,
+  ) {
+    await this.updatePagePermissions(
+      dto.pageId,
+      user,
+      workspace.id,
+      async (page, trx) => {
+        await this.pagePermissionRepo.deletePageAccess(page.id, trx);
+      },
+    );
   }
 
   @HttpCode(HttpStatus.OK)
@@ -422,90 +429,88 @@ export class PageController {
       throw new BadRequestException('No users or groups provided');
     }
 
-    const page = await this.pageRepo.findById(dto.pageId);
-    if (!page || page.deletedAt || page.workspaceId !== workspace.id) {
-      throw new NotFoundException('Page not found');
-    }
-
-    await this.pageAccessService.validateCanEdit(page, user);
-    await this.assertNormalPermissionUsers(userIds, workspace.id);
-
-    await executeTx(this.db, async (trx) => {
-      let pageAccess = await this.pagePermissionRepo.findPageAccessByPageId(
-        page.id,
-        trx,
-      );
-      if (!pageAccess) {
-        pageAccess = await this.pagePermissionRepo.insertPageAccess(
-          {
-            pageId: page.id,
-            workspaceId: workspace.id,
-            spaceId: page.spaceId,
-            accessLevel: PageAccessLevel.RESTRICTED,
-            creatorId: user.id,
-          },
+    await this.updatePagePermissions(
+      dto.pageId,
+      user,
+      workspace.id,
+      async (page, trx) => {
+        await this.assertNormalPermissionUsers(userIds, workspace.id, trx);
+        let pageAccess = await this.pagePermissionRepo.findPageAccessByPageId(
+          page.id,
           trx,
         );
-      }
-
-      for (const userId of userIds) {
-        const existing =
-          await this.pagePermissionRepo.findPagePermissionByUserId(
-            pageAccess.id,
-            userId,
-            trx,
-          );
-        if (existing) {
-          await this.pagePermissionRepo.updatePagePermissionRole(
-            pageAccess.id,
-            dto.role,
-            { userId },
-            trx,
-          );
-        } else {
-          await this.pagePermissionRepo.insertPagePermissions(
-            [
-              {
-                pageAccessId: pageAccess.id,
-                userId,
-                role: dto.role,
-                addedById: user.id,
-              },
-            ],
+        if (!pageAccess) {
+          pageAccess = await this.pagePermissionRepo.insertPageAccess(
+            {
+              pageId: page.id,
+              workspaceId: workspace.id,
+              spaceId: page.spaceId,
+              accessLevel: PageAccessLevel.RESTRICTED,
+              creatorId: user.id,
+            },
             trx,
           );
         }
-      }
 
-      for (const groupId of groupIds) {
-        const existing =
-          await this.pagePermissionRepo.findPagePermissionByGroupId(
-            pageAccess.id,
-            groupId,
-            trx,
-          );
-        if (existing) {
-          await this.pagePermissionRepo.updatePagePermissionRole(
-            pageAccess.id,
-            dto.role,
-            { groupId },
-            trx,
-          );
-        } else {
-          await this.pagePermissionRepo.insertPagePermissions(
-            [
-              {
-                pageAccessId: pageAccess.id,
-                groupId,
-                role: dto.role,
-                addedById: user.id,
-              },
-            ],
-            trx,
-          );
+        for (const userId of userIds) {
+          const existing =
+            await this.pagePermissionRepo.findPagePermissionByUserId(
+              pageAccess.id,
+              userId,
+              trx,
+            );
+          if (existing) {
+            await this.pagePermissionRepo.updatePagePermissionRole(
+              pageAccess.id,
+              dto.role,
+              { userId },
+              trx,
+            );
+          } else {
+            await this.pagePermissionRepo.insertPagePermissions(
+              [
+                {
+                  pageAccessId: pageAccess.id,
+                  userId,
+                  role: dto.role,
+                  addedById: user.id,
+                },
+              ],
+              trx,
+            );
+          }
         }
-      }
-    });
+
+        for (const groupId of groupIds) {
+          const existing =
+            await this.pagePermissionRepo.findPagePermissionByGroupId(
+              pageAccess.id,
+              groupId,
+              trx,
+            );
+          if (existing) {
+            await this.pagePermissionRepo.updatePagePermissionRole(
+              pageAccess.id,
+              dto.role,
+              { groupId },
+              trx,
+            );
+          } else {
+            await this.pagePermissionRepo.insertPagePermissions(
+              [
+                {
+                  pageAccessId: pageAccess.id,
+                  groupId,
+                  role: dto.role,
+                  addedById: user.id,
+                },
+              ],
+              trx,
+            );
+          }
+        }
+      },
+    );
   }
 
   @HttpCode(HttpStatus.OK)
@@ -513,6 +518,7 @@ export class PageController {
   async removePagePermission(
     @Body() dto: RemovePagePermissionDto,
     @AuthUser() user: User,
+    @AuthWorkspace() workspace: Workspace,
   ) {
     const userIds = dto.userIds ?? [];
     const groupIds = dto.groupIds ?? [];
@@ -520,31 +526,31 @@ export class PageController {
       throw new BadRequestException('No users or groups provided');
     }
 
-    const page = await this.pageRepo.findById(dto.pageId);
-    if (!page || page.deletedAt) {
-      throw new NotFoundException('Page not found');
-    }
+    await this.updatePagePermissions(
+      dto.pageId,
+      user,
+      workspace.id,
+      async (page, trx) => {
+        const pageAccess = await this.pagePermissionRepo.findPageAccessByPageId(
+          page.id,
+          trx,
+        );
+        if (!pageAccess) {
+          return;
+        }
 
-    await this.pageAccessService.validateCanEdit(page, user);
-    const pageAccess = await this.pagePermissionRepo.findPageAccessByPageId(
-      page.id,
+        await this.pagePermissionRepo.deletePagePermissionsByUserIds(
+          pageAccess.id,
+          userIds,
+          trx,
+        );
+        await this.pagePermissionRepo.deletePagePermissionsByGroupIds(
+          pageAccess.id,
+          groupIds,
+          trx,
+        );
+      },
     );
-    if (!pageAccess) {
-      return;
-    }
-
-    await executeTx(this.db, async (trx) => {
-      await this.pagePermissionRepo.deletePagePermissionsByUserIds(
-        pageAccess.id,
-        userIds,
-        trx,
-      );
-      await this.pagePermissionRepo.deletePagePermissionsByGroupIds(
-        pageAccess.id,
-        groupIds,
-        trx,
-      );
-    });
   }
 
   @HttpCode(HttpStatus.OK)
@@ -558,35 +564,81 @@ export class PageController {
       throw new BadRequestException('Provide exactly one user or group');
     }
 
-    const page = await this.pageRepo.findById(dto.pageId);
+    await this.updatePagePermissions(
+      dto.pageId,
+      user,
+      workspace.id,
+      async (page, trx) => {
+        if (dto.userId) {
+          await this.assertNormalPermissionUsers(
+            [dto.userId],
+            workspace.id,
+            trx,
+          );
+        }
+        const pageAccess = await this.pagePermissionRepo.findPageAccessByPageId(
+          page.id,
+          trx,
+        );
+        if (!pageAccess) {
+          throw new NotFoundException('Page restriction not found');
+        }
+
+        await this.pagePermissionRepo.updatePagePermissionRole(
+          pageAccess.id,
+          dto.role,
+          { userId: dto.userId, groupId: dto.groupId },
+          trx,
+        );
+      },
+    );
+  }
+
+  private async findPageForPermissions(
+    pageId: string,
+    workspaceId: string,
+    trx?: KyselyTransaction,
+  ): Promise<Page> {
+    const page = await this.pageRepo.findById(pageId, {
+      workspaceId,
+      ...(trx && { trx, withLock: true }),
+    });
     if (!page || page.deletedAt) {
       throw new NotFoundException('Page not found');
     }
+    return page;
+  }
 
+  private async updatePagePermissions(
+    pageId: string,
+    user: User,
+    workspaceId: string,
+    update: (page: Page, trx: KyselyTransaction) => Promise<void>,
+  ): Promise<void> {
+    const page = await this.findPageForPermissions(pageId, workspaceId);
     await this.pageAccessService.validateCanEdit(page, user);
-    if (dto.userId) {
-      await this.assertNormalPermissionUsers([dto.userId], workspace.id);
-    }
-    const pageAccess = await this.pagePermissionRepo.findPageAccessByPageId(
-      page.id,
-    );
-    if (!pageAccess) {
-      throw new NotFoundException('Page restriction not found');
-    }
+    await this.pageAccessService.assertPagePermissionsAvailable(page);
 
-    await this.pagePermissionRepo.updatePagePermissionRole(
-      pageAccess.id,
-      dto.role,
-      { userId: dto.userId, groupId: dto.groupId },
-    );
+    await executeTx(this.db, async (trx) => {
+      const currentPage = await this.findPageForPermissions(
+        page.id,
+        workspaceId,
+        trx,
+      );
+      if (currentPage.spaceId !== page.spaceId) {
+        throw new ConflictException('Page moved to another space. Try again.');
+      }
+      await update(currentPage, trx);
+    });
   }
 
   private async assertNormalPermissionUsers(
     userIds: string[],
     workspaceId: string,
+    trx: KyselyTransaction,
   ): Promise<void> {
     if (userIds.length === 0) return;
-    const normalUserIds = await this.db
+    const normalUserIds = await trx
       .selectFrom('users')
       .select('id')
       .where('id', 'in', userIds)
