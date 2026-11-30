@@ -2,9 +2,15 @@ jest.mock('../../collaboration/collaboration.gateway', () => ({
   CollaborationGateway: class CollaborationGateway {},
 }));
 
-import { ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { PaginationOptions } from '@akasha/db/pagination/pagination-options';
+import type { Page, User, Workspace } from '@akasha/db/types/entity.types';
 import { withApiKeyAccess } from '../../common/auth/api-key-access';
-import { UserRole } from '../../common/helpers/types/permission';
+import {
+  PagePermissionRole,
+  UserRole,
+} from '../../common/helpers/types/permission';
+import { PageAccessService } from './page-access/page-access.service';
 import { PageController } from './page.controller';
 
 describe('PageController', () => {
@@ -232,5 +238,194 @@ describe('PageController', () => {
 
       expect(pageRepo.searchPagesInSpace).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('PageController page permissions', () => {
+  const workspace = { id: 'workspace-1' } as Workspace;
+  const owner = { id: 'owner-1', role: UserRole.OWNER } as User;
+  const page = {
+    id: 'page-1',
+    spaceId: 'space-1',
+    workspaceId: workspace.id,
+  } as Page;
+  const dto = { pageId: page.id };
+  const role = PagePermissionRole.READER;
+  const groupId = 'group-1';
+
+  function createSubject(space: {
+    personalOwnerId: string | null;
+    isDefaultPersonal: boolean;
+  }) {
+    const pageRepo = { findById: jest.fn() };
+    const pagePermissionRepo = {
+      hasRestrictedAncestor: jest.fn().mockResolvedValue(false),
+      findRestrictedAncestor: jest.fn().mockResolvedValue(undefined),
+      findPageAccessByPageId: jest.fn().mockResolvedValue({ id: 'access-1' }),
+      getPagePermissionsPaginated: jest.fn().mockResolvedValue({ items: [] }),
+      findPagePermissionByUserId: jest.fn().mockResolvedValue(undefined),
+      findPagePermissionByGroupId: jest.fn().mockResolvedValue(undefined),
+      insertPagePermissions: jest.fn(),
+      deletePageAccess: jest.fn(),
+      deletePagePermissionsByUserIds: jest.fn(),
+      deletePagePermissionsByGroupIds: jest.fn(),
+      updatePagePermissionRole: jest.fn(),
+    };
+    const db = {
+      transaction: jest.fn(() => ({
+        execute: async (callback: (transaction: object) => unknown) =>
+          callback(db),
+      })),
+    };
+    const spaceRepo = { findById: jest.fn().mockResolvedValue(space) };
+    const pageAccessService = new PageAccessService(
+      pagePermissionRepo as never,
+      {} as never,
+      spaceRepo as never,
+    );
+    const controller = new PageController(
+      {} as never,
+      pageRepo as never,
+      pagePermissionRepo as never,
+      {} as never,
+      {} as never,
+      pageAccessService,
+      {} as never,
+      {} as never,
+      db as never,
+      {} as never,
+      {} as never,
+    );
+
+    return { controller, pageRepo, pagePermissionRepo, spaceRepo };
+  }
+
+  const endpoints: Array<
+    [string, (controller: PageController) => Promise<unknown>]
+  > = [
+    [
+      'permission-info',
+      (controller) => controller.getPagePermissionInfo(dto, owner, workspace),
+    ],
+    [
+      'permissions',
+      (controller) =>
+        controller.getPagePermissions(
+          dto,
+          new PaginationOptions(),
+          owner,
+          workspace,
+        ),
+    ],
+    [
+      'restrict',
+      (controller) => controller.restrictPage(dto, owner, workspace),
+    ],
+    [
+      'remove-restriction',
+      (controller) => controller.removePageRestriction(dto, owner, workspace),
+    ],
+    [
+      'add-permission',
+      (controller) =>
+        controller.addPagePermission(
+          { ...dto, role, groupIds: [groupId] },
+          owner,
+          workspace,
+        ),
+    ],
+    [
+      'remove-permission',
+      (controller) =>
+        controller.removePagePermission(
+          { ...dto, groupIds: [groupId] },
+          owner,
+          workspace,
+        ),
+    ],
+    [
+      'update-permission',
+      (controller) =>
+        controller.updatePagePermissionRole(
+          { ...dto, role, groupId },
+          owner,
+          workspace,
+        ),
+    ],
+  ];
+
+  const publicSpace = { personalOwnerId: null, isDefaultPersonal: false };
+  const defaultPersonalSpace = {
+    personalOwnerId: owner.id,
+    isDefaultPersonal: true,
+  };
+  const privateSpace = { personalOwnerId: owner.id, isDefaultPersonal: false };
+
+  it.each(endpoints)(
+    '%s scopes page lookup before checking workspace owner permissions',
+    async (_, call) => {
+      const { controller, pageRepo, spaceRepo, pagePermissionRepo } =
+        createSubject(publicSpace);
+      pageRepo.findById.mockImplementation(async (_, options) =>
+        options?.workspaceId === workspace.id
+          ? undefined
+          : { ...page, workspaceId: 'other-workspace' },
+      );
+
+      await expect(call(controller)).rejects.toBeInstanceOf(NotFoundException);
+      expect(pageRepo.findById).toHaveBeenCalledWith(page.id, {
+        workspaceId: workspace.id,
+      });
+      expect(spaceRepo.findById).not.toHaveBeenCalled();
+      expect(pagePermissionRepo.findPageAccessByPageId).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(endpoints)(
+    '%s rejects owner requests for a self-created private space',
+    async (_, call) => {
+      const { controller, pageRepo, pagePermissionRepo } =
+        createSubject(privateSpace);
+      pageRepo.findById.mockResolvedValue(page);
+
+      await expect(call(controller)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(pagePermissionRepo.findPageAccessByPageId).not.toHaveBeenCalled();
+      expect(pagePermissionRepo.deletePageAccess).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(endpoints)(
+    '%s remains available in public and default personal spaces',
+    async (_, call) => {
+      for (const space of [publicSpace, defaultPersonalSpace]) {
+        const { controller, pageRepo, spaceRepo } = createSubject(space);
+        pageRepo.findById.mockResolvedValue(page);
+
+        await call(controller);
+        expect(spaceRepo.findById).toHaveBeenCalledWith(
+          page.spaceId,
+          workspace.id,
+        );
+      }
+    },
+  );
+
+  it('does not change permissions if the page moves before the write', async () => {
+    const { controller, pageRepo, pagePermissionRepo } =
+      createSubject(publicSpace);
+    pageRepo.findById.mockResolvedValueOnce(page).mockResolvedValueOnce({
+      ...page,
+      spaceId: 'another-space',
+    });
+
+    await expect(
+      controller.removePageRestriction(dto, owner, workspace),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(pageRepo.findById).toHaveBeenLastCalledWith(page.id, {
+      workspaceId: workspace.id,
+      withLock: true,
+      trx: expect.anything(),
+    });
+    expect(pagePermissionRepo.deletePageAccess).not.toHaveBeenCalled();
   });
 });
