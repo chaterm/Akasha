@@ -36,6 +36,10 @@ export default function SpaceSettingsModal({
     SpaceCaslAction.Manage,
     SpaceCaslSubject.Settings,
   );
+  const isPrivateSpace = Boolean(
+    space?.personalOwnerId && !space.isDefaultPersonal,
+  );
+  const defaultTab = isPrivateSpace ? "general" : "members";
 
   return (
     <>
@@ -60,15 +64,21 @@ export default function SpaceSettingsModal({
           </Modal.Header>
           <Modal.Body>
             <div style={{ height: rem(600) }}>
-              <Tabs color="dark" defaultValue="members">
+              <Tabs
+                color="dark"
+                key={`${space?.id ?? spaceId}-${defaultTab}`}
+                defaultValue={defaultTab}
+              >
                 <Tabs.List>
                   <Tabs.Tab fw={500} value="general">
                     {t("Settings")}
                   </Tabs.Tab>
-                  <Tabs.Tab fw={500} value="members">
-                    {t("Members")}
-                  </Tabs.Tab>
-                  {canManageSettings && (
+                  {!isPrivateSpace && (
+                    <Tabs.Tab fw={500} value="members">
+                      {t("Members")}
+                    </Tabs.Tab>
+                  )}
+                  {!isPrivateSpace && canManageSettings && (
                     <Tabs.Tab fw={500} value="security">
                       {t("Security")}
                     </Tabs.Tab>
@@ -86,35 +96,39 @@ export default function SpaceSettingsModal({
                   </ScrollArea>
                 </Tabs.Panel>
 
-                <Tabs.Panel value="members">
-                  <SpaceMembersList
-                    spaceId={space?.id}
-                    personalOwnerId={space?.personalOwnerId}
-                    readOnly={spaceAbility.cannot(
-                      SpaceCaslAction.Manage,
-                      SpaceCaslSubject.Member,
-                    )}
-                    action={
-                      canInviteMembers ? (
-                        <AddSpaceMembersModal spaceId={space?.id} />
-                      ) : undefined
-                    }
-                  />
-                </Tabs.Panel>
-
-                <Tabs.Panel value="security">
-                  <ScrollArea h={580} scrollbarSize={5} pr={8}>
-                    <div style={{ paddingBottom: "100px" }}>
-                      <SpaceSecuritySettings
-                        space={space}
+                {!isPrivateSpace && (
+                  <>
+                    <Tabs.Panel value="members">
+                      <SpaceMembersList
+                        spaceId={space?.id}
+                        personalOwnerId={space?.personalOwnerId}
                         readOnly={spaceAbility.cannot(
                           SpaceCaslAction.Manage,
-                          SpaceCaslSubject.Settings,
+                          SpaceCaslSubject.Member,
                         )}
+                        action={
+                          canInviteMembers ? (
+                            <AddSpaceMembersModal spaceId={space?.id} />
+                          ) : undefined
+                        }
                       />
-                    </div>
-                  </ScrollArea>
-                </Tabs.Panel>
+                    </Tabs.Panel>
+
+                    <Tabs.Panel value="security">
+                      <ScrollArea h={580} scrollbarSize={5} pr={8}>
+                        <div style={{ paddingBottom: "100px" }}>
+                          <SpaceSecuritySettings
+                            space={space}
+                            readOnly={spaceAbility.cannot(
+                              SpaceCaslAction.Manage,
+                              SpaceCaslSubject.Settings,
+                            )}
+                          />
+                        </div>
+                      </ScrollArea>
+                    </Tabs.Panel>
+                  </>
+                )}
               </Tabs>
             </div>
           </Modal.Body>

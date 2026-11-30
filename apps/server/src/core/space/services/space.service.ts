@@ -39,6 +39,8 @@ import {
 } from '../../../integrations/audit/audit.service';
 import { ErrorCode, errorBody } from '../../../common/errors/error-codes';
 
+export const MAX_SELF_CREATED_PERSONAL_SPACES = 20;
+
 @Injectable()
 export class SpaceService {
   private readonly logger = new Logger(SpaceService.name);
@@ -121,6 +123,10 @@ export class SpaceService {
       );
     }
 
+    if (createSpaceDto.type === 'personal') {
+      await this.assertPersonalSpaceQuota(userId, workspaceId, trx);
+    }
+
     return await this.spaceRepo.insertSpace(
       {
         name: createSpaceDto.name ?? 'untitled space',
@@ -132,6 +138,30 @@ export class SpaceService {
       },
       trx,
     );
+  }
+
+  // 默认用户空间不计入；同一用户的并发创建靠 advisory 锁串行
+  private async assertPersonalSpaceQuota(
+    userId: string,
+    workspaceId: string,
+    trx?: KyselyTransaction,
+  ): Promise<void> {
+    if (trx) {
+      await this.spaceRepo.lockPersonalSpacesForUser(userId, workspaceId, trx);
+    }
+    const count = await this.spaceRepo.countSelfCreatedPersonalSpaces({
+      userId,
+      workspaceId,
+      trx,
+    });
+    if (count >= MAX_SELF_CREATED_PERSONAL_SPACES) {
+      throw new BadRequestException(
+        errorBody(
+          ErrorCode.PERSONAL_SPACE_LIMIT_REACHED,
+          `You can create up to ${MAX_SELF_CREATED_PERSONAL_SPACES} private spaces`,
+        ),
+      );
+    }
   }
 
   async updateSpace(

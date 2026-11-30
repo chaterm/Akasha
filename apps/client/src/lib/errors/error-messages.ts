@@ -27,6 +27,8 @@ export const ERROR_CODE_MESSAGES: Record<string, string> = {
   SPACE_SLUG_TAKEN: "This space slug is already in use",
   SPACE_LAST_ADMIN: "The space must keep at least one admin with full access",
   PERSONAL_SPACE_PROTECTED: "This cannot be changed for a personal space",
+  PERSONAL_SPACE_LIMIT_REACHED:
+    "You can create up to 20 private spaces. Delete an unused one and try again",
 
   PAGE_DELETE_REQUIRES_SPACE_ADMIN:
     "Only space admins can permanently delete pages",

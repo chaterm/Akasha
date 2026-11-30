@@ -47,7 +47,7 @@ export default function FavoriteSpacesGrid() {
         {t("Favorite spaces")}
       </Title>
 
-      <SimpleGrid cols={{ base: 1, xs: 2, sm: 4 }}>
+      <SimpleGrid cols={{ base: 1, xs: 2, sm: 4, lg: 5, xl: 6 }}>
         {visibleSpaces.map((space) => (
           <Card
             key={space.id}

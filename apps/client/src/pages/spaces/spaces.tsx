@@ -97,7 +97,7 @@ export default function Spaces() {
         </title>
       </Helmet>
 
-      <Container size="800" py="xl">
+      <Container size="xl" py="xl">
         <Group justify="space-between" mb="lg">
           <Title order={1} size="h3">
             {t("Spaces")}
@@ -147,7 +147,7 @@ export default function Spaces() {
                     }}
                     data={[
                       { value: "public", label: t("Public space") },
-                      { value: "default", label: t("Default personal space") },
+                      { value: "default", label: t("User space") },
                       { value: "created", label: t("Private space") },
                     ]}
                     onChange={(value) => {
