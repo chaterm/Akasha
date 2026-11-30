@@ -34,6 +34,7 @@ export class PageAccessService {
   }
 
   async validateCanView(page: Page, user: User): Promise<void> {
+    this.assertSameWorkspace(page, user);
     if (user.role === UserRole.OWNER) {
       return;
     }
@@ -57,6 +58,7 @@ export class PageAccessService {
     page: Page,
     user: User,
   ): Promise<{ canEdit: boolean; hasRestriction: boolean }> {
+    this.assertSameWorkspace(page, user);
     if (user.role === UserRole.OWNER) {
       const hasRestriction =
         await this.pagePermissionRepo.hasRestrictedAncestor(page.id);
@@ -102,6 +104,7 @@ export class PageAccessService {
     page: Page,
     user: User,
   ): Promise<{ hasRestriction: boolean }> {
+    this.assertSameWorkspace(page, user);
     if (user.role === UserRole.OWNER) {
       const hasRestriction =
         await this.pagePermissionRepo.hasRestrictedAncestor(page.id);
@@ -135,6 +138,7 @@ export class PageAccessService {
     user: User,
     workspaceId: string,
   ): Promise<void> {
+    this.assertSameWorkspace(page, user);
     if (user.role === UserRole.OWNER) {
       return;
     }
@@ -152,6 +156,12 @@ export class PageAccessService {
     const settings = space?.settings as Record<string, any> | null;
     if (!settings?.comments?.allowViewerComments) {
       throw new ForbiddenException();
+    }
+  }
+
+  private assertSameWorkspace(page: Page, user: User): void {
+    if (page.workspaceId !== user.workspaceId) {
+      throw new NotFoundException('Page not found');
     }
   }
 }

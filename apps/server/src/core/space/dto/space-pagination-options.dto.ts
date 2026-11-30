@@ -39,6 +39,10 @@ export class SpacePaginationOptions {
   role?: SpaceRole;
 
   @IsOptional()
+  @IsBoolean()
+  canEditPages?: boolean;
+
+  @IsOptional()
   @IsIn(['public', 'personal', 'created-personal', 'favorites'])
   type?: 'public' | 'personal' | 'created-personal' | 'favorites';
 

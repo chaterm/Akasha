@@ -86,13 +86,13 @@ const groupedData: DataGroup[] = [
         label: "General",
         icon: IconSettings,
         path: "/settings/workspace",
-        role: "owner",
+        role: "admin",
       },
       {
         label: "Members",
         icon: IconUsers,
         path: "/settings/members",
-        role: "owner",
+        role: "admin",
       },
       {
         label: "Billing",
@@ -105,13 +105,13 @@ const groupedData: DataGroup[] = [
         label: "Groups",
         icon: IconUsersGroup,
         path: "/settings/groups",
-        role: "owner",
+        role: "admin",
       },
       {
         label: "Spaces",
         icon: IconSpaces,
         path: "/settings/spaces",
-        role: "owner",
+        role: "admin",
       },
       {
         label: "Public sharing",
@@ -137,7 +137,7 @@ const groupedData: DataGroup[] = [
         label: "AI settings",
         icon: IconSparkles,
         path: "/settings/ai",
-        role: "owner",
+        role: "admin",
       },
       {
         label: "Audit log",

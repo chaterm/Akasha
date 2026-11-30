@@ -35,21 +35,13 @@ export default function SpaceDetails({
   const { t } = useTranslation();
   const { data: space, isLoading, refetch } = useSpaceQuery(spaceId);
   const currentUserId = useAtomValue(currentUserAtom)?.user?.id;
-  const { isAdmin, isOwner } = useUserRole();
-  const isPersonal = space && isPersonalSpace(space);
-  const canManagePersonalSpace =
-    isPersonal &&
-    canManageSettings &&
-    (isAdmin || space.personalOwnerId === currentUserId);
-  const canManageSelfCreatedSpace =
-    canManagePersonalSpace &&
-    !space.isDefaultPersonal &&
-    (isAdmin || space.creatorId === currentUserId);
-  const canExportSpace = isOwner || canManagePersonalSpace;
+  const { isAdmin } = useUserRole();
+  const canExportSpace = canManageSettings;
   const canDeleteSpace =
     space &&
+    canManageSettings &&
     !space.isDefaultPersonal &&
-    (isPersonal ? canManageSelfCreatedSpace : isOwner);
+    (!isPersonalSpace(space) || isAdmin || space.creatorId === currentUserId);
   const [exportOpened, { open: openExportModal, close: closeExportModal }] =
     useDisclosure(false);
   const [isIconUploading, setIsIconUploading] = useState(false);

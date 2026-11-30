@@ -47,8 +47,9 @@ function CommentListWithTabs() {
   const { data: space } = useGetSpaceBySlugQuery(page?.space?.slug);
 
   const canComment =
-    (page?.permissions?.canEdit ?? false) ||
-    space?.settings?.comments?.allowViewerComments === true;
+    !page?.deletedAt &&
+    ((page?.permissions?.canEdit ?? false) ||
+      space?.settings?.comments?.allowViewerComments === true);
 
   const { activeComments, resolvedComments } = useMemo(() => {
     if (!comments?.items) {

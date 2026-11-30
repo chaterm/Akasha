@@ -1067,7 +1067,9 @@ describe('LlmWikiController', () => {
   });
 
   it('reports Space-inherited modes in page compile status', async () => {
+    const validateCanView = jest.fn();
     const controller = createController({
+      pageAccessService: { validateCanView },
       pageRepo: {
         findById: jest.fn().mockResolvedValue({
           id: '11111111-1111-4111-8111-111111111111',
@@ -1095,6 +1097,7 @@ describe('LlmWikiController', () => {
       controller.getPageCompileStatus(
         '11111111-1111-4111-8111-111111111111',
         workspace(),
+        user(),
       ),
     ).resolves.toEqual(
       expect.objectContaining({
@@ -1104,6 +1107,32 @@ describe('LlmWikiController', () => {
         spaceIndexMode: 'original',
       }),
     );
+    expect(validateCanView).toHaveBeenCalledWith(
+      expect.objectContaining({ spaceId: 'space-1' }),
+      user(),
+    );
+  });
+
+  it('requires read access before loading page compile status', async () => {
+    const page = {
+      id: '11111111-1111-4111-8111-111111111111',
+      workspaceId: 'workspace-1',
+      spaceId: 'space-1',
+      deletedAt: null,
+    };
+    const getPageCompileStatus = jest.fn();
+    const controller = createController({
+      pageRepo: { findById: jest.fn().mockResolvedValue(page) },
+      pageAccessService: {
+        validateCanView: jest.fn().mockRejectedValue(new ForbiddenException()),
+      },
+      spaceCompilation: { getPageCompileStatus },
+    });
+
+    await expect(
+      controller.getPageCompileStatus(page.id, workspace(), user()),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(getPageCompileStatus).not.toHaveBeenCalled();
   });
 
   it('rejects immediate publish while the page cooldown is active', async () => {

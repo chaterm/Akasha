@@ -14,6 +14,7 @@ interface SpaceSelectProps {
   width?: number;
   opened?: boolean;
   clearable?: boolean;
+  canEditPages?: boolean;
 }
 
 const renderSelectOption: SelectProps["renderOption"] = ({ option }) => (
@@ -41,6 +42,7 @@ export function SpaceSelect({
   width,
   opened,
   clearable,
+  canEditPages,
 }: SpaceSelectProps) {
   const { t } = useTranslation();
   const [searchValue, setSearchValue] = useState("");
@@ -48,6 +50,7 @@ export function SpaceSelect({
   const { data: spaces, isLoading } = useGetSpacesQuery({
     query: debouncedQuery,
     limit: 50,
+    canEditPages,
   });
 
   const options = useMemo(

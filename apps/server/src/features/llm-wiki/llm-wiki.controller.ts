@@ -282,11 +282,13 @@ export class LlmWikiController {
   async getPageCompileStatus(
     @Param('pageId', ParseUUIDPipe) pageId: string,
     @AuthWorkspace() workspace: Workspace,
+    @AuthUser() user: User,
   ) {
     const page = await this.pageRepo.findById(pageId);
     if (!page || page.workspaceId !== workspace.id || page.deletedAt !== null) {
       throw new NotFoundException('Page not found');
     }
+    await this.pageAccessService.validateCanView(page, user);
     return this.buildPageCompileStatus(page);
   }
 
