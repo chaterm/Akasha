@@ -82,7 +82,9 @@ describe('PersistenceExtension', () => {
     const oldContent = { type: 'doc', content: [] };
     const newContent = {
       type: 'doc',
-      content: [{ type: 'paragraph', content: [] }],
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'edited' }] },
+      ],
     };
     jest.spyOn(TiptapTransformer, 'fromYdoc').mockReturnValue(newContent);
     const { extension, pageRepo, knowledgeQueue } = createSubject(oldContent);
@@ -100,6 +102,138 @@ describe('PersistenceExtension', () => {
     expect(knowledgeQueue.add).toHaveBeenCalledWith(
       QueueJob.PAGE_CONTENT_UPDATED,
       { pageIds: ['page-1'], workspaceId: 'workspace-1' },
+    );
+  });
+
+  it('只自动补齐缺失 ID 时不改变页面负责人', async () => {
+    const oldContent = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          attrs: { id: 'existing-id' },
+          content: [],
+        },
+        { type: 'paragraph', content: [] },
+      ],
+    };
+    const newContent = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          attrs: { id: 'existing-id' },
+          content: [],
+        },
+        {
+          type: 'paragraph',
+          attrs: { id: 'abcdefghijkl' },
+          content: [],
+        },
+      ],
+    };
+    jest.spyOn(TiptapTransformer, 'fromYdoc').mockReturnValue(newContent);
+    const { extension, pageRepo, knowledgeQueue } = createSubject(oldContent);
+    const payloadData = payload();
+
+    await extension.onStoreDocument(payloadData as any);
+
+    expect(pageRepo.updatePage).toHaveBeenCalledTimes(1);
+    expect(pageRepo.updatePage).toHaveBeenCalledWith(
+      {
+        content: newContent,
+        textContent: expect.any(String),
+        ydoc: expect.any(Buffer),
+      },
+      'page-1',
+      expect.anything(),
+      { skipUpdatedAt: true, skipEvent: true },
+    );
+    expect(knowledgeQueue.add).not.toHaveBeenCalled();
+    expect(payloadData.document.broadcastStateless).not.toHaveBeenCalled();
+  });
+
+  it('自动补 ID 时 schema 默认属性差异不改变页面负责人', async () => {
+    const oldContent = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          attrs: { id: null, indent: 0, textAlign: null },
+          content: [{ type: 'text', text: 'same body' }],
+        },
+      ],
+    };
+    const newContent = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          attrs: { id: 'abcdefghijkl', indent: 0 },
+          content: [{ type: 'text', text: 'same body' }],
+        },
+      ],
+    };
+    jest.spyOn(TiptapTransformer, 'fromYdoc').mockReturnValue(newContent);
+    const { extension, pageRepo } = createSubject(oldContent);
+
+    await extension.onStoreDocument(payload() as any);
+
+    expect(pageRepo.updatePage).toHaveBeenCalledWith(
+      {
+        content: newContent,
+        textContent: expect.any(String),
+        ydoc: expect.any(Buffer),
+      },
+      'page-1',
+      expect.anything(),
+      { skipUpdatedAt: true, skipEvent: true },
+    );
+  });
+
+  it('空页面被打开时编辑器初始化的空段落不改变页面负责人', async () => {
+    const newContent = {
+      type: 'doc',
+      content: [{ type: 'paragraph', attrs: { id: 'abcdefghijkl' } }],
+    };
+    jest.spyOn(TiptapTransformer, 'fromYdoc').mockReturnValue(newContent);
+    const { extension, pageRepo } = createSubject(null);
+
+    await extension.onStoreDocument(payload() as any);
+
+    expect(pageRepo.updatePage).toHaveBeenCalledWith(
+      expect.not.objectContaining({ lastUpdatedById: expect.anything() }),
+      'page-1',
+      expect.anything(),
+      { skipUpdatedAt: true, skipEvent: true },
+    );
+  });
+
+  it('修改已有 ID 时仍按真实内容更新处理', async () => {
+    const oldContent = {
+      type: 'doc',
+      content: [
+        { type: 'paragraph', attrs: { id: 'existing-id' }, content: [] },
+      ],
+    };
+    const newContent = {
+      type: 'doc',
+      content: [
+        { type: 'paragraph', attrs: { id: 'changed-id' }, content: [] },
+      ],
+    };
+    jest.spyOn(TiptapTransformer, 'fromYdoc').mockReturnValue(newContent);
+    const { extension, pageRepo } = createSubject(oldContent);
+
+    await extension.onStoreDocument(payload() as any);
+
+    expect(pageRepo.updatePage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        lastUpdatedById: 'editing-user',
+        sourceLastUpdatedByName: null,
+      }),
+      'page-1',
+      expect.anything(),
     );
   });
 

@@ -52,6 +52,7 @@ import { generateHTML, generateJSON } from '../common/helpers/prosemirror/html';
 import { Node, Schema } from '@tiptap/pm/model';
 import * as Y from 'yjs';
 import { Logger } from '@nestjs/common';
+import { isDeepStrictEqual } from 'node:util';
 import {
   hasTableNode,
   serializeTableNode,
@@ -119,6 +120,7 @@ export function jsonToHtml(tiptapJson: any) {
 }
 
 const logger = new Logger('CollaborationUtil');
+const ADDRESSABLE_NODE_TYPES_SET = new Set<string>(ADDRESSABLE_NODE_TYPES);
 
 export function htmlToJson(html: string) {
   const pmJson = generateJSON(html, tiptapExtensions);
@@ -182,6 +184,109 @@ export function isEmptyParagraphDoc(tiptapJson: JSONContent): boolean {
   return (
     !child.content ||
     (Array.isArray(child.content) && child.content.length === 0)
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function normalizeProsemirrorDoc(value: unknown): unknown {
+  try {
+    return jsonToNode(JSON.parse(JSON.stringify(value))).toJSON();
+  } catch {
+    return value;
+  }
+}
+
+// idMode 'fill': 仅允许空 id 被补齐；'ignore': 完全忽略可寻址节点的 id
+function isSameIgnoringIds(
+  a: unknown,
+  b: unknown,
+  idMode: 'fill' | 'ignore',
+): boolean {
+  if (a === b) return true;
+
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return (
+      a.length === b.length &&
+      a.every((item, index) => isSameIgnoringIds(item, b[index], idMode))
+    );
+  }
+
+  if (!isRecord(a) || !isRecord(b)) return isDeepStrictEqual(a, b);
+
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  const addressable =
+    typeof a.type === 'string' && ADDRESSABLE_NODE_TYPES_SET.has(a.type);
+  for (const key of keys) {
+    if (addressable && key === 'attrs') continue;
+    if (!(key in a) || !(key in b)) return false;
+    if (!isSameIgnoringIds(a[key], b[key], idMode)) return false;
+  }
+  if (!addressable) return true;
+
+  const { id: aId, ...aAttrs } = isRecord(a.attrs) ? a.attrs : {};
+  const { id: bId, ...bAttrs } = isRecord(b.attrs) ? b.attrs : {};
+  if (!isDeepStrictEqual(aAttrs, bAttrs)) return false;
+  return idMode === 'ignore' || !aId || aId === bId;
+}
+
+function isEmptyParagraph(node: unknown): boolean {
+  return (
+    isRecord(node) &&
+    node.type === 'paragraph' &&
+    (!Array.isArray(node.content) || node.content.length === 0)
+  );
+}
+
+// 编辑器 TrailingNode 会在末节点不是段落时（含空文档）自动追加一个空段落
+function stripAutomaticTrailingParagraph(
+  oldDoc: Record<string, unknown>,
+  newDoc: unknown,
+): unknown {
+  if (!isRecord(newDoc) || !Array.isArray(newDoc.content)) return newDoc;
+  const oldContent = Array.isArray(oldDoc.content) ? oldDoc.content : [];
+  const newContent = newDoc.content;
+  const oldLast = oldContent[oldContent.length - 1];
+  if (
+    newContent.length === oldContent.length + 1 &&
+    isEmptyParagraph(newContent[newContent.length - 1]) &&
+    !(isRecord(oldLast) && oldLast.type === 'paragraph')
+  ) {
+    return { ...newDoc, content: newContent.slice(0, -1) };
+  }
+  return newDoc;
+}
+
+// 判断 newDoc 相对 oldDoc 是否只是编辑器打开时的自动规范化（补齐缺失的块 id、追加末尾空段落），而非用户编辑
+export function isOnlyAutomaticIdFill(
+  oldDoc: unknown,
+  newDoc: unknown,
+): boolean {
+  const oldRecord = isRecord(oldDoc) ? oldDoc : { type: 'doc', content: [] };
+  newDoc = stripAutomaticTrailingParagraph(oldRecord, newDoc);
+  if (
+    isRecord(newDoc) &&
+    Array.isArray(newDoc.content) &&
+    newDoc.content.length === 0
+  ) {
+    return !Array.isArray(oldRecord.content) || oldRecord.content.length === 0;
+  }
+
+  return isSameIgnoringIds(
+    normalizeProsemirrorDoc(oldRecord),
+    normalizeProsemirrorDoc(newDoc),
+    'fill',
+  );
+}
+
+// 忽略块 id 比较两份文档内容是否一致
+export function isSameDocIgnoringIds(a: unknown, b: unknown): boolean {
+  return isSameIgnoringIds(
+    normalizeProsemirrorDoc(a),
+    normalizeProsemirrorDoc(b),
+    'ignore',
   );
 }
 

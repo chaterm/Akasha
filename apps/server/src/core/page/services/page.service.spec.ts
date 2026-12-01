@@ -10,6 +10,7 @@ import {
 import { TiptapTransformer } from '@hocuspocus/transformer';
 import * as Y from 'yjs';
 import { WEEKLY_REPORT_DRAFT_TEXT } from '../../weekly-report/weekly-report-draft';
+import { QueueJob } from '../../../integrations/queue/constants';
 
 describe('PageService', () => {
   it('strictly validates the second-step JSON and leaves compilation to the content commit', async () => {
@@ -64,12 +65,7 @@ describe('PageService', () => {
       },
     };
     await service.update(pending, dto, { id: 'writer' } as any);
-    expect(pageRepo.updatePage).toHaveBeenCalledWith(
-      expect.anything(),
-      pending.id,
-      undefined,
-      { skipKnowledgeCompile: true },
-    );
+    expect(pageRepo.updatePage).not.toHaveBeenCalled();
     expect(gateway.handleYjsEvent).toHaveBeenCalledWith(
       'updatePageContent',
       'page.page-1',
@@ -253,6 +249,248 @@ describe('PageService', () => {
       trx,
     );
     expect(generalQueue.add).not.toHaveBeenCalled();
+  });
+
+  const createUpdateSubject = () => {
+    const pageRepo = {
+      updatePage: jest.fn().mockResolvedValue(undefined),
+      findById: jest.fn().mockResolvedValue({ id: 'page-1' }),
+    };
+    const generalQueue = { add: jest.fn().mockResolvedValue(undefined) };
+    const gateway = { handleYjsEvent: jest.fn().mockResolvedValue(undefined) };
+    const service = new PageService(
+      pageRepo as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      generalQueue as any,
+      {} as any,
+      gateway as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+
+    return { service, pageRepo, generalQueue, gateway };
+  };
+
+  it('相同标题的更新不写页面元数据', async () => {
+    const { service, pageRepo, generalQueue, gateway } = createUpdateSubject();
+    const page = {
+      id: 'page-1',
+      spaceId: 'space-1',
+      workspaceId: 'workspace-1',
+      title: 'Same title',
+      contributorIds: [],
+    } as any;
+
+    await service.update(page, { pageId: 'page-1', title: 'Same title' }, {
+      id: 'editing-user',
+    } as any);
+
+    expect(pageRepo.updatePage).not.toHaveBeenCalled();
+    expect(gateway.handleYjsEvent).not.toHaveBeenCalled();
+    expect(generalQueue.add).not.toHaveBeenCalled();
+  });
+
+  it('相同正文的 replace 更新不写页面元数据', async () => {
+    const { service, pageRepo, generalQueue, gateway } = createUpdateSubject();
+    const content = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          attrs: { id: 'abcdefghijkl' },
+          content: [{ type: 'text', text: 'same' }],
+        },
+      ],
+    };
+    const storedContent = jsonToNode(content).toJSON();
+    const page = {
+      id: 'page-1',
+      spaceId: 'space-1',
+      workspaceId: 'workspace-1',
+      title: 'Same title',
+      content: storedContent,
+      contributorIds: [],
+    } as any;
+
+    await service.update(
+      page,
+      {
+        pageId: 'page-1',
+        content,
+        operation: 'replace',
+        format: 'json',
+      },
+      { id: 'editing-user' } as any,
+    );
+
+    expect(pageRepo.updatePage).not.toHaveBeenCalled();
+    expect(gateway.handleYjsEvent).not.toHaveBeenCalled();
+    expect(generalQueue.add).not.toHaveBeenCalled();
+  });
+
+  it('存储正文包含 schema 默认属性时，相同正文 replace 不写页面元数据', async () => {
+    const { service, pageRepo, generalQueue, gateway } = createUpdateSubject();
+    const page = {
+      id: 'page-1',
+      spaceId: 'space-1',
+      workspaceId: 'workspace-1',
+      title: 'Same title',
+      content: {
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            attrs: {
+              id: 'abcdefghijkl',
+              indent: 0,
+              textAlign: null,
+            },
+            content: [{ type: 'text', text: 'same' }],
+          },
+        ],
+      },
+      contributorIds: [],
+    } as any;
+
+    await service.update(
+      page,
+      {
+        pageId: 'page-1',
+        content: {
+          type: 'doc',
+          content: [
+            {
+              type: 'paragraph',
+              attrs: { id: 'abcdefghijkl' },
+              content: [{ type: 'text', text: 'same' }],
+            },
+          ],
+        },
+        operation: 'replace',
+        format: 'json',
+      },
+      { id: 'editing-user' } as any,
+    );
+
+    expect(pageRepo.updatePage).not.toHaveBeenCalled();
+    expect(gateway.handleYjsEvent).not.toHaveBeenCalled();
+    expect(generalQueue.add).not.toHaveBeenCalled();
+  });
+
+  it('旧正文仅需要补齐 ID 时不触发内容更新', async () => {
+    const { service, pageRepo, generalQueue, gateway } = createUpdateSubject();
+    const content = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [{ type: 'text', text: 'same' }],
+        },
+      ],
+    };
+    const page = {
+      id: 'page-1',
+      spaceId: 'space-1',
+      workspaceId: 'workspace-1',
+      title: 'Same title',
+      content: jsonToNode(content).toJSON(),
+      contributorIds: [],
+    } as any;
+
+    await service.update(
+      page,
+      {
+        pageId: 'page-1',
+        content,
+        operation: 'replace',
+        format: 'json',
+      },
+      { id: 'editing-user' } as any,
+    );
+
+    expect(pageRepo.updatePage).not.toHaveBeenCalled();
+    expect(gateway.handleYjsEvent).not.toHaveBeenCalled();
+    expect(generalQueue.add).not.toHaveBeenCalled();
+  });
+
+  it('markdown 相同正文 replace 时不因重新生成 ID 而触发内容更新', async () => {
+    const { service, pageRepo, generalQueue, gateway } = createUpdateSubject();
+    const page = {
+      id: 'page-1',
+      spaceId: 'space-1',
+      workspaceId: 'workspace-1',
+      title: 'Same title',
+      content: {
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            attrs: { id: 'existing-id' },
+            content: [{ type: 'text', text: 'same' }],
+          },
+        ],
+      },
+      contributorIds: [],
+    } as any;
+
+    await service.update(
+      page,
+      {
+        pageId: 'page-1',
+        content: 'same',
+        operation: 'replace',
+        format: 'markdown',
+      },
+      { id: 'editing-user' } as any,
+    );
+
+    expect(pageRepo.updatePage).not.toHaveBeenCalled();
+    expect(gateway.handleYjsEvent).not.toHaveBeenCalled();
+    expect(generalQueue.add).not.toHaveBeenCalled();
+  });
+
+  it('实际正文更新交给协作持久化并添加 watcher', async () => {
+    const { service, pageRepo, generalQueue, gateway } = createUpdateSubject();
+    const page = {
+      id: 'page-1',
+      spaceId: 'space-1',
+      workspaceId: 'workspace-1',
+      title: 'Same title',
+      content: { type: 'doc', content: [] },
+      contributorIds: [],
+    } as any;
+    const content = {
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [] }],
+    };
+
+    await service.update(
+      page,
+      {
+        pageId: 'page-1',
+        content,
+        operation: 'replace',
+        format: 'json',
+      },
+      { id: 'editing-user' } as any,
+    );
+
+    expect(pageRepo.updatePage).not.toHaveBeenCalled();
+    expect(gateway.handleYjsEvent).toHaveBeenCalledWith(
+      'updatePageContent',
+      'page.page-1',
+      expect.objectContaining({ operation: 'replace' }),
+    );
+    expect(generalQueue.add).toHaveBeenCalledWith(
+      QueueJob.ADD_PAGE_WATCHERS,
+      expect.objectContaining({ userIds: ['editing-user'] }),
+    );
   });
 
   it('正常更新页面时清除来源最后修改者并记录真实用户', async () => {

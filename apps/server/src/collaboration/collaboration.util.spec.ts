@@ -1,10 +1,11 @@
-import {
-  addUniqueIdsToDoc,
-  ADDRESSABLE_NODE_TYPES,
-} from '@docmost/editor-ext';
+import { addUniqueIdsToDoc, ADDRESSABLE_NODE_TYPES } from '@docmost/editor-ext';
 import type { JSONContent } from '@tiptap/core';
 import { generateJSON } from '../common/helpers/prosemirror/html';
-import { tiptapExtensions } from './collaboration.util';
+import {
+  isOnlyAutomaticIdFill,
+  isSameDocIgnoringIds,
+  tiptapExtensions,
+} from './collaboration.util';
 
 const ID_TYPES: string[] = [...ADDRESSABLE_NODE_TYPES];
 
@@ -123,5 +124,130 @@ describe('addUniqueIdsToDoc', () => {
 
     expect(nodesOfType(result, ['paragraph'])).toHaveLength(10000);
     expect(elapsed).toBeLessThan(1000);
+  });
+});
+
+describe('isOnlyAutomaticIdFill', () => {
+  it('ignores schema default attribute differences when detecting ID fills', () => {
+    const oldDoc = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          attrs: { id: null, indent: 0, textAlign: null },
+          content: [{ type: 'text', text: 'same body' }],
+        },
+      ],
+    };
+    const newDoc = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          attrs: { id: 'abcdefghijkl', indent: 0 },
+          content: [{ type: 'text', text: 'same body' }],
+        },
+      ],
+    };
+
+    expect(isOnlyAutomaticIdFill(oldDoc, newDoc)).toBe(true);
+  });
+
+  it('treats the trailing empty paragraph appended by the editor as automatic', () => {
+    const oldDoc = {
+      type: 'doc',
+      content: [
+        {
+          type: 'heading',
+          attrs: { id: null, level: 2 },
+          content: [{ type: 'text', text: 'head' }],
+        },
+      ],
+    };
+    const newDoc = {
+      type: 'doc',
+      content: [
+        {
+          type: 'heading',
+          attrs: { id: 'abcdefghijkl', level: 2 },
+          content: [{ type: 'text', text: 'head' }],
+        },
+        { type: 'paragraph', attrs: { id: 'mnopqrstuvwx' } },
+      ],
+    };
+
+    expect(isOnlyAutomaticIdFill(oldDoc, newDoc)).toBe(true);
+    expect(
+      isOnlyAutomaticIdFill(null, {
+        type: 'doc',
+        content: [newDoc.content[1]],
+      }),
+    ).toBe(true);
+  });
+
+  it('does not treat an appended empty paragraph after a paragraph as automatic', () => {
+    const para = (id: string | null) => ({
+      type: 'paragraph',
+      attrs: { id },
+      content: [{ type: 'text', text: 'body' }],
+    });
+    expect(
+      isOnlyAutomaticIdFill(
+        { type: 'doc', content: [para('a')] },
+        {
+          type: 'doc',
+          content: [para('a'), { type: 'paragraph', attrs: { id: 'b' } }],
+        },
+      ),
+    ).toBe(false);
+  });
+
+  it('does not treat text changes as automatic ID fills', () => {
+    const oldDoc = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          attrs: { id: null, indent: 0, textAlign: null },
+          content: [{ type: 'text', text: 'same body' }],
+        },
+      ],
+    };
+    const newDoc = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          attrs: { id: 'abcdefghijkl', indent: 0 },
+          content: [{ type: 'text', text: 'new body' }],
+        },
+      ],
+    };
+
+    expect(isOnlyAutomaticIdFill(oldDoc, newDoc)).toBe(false);
+  });
+});
+
+describe('isSameDocIgnoringIds', () => {
+  const doc = (id: string | undefined, text: string) => ({
+    type: 'doc',
+    content: [
+      {
+        type: 'paragraph',
+        ...(id ? { attrs: { id } } : {}),
+        content: [{ type: 'text', text }],
+      },
+    ],
+  });
+
+  it('ignores block id differences', () => {
+    expect(isSameDocIgnoringIds(doc('aaa', 'x'), doc('bbb', 'x'))).toBe(true);
+    expect(isSameDocIgnoringIds(doc(undefined, 'x'), doc('bbb', 'x'))).toBe(
+      true,
+    );
+  });
+
+  it('detects text changes', () => {
+    expect(isSameDocIgnoringIds(doc('aaa', 'x'), doc('aaa', 'y'))).toBe(false);
   });
 });

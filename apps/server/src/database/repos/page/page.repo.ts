@@ -313,7 +313,11 @@ export class PageRepo {
     updatablePage: UpdatablePage,
     pageId: string,
     trx?: KyselyTransaction,
-    options?: { skipKnowledgeCompile?: boolean },
+    options?: {
+      skipKnowledgeCompile?: boolean;
+      skipUpdatedAt?: boolean;
+      skipEvent?: boolean;
+    },
   ) {
     return this.updatePages(updatablePage, [pageId], trx, options);
   }
@@ -322,11 +326,19 @@ export class PageRepo {
     updatePageData: UpdatablePage,
     pageIds: string[],
     trx?: KyselyTransaction,
-    options?: { skipKnowledgeCompile?: boolean },
+    options?: {
+      skipKnowledgeCompile?: boolean;
+      skipUpdatedAt?: boolean;
+      skipEvent?: boolean;
+    },
   ) {
     const updatedPages = await dbOrTx(this.db, trx)
       .updateTable('pages')
-      .set({ ...updatePageData, updatedAt: new Date() })
+      .set(
+        options?.skipUpdatedAt
+          ? updatePageData
+          : { ...updatePageData, updatedAt: new Date() },
+      )
       .where(
         pageIds.some((pageId) => !isValidUUID(pageId)) ? 'slugId' : 'id',
         'in',
@@ -347,12 +359,14 @@ export class PageRepo {
       ['content', 'textContent', 'ydoc'].some((field) =>
         Object.prototype.hasOwnProperty.call(updatePageData, field),
       );
-    for (const [workspaceId, updatedPageIds] of pageIdsByWorkspace) {
-      this.eventEmitter.emit(EventName.PAGE_UPDATED, {
-        pageIds: updatedPageIds,
-        workspaceId,
-        skipKnowledgeCompile,
-      });
+    if (!options?.skipEvent) {
+      for (const [workspaceId, updatedPageIds] of pageIdsByWorkspace) {
+        this.eventEmitter.emit(EventName.PAGE_UPDATED, {
+          pageIds: updatedPageIds,
+          workspaceId,
+          skipKnowledgeCompile,
+        });
+      }
     }
 
     return new UpdateResult(BigInt(updatedPages.length), undefined);

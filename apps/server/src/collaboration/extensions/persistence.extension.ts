@@ -8,7 +8,12 @@ import {
 import * as Y from 'yjs';
 import { Injectable, Logger } from '@nestjs/common';
 import { TiptapTransformer } from '@hocuspocus/transformer';
-import { getPageId, jsonToText, tiptapExtensions } from '../collaboration.util';
+import {
+  getPageId,
+  isOnlyAutomaticIdFill,
+  jsonToText,
+  tiptapExtensions,
+} from '../collaboration.util';
 import { PageRepo } from '@akasha/db/repos/page/page.repo';
 import { InjectKysely } from 'nestjs-kysely';
 import { KyselyDB } from '@akasha/db/types/kysely.types';
@@ -157,18 +162,33 @@ export class PersistenceExtension implements Extension {
           void 0;
         }
 
-        await this.pageRepo.updatePage(
-          {
-            content: tiptapJson,
-            textContent: textContent,
-            ydoc: ydocState,
-            lastUpdatedById: context.user.id,
-            sourceLastUpdatedByName: null,
-            contributorIds: contributorIds,
-          },
-          pageId,
-          trx,
-        );
+        const automaticIdFill = isOnlyAutomaticIdFill(page.content, tiptapJson);
+        if (automaticIdFill) {
+          await this.pageRepo.updatePage(
+            {
+              content: tiptapJson,
+              textContent: textContent,
+              ydoc: ydocState,
+            },
+            pageId,
+            trx,
+            { skipUpdatedAt: true, skipEvent: true },
+          );
+          page = null;
+        } else {
+          await this.pageRepo.updatePage(
+            {
+              content: tiptapJson,
+              textContent: textContent,
+              ydoc: ydocState,
+              lastUpdatedById: context.user.id,
+              sourceLastUpdatedByName: null,
+              contributorIds: contributorIds,
+            },
+            pageId,
+            trx,
+          );
+        }
       });
     } catch (err) {
       page = null;

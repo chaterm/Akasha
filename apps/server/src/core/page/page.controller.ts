@@ -829,6 +829,7 @@ export class PageController {
     }
     const page = await this.pageRepo.findById(updatePageDto.pageId, {
       workspaceId: user.workspaceId,
+      includeContent: true,
     });
 
     if (!page) {
