@@ -309,7 +309,7 @@ describe('PageRepo', () => {
 
 describe('PageRepo update events', () => {
   it('emits actual updated page ids grouped by their persisted workspace', async () => {
-    const { repo, eventEmitter } = createUpdateRepo([
+    const { repo, eventEmitter, query } = createUpdateRepo([
       { id: 'page-1', workspaceId: 'workspace-1' },
       { id: 'page-2', workspaceId: 'workspace-2' },
     ]);
@@ -320,6 +320,10 @@ describe('PageRepo update events', () => {
     ]);
 
     expect(result.numUpdatedRows).toBe(2n);
+    expect(query.set.mock.calls[0][0]).toEqual({
+      title: 'updated',
+      updatedAt: expect.any(Date),
+    });
     expect(eventEmitter.emit).toHaveBeenCalledWith(EventName.PAGE_UPDATED, {
       pageIds: ['page-1'],
       workspaceId: 'workspace-1',
@@ -348,6 +352,25 @@ describe('PageRepo update events', () => {
       skipKnowledgeCompile: true,
     });
   });
+
+  it('can persist automatic ID fills without updating timestamps or events', async () => {
+    const { repo, eventEmitter, query } = createUpdateRepo([
+      { id: 'page-1', workspaceId: 'workspace-1' },
+    ]);
+
+    await repo.updatePage(
+      { content: { type: 'doc' }, textContent: 'text' },
+      'page-1',
+      undefined,
+      { skipUpdatedAt: true, skipEvent: true },
+    );
+
+    expect(query.set.mock.calls[0][0]).toEqual({
+      content: { type: 'doc' },
+      textContent: 'text',
+    });
+    expect(eventEmitter.emit).not.toHaveBeenCalled();
+  });
 });
 
 function createUpdateRepo(
@@ -367,5 +390,5 @@ function createUpdateRepo(
   };
   const eventEmitter = { emit: jest.fn() };
   const repo = new PageRepo(db as never, {} as never, eventEmitter as never);
-  return { repo, eventEmitter };
+  return { repo, eventEmitter, query };
 }

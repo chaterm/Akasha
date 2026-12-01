@@ -9,7 +9,12 @@ import { CreatePageDto, ContentFormat } from '../dto/create-page.dto';
 import { ContentOperation, UpdatePageDto } from '../dto/update-page.dto';
 import { PageRepo } from '@akasha/db/repos/page/page.repo';
 import { PagePermissionRepo } from '@akasha/db/repos/page/page-permission.repo';
-import { InsertablePage, Page, User } from '@akasha/db/types/entity.types';
+import {
+  InsertablePage,
+  Page,
+  UpdatablePage,
+  User,
+} from '@akasha/db/types/entity.types';
 import { PaginationOptions } from '@akasha/db/pagination/pagination-options';
 import {
   CursorPaginationResult,
@@ -35,6 +40,7 @@ import {
 } from '../../../common/helpers/prosemirror/utils';
 import {
   htmlToJson,
+  isSameDocIgnoringIds,
   jsonToNode,
   jsonToText,
 } from 'src/collaboration/collaboration.util';
@@ -258,49 +264,74 @@ export class PageService {
         content: normalizeWeeklyReportContent(updatePageDto.content as any),
       };
     }
-    const contributors = new Set<string>(page.contributorIds);
-    contributors.add(user.id);
-    const contributorIds = Array.from(contributors);
 
-    const metadata = {
-      title: updatePageDto.title,
-      icon: updatePageDto.icon,
-      lastUpdatedById: user.id,
-      sourceLastUpdatedByName: null,
-      updatedAt: new Date(),
-      contributorIds: contributorIds,
-    };
-    if (fillingWeeklyDraft) {
-      await this.pageRepo.updatePage(metadata, page.id, undefined, {
-        skipKnowledgeCompile: true,
-      });
-    } else {
-      await this.pageRepo.updatePage(metadata, page.id);
-    }
+    const metadata: UpdatablePage = {};
+    if (updatePageDto.title !== undefined && updatePageDto.title !== page.title)
+      metadata.title = updatePageDto.title;
+    if (updatePageDto.icon !== undefined && updatePageDto.icon !== page.icon)
+      metadata.icon = updatePageDto.icon;
+    const hasMetadataChange = Object.keys(metadata).length > 0;
 
-    this.generalQueue
-      .add(QueueJob.ADD_PAGE_WATCHERS, {
-        userIds: [user.id],
-        pageId: page.id,
-        spaceId: page.spaceId,
-        workspaceId: page.workspaceId,
-      })
-      .catch((err) =>
-        this.logger.warn({ err }, 'Failed to queue add-page-watchers'),
-      );
-
+    let hasContentChange = false;
+    let prosemirrorJson: any;
     if (
       updatePageDto.content &&
       updatePageDto.operation &&
       updatePageDto.format
     ) {
+      prosemirrorJson = await this.parseProsemirrorContent(
+        updatePageDto.content,
+        updatePageDto.format,
+      );
+      const replaceIsNoOp =
+        updatePageDto.operation === 'replace' &&
+        isSameDocIgnoringIds(page.content, prosemirrorJson);
+      const appendIsNoOp =
+        updatePageDto.operation !== 'replace' &&
+        prosemirrorJson?.content?.length === 0;
+
+      hasContentChange = !replaceIsNoOp && !appendIsNoOp;
+    }
+
+    if (hasMetadataChange) {
+      const contributors = new Set<string>(page.contributorIds);
+      contributors.add(user.id);
+
+      const updatePageData = {
+        ...metadata,
+        lastUpdatedById: user.id,
+        sourceLastUpdatedByName: null,
+        contributorIds: Array.from(contributors),
+      };
+      if (fillingWeeklyDraft) {
+        await this.pageRepo.updatePage(updatePageData, page.id, undefined, {
+          skipKnowledgeCompile: true,
+        });
+      } else {
+        await this.pageRepo.updatePage(updatePageData, page.id);
+      }
+    }
+
+    if (hasContentChange) {
       await this.updatePageContent(
         page.id,
-        updatePageDto.content,
+        prosemirrorJson,
         updatePageDto.operation,
-        updatePageDto.format,
         user,
       );
+    }
+
+    if (hasMetadataChange || hasContentChange) {
+      this.generalQueue
+        .add(QueueJob.ADD_PAGE_WATCHERS, {
+          userIds: [user.id],
+          pageId: page.id,
+          spaceId: page.spaceId,
+          workspaceId: page.workspaceId,
+        })
+        .catch((err) =>
+          this.logger.warn({ err }, 'Failed to queue add-page-watchers'),
+        );
     }
 
     return await this.pageRepo.findById(page.id, {
@@ -312,15 +343,12 @@ export class PageService {
     });
   }
 
-  async updatePageContent(
+  private async updatePageContent(
     pageId: string,
-    content: string | object,
+    prosemirrorJson: any,
     operation: ContentOperation,
-    format: ContentFormat,
     user: User,
   ): Promise<void> {
-    const prosemirrorJson = await this.parseProsemirrorContent(content, format);
-
     const documentName = `page.${pageId}`;
     await this.collaborationGateway.handleYjsEvent(
       'updatePageContent',
