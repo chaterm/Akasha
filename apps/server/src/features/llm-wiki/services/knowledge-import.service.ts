@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { createHash } from 'crypto';
 import { toSql as vectorToSql } from 'pgvector';
 import { InjectKysely } from 'nestjs-kysely';
 import { executeTx } from '@akasha/db/utils';
@@ -32,7 +31,10 @@ import {
   KnowledgeOperationBudget,
   mapKnowledgeOperations,
 } from './knowledge-operation-budget';
-import { stableKnowledgeUuid } from './knowledge-stable-id';
+import {
+  hashKnowledgeContent,
+  stableKnowledgeUuid,
+} from './knowledge-stable-id';
 import { runKnowledgeCompilationOperation } from '../../../common/helpers/knowledge-compilation-error';
 
 const KNOWLEDGE_EMBEDDING_BATCH_SIZE =
@@ -64,9 +66,15 @@ export type KnowledgeImportStage =
   | 'import';
 
 type ArtifactChunk = NonNullable<CompiledKnowledgeArtifact['chunks']>[number];
-type ChunkIdentity = { id: string; stableKey: string };
+type ChunkIdentity = {
+  id: string;
+  stableKey: string;
+  embeddingText: string;
+  inputHash: string;
+};
+type ChunkEmbedding = KnowledgeEmbedding & { inputHash: string | null };
 type EmbeddedArtifactChunk = Omit<ArtifactChunk, 'embedding'> & {
-  embedding: KnowledgeEmbedding;
+  embedding: ChunkEmbedding;
 };
 
 export class KnowledgeCompilationValidationError extends Error {
@@ -268,7 +276,7 @@ export class KnowledgeImportService {
         stableKey: parent.stableKey,
         headingPath: parent.headingPath,
         text: parent.text,
-        contentHash: parent.contentHash ?? hashContent(parent.text),
+        contentHash: parent.contentHash ?? hashKnowledgeContent(parent.text),
         startOffset: parent.startOffset ?? null,
         endOffset: parent.endOffset ?? null,
         staleAt: null,
@@ -300,8 +308,9 @@ export class KnowledgeImportService {
         spaceId: artifact.spaceId,
         knowledgePageId: artifact.artifactId,
         text: chunk.text,
-        contentHash: chunk.contentHash ?? hashContent(chunk.text),
+        contentHash: chunk.contentHash ?? hashKnowledgeContent(chunk.text),
         embedding: chunk.embedding ? vectorToSql(chunk.embedding.vector) : null,
+        embeddingInputHash: chunk.embedding.inputHash,
         embeddingProfile: chunk.embedding?.profile ?? null,
         embeddingModel: chunk.embedding?.model ?? null,
         embeddingDimensions: chunk.embedding?.dimensions ?? null,
@@ -676,7 +685,7 @@ export class KnowledgeImportService {
         compilerVersion: artifact.compilerVersion,
         chunk,
         index,
-        chunkId: identitiesByArtifactId.get(artifact.artifactId)![index].id,
+        identity: identitiesByArtifactId.get(artifact.artifactId)![index],
       })),
     );
     const stats: KnowledgeEmbeddingReuseStats = {
@@ -684,7 +693,7 @@ export class KnowledgeImportService {
       generatedCount: 0,
       profileMismatchCount: 0,
     };
-    const resolved = new Map<number, KnowledgeEmbedding>();
+    const resolved = new Map<number, ChunkEmbedding>();
     const pendingIndexes: number[] = [];
 
     for (let index = 0; index < entries.length; index += 1) {
@@ -694,7 +703,7 @@ export class KnowledgeImportService {
         entry.compilerVersion,
       );
       if (supplied) {
-        resolved.set(index, supplied);
+        resolved.set(index, { ...supplied, inputHash: null });
         continue;
       }
       pendingIndexes.push(index);
@@ -706,17 +715,23 @@ export class KnowledgeImportService {
         ? (
             await this.capsuleRepo.findChunkEmbeddingsByIds({
               workspaceId: artifacts[0].workspaceId,
-              chunkIds: pendingIndexes.map((index) => entries[index].chunkId),
+              chunkIds: pendingIndexes.map(
+                (index) => entries[index].identity.id,
+              ),
             })
           ).map((row) => [row.id, row])
         : [],
     );
-    const withCandidate = pendingIndexes.filter((index) =>
-      storedById.has(entries[index].chunkId),
-    );
-    const firstPass = pendingIndexes.filter(
-      (index) => !storedById.has(entries[index].chunkId),
-    );
+    const withCandidate: number[] = [];
+    const firstPass: number[] = [];
+    for (const index of pendingIndexes) {
+      const { id, inputHash } = entries[index].identity;
+      if (storedById.get(id)?.embeddingInputHash === inputHash) {
+        withCandidate.push(index);
+      } else {
+        firstPass.push(index);
+      }
+    }
     if (firstPass.length === 0 && withCandidate.length > 0) {
       firstPass.push(withCandidate.shift()!);
     }
@@ -739,7 +754,10 @@ export class KnowledgeImportService {
             true,
           );
         }
-        resolved.set(entryIndex, embedding);
+        resolved.set(entryIndex, {
+          ...embedding,
+          inputHash: entries[entryIndex].identity.inputHash,
+        });
       });
       stats.generatedCount += indexes.length;
     };
@@ -748,7 +766,8 @@ export class KnowledgeImportService {
 
     const secondPass: number[] = [];
     for (const index of withCandidate) {
-      const stored = storedById.get(entries[index].chunkId)!;
+      const { id, inputHash } = entries[index].identity;
+      const stored = storedById.get(id)!;
       if (
         currentProfile !== null &&
         stored.embeddingProfile === currentProfile &&
@@ -759,6 +778,7 @@ export class KnowledgeImportService {
           profile: stored.embeddingProfile,
           model: stored.embeddingModel ?? '',
           dimensions: stored.embeddingDimensions,
+          inputHash,
           ...(stored.embeddingTotalTokens !== null
             ? { totalTokens: stored.embeddingTotalTokens }
             : {}),
@@ -793,7 +813,7 @@ export class KnowledgeImportService {
   }
 
   private async embedIndexes(
-    entries: Array<{ chunk: ArtifactChunk }>,
+    entries: Array<{ identity: ChunkIdentity }>,
     indexes: number[],
     operationBudget: KnowledgeOperationBudget,
   ): Promise<KnowledgeEmbedding[]> {
@@ -809,10 +829,7 @@ export class KnowledgeImportService {
       batches,
       (batch) =>
         this.embedManyRequired(
-          batch.map(
-            (index) =>
-              entries[index].chunk.embeddingText ?? entries[index].chunk.text,
-          ),
+          batch.map((index) => entries[index].identity.embeddingText),
           operationBudget.signal,
         ),
       { batchSize: 20, concurrency: 2 },
@@ -894,7 +911,7 @@ function buildChunkIdentities(
   return (artifact.chunks ?? []).map((chunk) => {
     let stableKey = chunk.stableKey;
     if (!stableKey) {
-      const identity = hashContent(
+      const identity = hashKnowledgeContent(
         `${JSON.stringify(
           (chunk.inputSourceRefs ?? []).map(sourceRefIdentity),
         )}|${chunk.text}`,
@@ -903,12 +920,14 @@ function buildChunkIdentities(
       legacyOccurrences.set(identity, occurrence);
       stableKey = `legacy:${identity.replace('sha256:', '').slice(0, 40)}:${occurrence}`;
     }
+    const embeddingText = chunk.embeddingText ?? chunk.text;
+    const inputHash = hashKnowledgeContent(embeddingText);
     return {
       stableKey,
+      embeddingText,
+      inputHash,
       id: stableKnowledgeUuid(
-        `${artifact.artifactId}:chunk:${stableKey}:${hashContent(
-          chunk.embeddingText ?? chunk.text,
-        )}`,
+        `${artifact.artifactId}:chunk:${stableKey}:${inputHash}`,
       ),
     };
   });
@@ -984,10 +1003,6 @@ function compilerEmbedding(
     model: compilerVersion,
     dimensions: vector.length,
   };
-}
-
-function hashContent(content: string): string {
-  return `sha256:${createHash('sha256').update(content).digest('hex')}`;
 }
 
 function toStoredSourceRange(source: KnowledgeSourceRef) {

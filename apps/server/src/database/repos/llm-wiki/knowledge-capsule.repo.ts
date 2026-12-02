@@ -1335,6 +1335,7 @@ export class KnowledgeCapsuleRepo {
       id: string;
       embedding: number[];
       embeddingProfile: string;
+      embeddingInputHash: string | null;
       embeddingModel: string | null;
       embeddingDimensions: number;
       embeddingTotalTokens: number | null;
@@ -1348,6 +1349,7 @@ export class KnowledgeCapsuleRepo {
         'id',
         'embedding',
         'embeddingProfile',
+        'embeddingInputHash',
         'embeddingModel',
         'embeddingDimensions',
         'embeddingTotalTokens',
@@ -1363,6 +1365,7 @@ export class KnowledgeCapsuleRepo {
       id: row.id,
       embedding: vectorFromSql(row.embedding as string),
       embeddingProfile: row.embeddingProfile as string,
+      embeddingInputHash: row.embeddingInputHash,
       embeddingModel: row.embeddingModel,
       embeddingDimensions: row.embeddingDimensions as number,
       embeddingTotalTokens: row.embeddingTotalTokens,

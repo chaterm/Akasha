@@ -2,6 +2,7 @@ export type KnowledgeTableRow = {
   tableIndex: number;
   rowIndex: number;
   text: string;
+  headingPath: string[];
 };
 
 export function hasTableNode(value: unknown): boolean {
@@ -14,8 +15,17 @@ export function hasTableNode(value: unknown): boolean {
 
 export function extractKnowledgeTableRows(value: unknown): KnowledgeTableRow[] {
   const rows: KnowledgeTableRow[] = [];
+  const headings: string[] = [];
   let tableIndex = 0;
-  walk(value, (node) => {
+  walk(value, (node, depth) => {
+    if (depth === 1 && node.type === 'heading' && isRecord(node.attrs)) {
+      const level = Number(node.attrs.level);
+      const text = collectText(node, '').trim();
+      if (Number.isInteger(level) && level >= 1 && level <= 3 && text) {
+        headings.length = level - 1;
+        headings[level - 1] = text;
+      }
+    }
     if (node.type !== 'table') return;
     const tableRows = Array.isArray(node.content)
       ? node.content.filter(
@@ -23,7 +33,9 @@ export function extractKnowledgeTableRows(value: unknown): KnowledgeTableRow[] {
             isRecord(child) && child.type === 'tableRow',
         )
       : [];
-    rows.push(...serializeTableRows(tableRows, tableIndex));
+    rows.push(
+      ...serializeTableRows(tableRows, tableIndex, headings.filter(Boolean)),
+    );
     tableIndex += 1;
   });
   return rows;
@@ -78,6 +90,7 @@ export function serializeTableNode(value: unknown): string[] {
 function serializeTableRows(
   tableRows: Record<string, unknown>[],
   tableIndex: number,
+  headingPath: string[],
 ): KnowledgeTableRow[] {
   if (tableRows.length === 0) return [];
   const normalized = normalizeTableRows(tableRows);
@@ -96,6 +109,7 @@ function serializeTableRows(
       tableIndex,
       rowIndex: hasHeader ? index + 1 : index,
       text: formatRow(labels, values),
+      headingPath,
     };
   });
 }
@@ -165,21 +179,28 @@ function cellText(node: Record<string, unknown>): string {
   return collectText(node).replace(/\s+/g, ' ').trim();
 }
 
-function collectText(node: Record<string, unknown>): string {
+function collectText(node: Record<string, unknown>, separator = ' '): string {
   if (typeof node.text === 'string') return node.text;
   if (!Array.isArray(node.content)) return '';
-  return node.content.filter(isRecord).map(collectText).join(' ');
+  return node.content
+    .filter(isRecord)
+    .map((child) => collectText(child, separator))
+    .join(separator);
 }
 
 function escapeText(value: string): string {
   return value.replace(/[;=]/g, (character) => `\\${character}`);
 }
 
-function walk(value: unknown, visit: (node: Record<string, unknown>) => void) {
+function walk(
+  value: unknown,
+  visit: (node: Record<string, unknown>, depth: number) => void,
+  depth = 0,
+) {
   if (!isRecord(value)) return;
-  visit(value);
+  visit(value, depth);
   if (Array.isArray(value.content)) {
-    for (const child of value.content) walk(child, visit);
+    for (const child of value.content) walk(child, visit, depth + 1);
   }
 }
 

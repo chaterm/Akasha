@@ -23,7 +23,6 @@ const EMPTY_CONTENT: AttachmentEvidenceContent = {
 export function buildAttachmentEvidenceContent(input: {
   source: KnowledgeSourceSnapshot;
   sourceRef: KnowledgeSourceRef;
-  pageTitle: string;
   existingChunkStableKeys?: Iterable<string>;
   includeAllChunks?: boolean;
 }): AttachmentEvidenceContent {
@@ -32,7 +31,7 @@ export function buildAttachmentEvidenceContent(input: {
   if (occurrences.length === 0 || !serializedText) return EMPTY_CONTENT;
 
   const structuralParents = chunkKnowledgeSource({
-    pageTitle: input.pageTitle,
+    pageTitle: input.source.title,
     text: serializedText,
     attachmentOccurrences: occurrences.map((occurrence) => ({
       startOffset: occurrence.startOffset,

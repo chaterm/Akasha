@@ -1,4 +1,5 @@
 import { KnowledgeImportService } from './knowledge-import.service';
+import { hashKnowledgeContent } from './knowledge-stable-id';
 import { MAX_SHARED_ARTIFACT_CHUNKS } from './knowledge-operation-budget';
 import {
   CompiledKnowledgeArtifact,
@@ -90,12 +91,14 @@ describe('KnowledgeImportService shared budget and vector reuse', () => {
     const value = artifact('concept-reuse', 3);
     const probe = createHarness({ incoming: [value], materialized: [value] });
     await probe.publish([value]);
-    const ids = probe.writtenChunks().map((chunk) => chunk.id);
+    const writtenChunks = probe.writtenChunks();
 
     const harness = createHarness({
       incoming: [value],
       materialized: [value],
-      stored: ids.slice(1).map((id) => storedVector(id, PROFILE_A)),
+      stored: writtenChunks
+        .slice(1)
+        .map((chunk) => storedVector(chunk, PROFILE_A)),
     });
     const result = await harness.publish([value]);
 
@@ -108,18 +111,71 @@ describe('KnowledgeImportService shared budget and vector reuse', () => {
     const written = harness.writtenChunks();
     expect(written[1].embedding).toBe('[9,9]');
     expect(written[1].embeddingProfile).toBe(PROFILE_A);
+    expect(written[1].embeddingInputHash).toBe(
+      hashKnowledgeContent(value.chunks![1].embeddingText!),
+    );
+  });
+
+  it('regenerates vectors when a rebuild changed the input under the same ID or the input hash is unknown', async () => {
+    const value = artifact('title-a', 3, 'original_source');
+    delete value.chunks![2].embeddingText;
+    const probe = createHarness({ incoming: [value], materialized: [value] });
+    await probe.publish([value]);
+    const original = probe.writtenChunks();
+    const rebuiltText = value.chunks![1].embeddingText!.replace(
+      /^title-a/,
+      'title-b',
+    );
+
+    const harness = createHarness({
+      incoming: [value],
+      materialized: [value],
+      stored: [
+        storedVector(original[0], PROFILE_A),
+        storedVector(
+          {
+            ...original[1],
+            embeddingInputHash: hashKnowledgeContent(rebuiltText),
+          },
+          PROFILE_A,
+        ),
+        storedVector({ ...original[2], embeddingInputHash: null }, PROFILE_A),
+      ],
+    });
+
+    const result = await harness.publish([value]);
+
+    expect(result.embedding).toEqual({
+      reusedCount: 1,
+      generatedCount: 2,
+      profileMismatchCount: 0,
+    });
+    expect(harness.embeddedTexts()).toEqual([
+      value.chunks![1].embeddingText,
+      value.chunks![2].text,
+    ]);
+    expect(harness.writtenChunks()).toEqual([
+      {
+        ...original[0],
+        embedding: '[9,9]',
+        embeddingDurationMs: 3,
+        embeddingTotalTokens: 7,
+      },
+      original[1],
+      original[2],
+    ]);
   });
 
   it('re-embeds one chunk to learn the profile when every chunk has a stored vector', async () => {
     const value = artifact('concept-all-stored', 3);
     const probe = createHarness({ incoming: [value], materialized: [value] });
     await probe.publish([value]);
-    const ids = probe.writtenChunks().map((chunk) => chunk.id);
+    const writtenChunks = probe.writtenChunks();
 
     const harness = createHarness({
       incoming: [value],
       materialized: [value],
-      stored: ids.map((id) => storedVector(id, PROFILE_A)),
+      stored: writtenChunks.map((chunk) => storedVector(chunk, PROFILE_A)),
     });
     const result = await harness.publish([value]);
 
@@ -135,12 +191,12 @@ describe('KnowledgeImportService shared budget and vector reuse', () => {
     const value = artifact('concept-old-profile', 2);
     const probe = createHarness({ incoming: [value], materialized: [value] });
     await probe.publish([value]);
-    const ids = probe.writtenChunks().map((chunk) => chunk.id);
+    const writtenChunks = probe.writtenChunks();
 
     const harness = createHarness({
       incoming: [value],
       materialized: [value],
-      stored: ids.map((id) => storedVector(id, PROFILE_B)),
+      stored: writtenChunks.map((chunk) => storedVector(chunk, PROFILE_B)),
     });
     const result = await harness.publish([value]);
 
@@ -176,7 +232,7 @@ describe('KnowledgeImportService shared budget and vector reuse', () => {
     const probe = createHarness({ incoming: [value], materialized: [value] });
     await probe.publish([value]);
     harness.capsuleRepo.findChunkEmbeddingsByIds.mockResolvedValue([
-      storedVector(probe.writtenChunks()[1].id, PROFILE_B),
+      storedVector(probe.writtenChunks()[1], PROFILE_B),
     ]);
 
     await expect(harness.publish([value])).rejects.toMatchObject({
@@ -226,10 +282,14 @@ function sourceRef() {
   };
 }
 
-function storedVector(id: string, profile: string) {
+function storedVector(
+  chunk: { id: string; embeddingInputHash: string | null },
+  profile: string,
+) {
   return {
-    id,
+    id: chunk.id,
     embedding: [9, 9],
+    embeddingInputHash: chunk.embeddingInputHash,
     embeddingProfile: profile,
     embeddingModel: 'embedding-test',
     embeddingDimensions: 2,
@@ -325,6 +385,7 @@ function createHarness(input: {
     writtenChunks: (): Array<{
       id: string;
       embedding: string;
+      embeddingInputHash: string | null;
       embeddingProfile: string;
     }> =>
       capsuleRepo.upsertCompiledArtifacts.mock.calls[0][0].flatMap(

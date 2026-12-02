@@ -41,9 +41,40 @@ describe('table text serialization', () => {
         tableIndex: 0,
         rowIndex: 1,
         text: 'Service=service-alpha; Version=5.7-test; Primary IP=192.0.2.8; Contact=owner-a',
+        headingPath: [],
       },
     ]);
     expect(countKnowledgeTableRows({ type: 'doc', content: [table] })).toBe(1);
+  });
+
+  it('captures the heading hierarchy at each table in document order', () => {
+    const heading = (level: number, ...text: string[]) => ({
+      type: 'heading',
+      attrs: { level },
+      content: text.map((part) => ({ type: 'text', text: part })),
+    });
+    const rows = extractKnowledgeTableRows({
+      type: 'doc',
+      content: [
+        table,
+        heading(1, 'Connection settings'),
+        heading(3, 'Time', 'out'),
+        table,
+        heading(2, 'Retries'),
+        table,
+        heading(1, 'Monitoring'),
+        table,
+      ],
+    });
+
+    expect(
+      rows.map(({ tableIndex, headingPath }) => [tableIndex, headingPath]),
+    ).toEqual([
+      [0, []],
+      [1, ['Connection settings', 'Timeout']],
+      [2, ['Connection settings', 'Retries']],
+      [3, ['Monitoring']],
+    ]);
   });
 
   it('counts data rows across tables without counting header rows', () => {

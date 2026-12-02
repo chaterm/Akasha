@@ -26,13 +26,12 @@ export class OriginalDocumentCompilerRunner implements LlmWikiCompilerRunner {
     const attachmentEvidence = buildAttachmentEvidenceContent({
       source,
       sourceRef,
-      pageTitle: source.title || 'Untitled',
       includeAllChunks: true,
     });
     const structuralParents = attachmentEvidence.chunks.length
       ? []
       : chunkKnowledgeSource({
-          pageTitle: source.title || 'Untitled',
+          pageTitle: source.title,
           text: source.text,
           content: source.content,
           maxChildCharacters: ORIGINAL_CHUNK_SIZE,
@@ -116,4 +115,3 @@ function toSourceRef(source: KnowledgeSourceSnapshot) {
     contentHash: source.contentHash,
   };
 }
-

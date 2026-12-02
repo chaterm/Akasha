@@ -217,19 +217,44 @@ function buildChildren(input: {
     const stableKey = input.stableKeyOf(
       `child|${input.parentStableKey}|${textIdentity}|${occurrence}`,
     );
-    const breadcrumb = [input.pageTitle, ...input.headingPath]
-      .filter(Boolean)
-      .join(' > ');
-
     return {
       stableKey,
       text,
-      embeddingText: breadcrumb ? `${breadcrumb}\n\n${text}` : text,
+      embeddingText: structuralEmbeddingText(
+        input.pageTitle,
+        input.headingPath,
+        text,
+      ),
       startOffset: range.startOffset,
       endOffset: range.endOffset,
       quoteHash: quoteHash(text),
     };
   });
+}
+
+export function structuralEmbeddingText(
+  title: string,
+  headingPath: readonly string[],
+  text: string,
+): string {
+  const breadcrumb = embeddingBreadcrumb(title, headingPath);
+  return breadcrumb ? `${breadcrumb}\n\n${text}` : text;
+}
+
+export function tableRowEmbeddingText(
+  title: string,
+  headingPath: readonly string[],
+  text: string,
+): string {
+  const breadcrumb = embeddingBreadcrumb(title, headingPath);
+  return breadcrumb ? `${breadcrumb}\n${text}` : text;
+}
+
+function embeddingBreadcrumb(
+  title: string,
+  headingPath: readonly string[],
+): string {
+  return [title, ...headingPath].filter((part) => part?.trim()).join(' > ');
 }
 
 function splitRange(

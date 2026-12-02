@@ -40,6 +40,7 @@ import {
   KnowledgeArtifactCatalogService,
 } from '../services/knowledge-artifact-catalog.service';
 import { stableKnowledgeUuid } from '../services/knowledge-stable-id';
+import { tableRowEmbeddingText } from '../chunking/knowledge-structural-chunker';
 
 @Injectable()
 export class SemanticKnowledgeCompilerRunner implements LlmWikiCompilerRunner {
@@ -405,7 +406,6 @@ function toCompiledArtifact(input: {
     ? buildAttachmentEvidenceContent({
         source: input.source,
         sourceRef,
-        pageTitle: input.source.title || input.artifact.title,
         existingChunkStableKeys: [
           ...structuralChunks.map((chunk) => chunk.stableKey),
           ...tableRowChunks.map((chunk) => chunk.stableKey),
@@ -489,10 +489,10 @@ function tableRowEvidenceChunks(
       parentStableKey: null,
       chunkRole: 'standalone' as const,
       retrievalChannel: 'evidence' as const,
-      headingPath: [],
+      headingPath: row.headingPath,
       startOffset,
       endOffset,
-      embeddingText: `${source.title}\n${text}`,
+      embeddingText: tableRowEmbeddingText(source.title, row.headingPath, text),
     };
   });
 }

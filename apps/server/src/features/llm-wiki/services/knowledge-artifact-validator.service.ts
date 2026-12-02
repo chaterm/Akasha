@@ -221,7 +221,6 @@ function validateChunkAttachmentOccurrences(
         sourceVersion: source.sourceVersion,
         contentHash: source.contentHash,
       },
-      pageTitle: source.title,
     });
     for (const chunk of evidence.chunks) {
       if (!chunk.stableKey) continue;

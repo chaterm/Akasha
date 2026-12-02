@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto';
 
+export function hashKnowledgeContent(content: string): string {
+  return `sha256:${createHash('sha256').update(content).digest('hex')}`;
+}
+
 export function stableKnowledgeUuid(value: string): string {
   const hash = createHash('sha256').update(value).digest('hex');
   return [
