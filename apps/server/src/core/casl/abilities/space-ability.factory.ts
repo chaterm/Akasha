@@ -38,7 +38,7 @@ export function getSpaceMetadataPermissions(
 
   return {
     icon: canCustomize,
-    name: canCustomize,
+    name: canCustomize && !space.isDefaultPersonal,
     slug: canEditSlug,
     description: canCustomize,
   };

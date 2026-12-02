@@ -92,7 +92,7 @@ describe('SpaceController metadata updates', () => {
   const workspace = { id: 'workspace-1' };
   const member = { id: 'owner', role: UserRole.MEMBER };
 
-  it('returns field permissions and rejects a mixed update with a read-only field', async () => {
+  it('keeps the default personal space name read-only and allows description updates', async () => {
     const space = {
       id: 'space-1',
       personalOwnerId: member.id,
@@ -123,13 +123,13 @@ describe('SpaceController metadata updates', () => {
     );
     expect(result.metadataPermissions).toEqual({
       icon: true,
-      name: true,
+      name: false,
       slug: false,
       description: true,
     });
     await expect(
       controller.updateSpace(
-        { spaceId: space.id, name: 'New name', slug: 'newslug' },
+        { spaceId: space.id, name: 'New name', description: 'New description' },
         member,
         workspace,
       ),
@@ -138,7 +138,6 @@ describe('SpaceController metadata updates', () => {
 
     const dto = {
       spaceId: space.id,
-      name: 'New name',
       description: 'New description',
     };
     await controller.updateSpace(dto, member, workspace);
