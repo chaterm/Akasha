@@ -159,6 +159,7 @@ type KnowledgeChunkMigrationColumn =
   | 'embeddingDurationMs'
   | 'embeddingTotalTokens'
   | 'embeddingDimensions'
+  | 'embeddingInputHash'
   | 'embeddingModel'
   | 'embeddingProfile'
   | 'endOffset'

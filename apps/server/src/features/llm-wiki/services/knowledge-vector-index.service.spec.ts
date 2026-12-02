@@ -1,4 +1,5 @@
 import { KnowledgeVectorIndexService } from './knowledge-vector-index.service';
+import { hashKnowledgeContent } from './knowledge-stable-id';
 
 describe('KnowledgeVectorIndexService', () => {
   it('rejects unsafe profiles and invalid dimensions before executing SQL', async () => {
@@ -104,8 +105,14 @@ describe('KnowledgeVectorIndexService', () => {
         id: 'chunk-1',
         text: 'First body',
         headingPath: ['Guide', 'First'],
+        artifactTitle: 'Current document title',
       },
-      { id: 'chunk-2', text: 'Second body', headingPath: [] },
+      {
+        id: 'chunk-2',
+        text: 'Second body',
+        headingPath: [],
+        artifactTitle: 'Current document title',
+      },
     ]);
     const persistEmbeddings = jest.fn().mockResolvedValue(undefined);
     const ensureProfileIndex = jest.fn().mockResolvedValue('created');
@@ -131,11 +138,11 @@ describe('KnowledgeVectorIndexService', () => {
     });
     expect(embeddingProvider.embedQuery).toHaveBeenNthCalledWith(
       1,
-      'Guide > First\n\nFirst body',
+      'Current document title > Guide > First\n\nFirst body',
     );
     expect(embeddingProvider.embedQuery).toHaveBeenNthCalledWith(
       2,
-      'Second body',
+      'Current document title\n\nSecond body',
     );
     expect(persistEmbeddings).toHaveBeenCalledWith({
       workspaceId: 'workspace-1',
@@ -147,6 +154,9 @@ describe('KnowledgeVectorIndexService', () => {
           model: 'embedding-v2',
           dimensions: 2,
           vector: [0.1, 0.2],
+          inputHash: hashKnowledgeContent(
+            'Current document title > Guide > First\n\nFirst body',
+          ),
         }),
         expect.objectContaining({ id: 'chunk-2', vector: [0.3, 0.4] }),
       ],
@@ -156,6 +166,120 @@ describe('KnowledgeVectorIndexService', () => {
       dimensions: 2,
     });
   });
+
+  it('uses the current source title and the matching format for evidence chunks', async () => {
+    const embeddingProvider = { embedQuery: jest.fn().mockResolvedValue(null) };
+    const service = serviceWithRebuilder({
+      embeddingProvider,
+      findActiveChunks: jest.fn().mockResolvedValue([
+        {
+          id: 'row',
+          stableKey: 'table-row:0:0',
+          text: 'Summary Table row 1: status=ready',
+          headingPath: ['Services', 'Endpoints'],
+          artifactTitle: 'Summary',
+          sourceTitle: 'Renamed source',
+        },
+        {
+          id: 'attachment',
+          stableKey: 'source:attachment',
+          text: 'Attachment contents',
+          headingPath: ['Details'],
+          artifactTitle: 'Summary',
+          sourceTitle: 'Renamed source',
+        },
+        {
+          id: 'untitled',
+          stableKey: 'table-row:0:0',
+          text: 'Summary Table row 1: status=ready',
+          headingPath: [],
+          artifactTitle: 'Summary',
+          sourceTitle: '',
+        },
+      ]),
+      persistEmbeddings: jest.fn(),
+      ensureProfileIndex: jest.fn(),
+    });
+
+    await service.rebuildSpaceEmbeddings({
+      workspaceId: 'workspace-1',
+      spaceId: 'space-1',
+    });
+
+    expect(embeddingProvider.embedQuery.mock.calls).toEqual([
+      [
+        'Renamed source > Services > Endpoints\nSummary Table row 1: status=ready',
+      ],
+      ['Renamed source > Details\n\nAttachment contents'],
+      ['Summary Table row 1: status=ready'],
+    ]);
+  });
+
+  it('rebuilds original-source chunks using the current source title', async () => {
+    const embeddingProvider = { embedQuery: jest.fn().mockResolvedValue(null) };
+    const service = serviceWithRebuilder({
+      embeddingProvider,
+      findActiveChunks: jest.fn().mockResolvedValue(
+        ['Renamed source', '', null].map((sourceTitle, index) => ({
+          id: `original-${index}`,
+          stableKey: 'original-body',
+          pageType: 'original_source',
+          artifactTitle: 'Title at compilation',
+          sourceTitle,
+          headingPath: ['Details'],
+          text: 'Original body',
+        })),
+      ),
+      persistEmbeddings: jest.fn(),
+      ensureProfileIndex: jest.fn(),
+    });
+
+    await service.rebuildSpaceEmbeddings({
+      workspaceId: 'workspace-1',
+      spaceId: 'space-1',
+    });
+
+    expect(embeddingProvider.embedQuery.mock.calls).toEqual([
+      ['Renamed source > Details\n\nOriginal body'],
+      ['Details\n\nOriginal body'],
+      ['Details\n\nOriginal body'],
+    ]);
+  });
+
+  it.each(['source_summary', 'original_source'])(
+    'uses the heading path for attachments in %s when the source title is empty',
+    async (pageType) => {
+      const embeddingProvider = {
+        embedQuery: jest.fn().mockResolvedValue(null),
+      };
+      const service = serviceWithRebuilder({
+        embeddingProvider,
+        findActiveChunks: jest.fn().mockResolvedValue(
+          ['', null].map((sourceTitle, index) => ({
+            id: `attachment-${index}`,
+            stableKey: 'source:attachment',
+            pageType,
+            artifactTitle: 'Stored title',
+            sourceTitle,
+            headingPath: ['Details'],
+            text: 'Attachment contents',
+          })),
+        ),
+        persistEmbeddings: jest.fn(),
+        ensureProfileIndex: jest.fn(),
+      });
+
+      await service.rebuildSpaceEmbeddings({
+        workspaceId: 'workspace-1',
+        spaceId: 'space-1',
+      });
+
+      expect(embeddingProvider.embedQuery.mock.calls).toEqual([
+        ['Details\n\nAttachment contents'],
+        ['Details\n\nAttachment contents'],
+      ]);
+    },
+  );
 
   it('commits successful embeddings when one chunk fails', async () => {
     const embeddingProvider = {

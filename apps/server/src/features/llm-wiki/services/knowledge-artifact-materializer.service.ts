@@ -2,7 +2,11 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { z } from 'zod';
 import { KnowledgeArtifactContribution } from '@akasha/db/types/entity.types';
 import { KNOWLEDGE_COMPILER_LLM_PROVIDER } from '../llm-wiki.constants';
-import { normalizeStoredContributionStructure } from '../adapters/knowledge-draft-structure';
+import {
+  isDraftStructuralChunk,
+  normalizeStoredContributionStructure,
+} from '../adapters/knowledge-draft-structure';
+import { structuralEmbeddingText } from '../chunking/knowledge-structural-chunker';
 import {
   KnowledgeCompilerLlmError,
   KnowledgeCompilerLlmProvider,
@@ -174,6 +178,17 @@ export class KnowledgeArtifactMaterializerService {
         (chunk) =>
           chunk.stableKey ??
           `${chunk.text}:${JSON.stringify(chunk.inputSourceRefs ?? [])}`,
+      ).map((chunk) =>
+        isDraftStructuralChunk(chunk)
+          ? {
+              ...chunk,
+              embeddingText: structuralEmbeddingText(
+                merged.title,
+                chunk.headingPath ?? [],
+                chunk.text,
+              ),
+            }
+          : chunk,
       ),
       links: uniqueBy(
         contributions.flatMap((artifact) => artifact.links ?? []),

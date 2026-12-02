@@ -113,7 +113,7 @@ describe('space metadata permissions', () => {
     (_label, space, id, role, manage, edit, slug) => {
       expect(getSpaceMetadataPermissions(space, { id, role }, manage)).toEqual({
         icon: edit,
-        name: edit,
+        name: space === defaultSpace ? false : edit,
         description: edit,
         slug,
       });

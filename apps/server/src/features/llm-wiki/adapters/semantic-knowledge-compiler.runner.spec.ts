@@ -140,9 +140,25 @@ describe('SemanticKnowledgeCompilerRunner', () => {
       createCompilationRepo(),
     );
     const input = compileInput();
-    input.sources[0].content = tableContent();
+    const document = tableContent();
+    input.sources[0].content = {
+      ...document,
+      content: [
+        {
+          type: 'heading',
+          attrs: { level: 1 },
+          content: [{ type: 'text', text: 'Services' }],
+        },
+        {
+          type: 'heading',
+          attrs: { level: 2 },
+          content: [{ type: 'text', text: 'Endpoints' }],
+        },
+        ...document.content,
+      ],
+    };
     input.sources[0].text =
-      'Headers: Service; Version; Primary IP; Contact\nService=service-alpha; Version=5.7-test; Primary IP=192.0.2.8; Contact=owner-a';
+      'Services\nEndpoints\nHeaders: Service; Version; Primary IP; Contact\nService=service-alpha; Version=5.7-test; Primary IP=192.0.2.8; Contact=owner-a';
 
     const result = await runner.compileSpace(input);
     const summary = result.artifacts.find(
@@ -156,7 +172,8 @@ describe('SemanticKnowledgeCompilerRunner', () => {
       expect.objectContaining({
         chunkRole: 'standalone',
         retrievalChannel: 'evidence',
-        embeddingText: expect.stringContaining('Primary IP=192.0.2.8'),
+        headingPath: ['Services', 'Endpoints'],
+        embeddingText: `Architecture notes > Services > Endpoints\n${rowChunk?.text}`,
       }),
     );
     expect(rowChunk?.inputSourceRefs?.[0]?.sourceRange).toEqual({
@@ -260,6 +277,36 @@ describe('SemanticKnowledgeCompilerRunner', () => {
         (chunk) => (chunk.attachmentOccurrences?.length ?? 0) > 0,
       ),
     ).toBe(false);
+  });
+
+  it('uses the section heading for attachment evidence when the source title is empty', async () => {
+    const runner = new TestSemanticKnowledgeCompilerRunner(
+      createProvider(),
+      createCompilationRepo(),
+    );
+    const input = withAttachmentSource(compileInput());
+    const source = input.sources[0];
+    const heading = '# Files\n\n';
+    source.title = '';
+    source.attachmentSerializedText =
+      heading + source.attachmentSerializedText!;
+    source.attachmentOccurrences = source.attachmentOccurrences!.map(
+      (occurrence) => ({
+        ...occurrence,
+        startOffset: occurrence.startOffset + heading.length,
+        endOffset: occurrence.endOffset + heading.length,
+      }),
+    );
+
+    const result = await runner.compileSpace(input);
+    const summary = result.artifacts.find(
+      (artifact) => artifact.artifactKind === 'source_summary',
+    );
+    const attachment = summary?.chunks?.find(
+      (chunk) => chunk.attachmentOccurrences?.length,
+    );
+
+    expect(attachment?.embeddingText).toBe(`Files\n\n${attachment?.text}`);
   });
 
   it('groups multiple attachments in one block with ordered occurrences', async () => {

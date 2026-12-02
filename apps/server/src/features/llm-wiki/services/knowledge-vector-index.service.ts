@@ -9,11 +9,28 @@ import {
 } from './knowledge-embedding-provider.service';
 import { mapKnowledgeOperations } from './knowledge-operation-budget';
 import { KnowledgeEmbeddingRebuildBatchRepo } from '@akasha/db/repos/llm-wiki/knowledge-embedding-rebuild-batch.repo';
+import { hashKnowledgeContent } from './knowledge-stable-id';
+import { ATTACHMENT_EVIDENCE_STABLE_KEY_NAMESPACE } from '../adapters/knowledge-attachment-evidence';
+import {
+  structuralEmbeddingText,
+  tableRowEmbeddingText,
+} from '../chunking/knowledge-structural-chunker';
 
 export type KnowledgeVectorIndexResult = 'created' | 'exists' | 'exact-only';
 
 const MAX_HNSW_VECTOR_DIMENSIONS = 2000;
 const PROFILE_PATTERN = /^[a-f0-9]{64}$/;
+const ATTACHMENT_EVIDENCE_PREFIX = `${ATTACHMENT_EVIDENCE_STABLE_KEY_NAMESPACE}:`;
+
+type RebuildChunk = {
+  id: string;
+  text: string;
+  headingPath: unknown;
+  stableKey: string;
+  pageType: string | null;
+  artifactTitle: string;
+  sourceTitle: string | null;
+};
 
 @Injectable()
 export class KnowledgeVectorIndexService {
@@ -51,28 +68,33 @@ export class KnowledgeVectorIndexService {
     const outcomes = await mapKnowledgeOperations(
       chunks,
       async (chunk) => {
+        const text = embeddingInput(chunk);
         const embedding = input.abortSignal
-          ? await this.embeddingProvider.embedQuery(embeddingInput(chunk), {
+          ? await this.embeddingProvider.embedQuery(text, {
               abortSignal: input.abortSignal,
             })
-          : await this.embeddingProvider.embedQuery(embeddingInput(chunk));
-        return { chunk, embedding };
+          : await this.embeddingProvider.embedQuery(text);
+        return { id: chunk.id, text, embedding };
       },
       input.embeddingConcurrency === undefined
         ? undefined
         : { concurrency: input.embeddingConcurrency },
     );
-    const rebuilt: Array<KnowledgeEmbedding & { id: string }> = outcomes
+    const rebuilt = outcomes
       .filter(
         (
           outcome,
         ): outcome is typeof outcome & { embedding: KnowledgeEmbedding } =>
           Boolean(outcome.embedding),
       )
-      .map(({ chunk, embedding }) => ({ id: chunk.id, ...embedding }));
+      .map(({ id, text, embedding }) => ({
+        id,
+        ...embedding,
+        inputHash: hashKnowledgeContent(text),
+      }));
     const failedChunkIds = outcomes
       .filter((outcome) => !outcome.embedding)
-      .map((outcome) => outcome.chunk.id);
+      .map((outcome) => outcome.id);
 
     if (rebuilt.length > 0) {
       await this.persistRebuiltEmbeddings({
@@ -114,14 +136,7 @@ export class KnowledgeVectorIndexService {
     spaceId: string;
     afterChunkId?: string;
     limit: number;
-  }): Promise<
-    Array<{
-      id: string;
-      text: string;
-      headingPath: unknown;
-      pageType?: string | null;
-    }>
-  > {
+  }): Promise<RebuildChunk[]> {
     return this.db
       .selectFrom('knowledgeChunks as chunk')
       .innerJoin('knowledgePages as page', (join) =>
@@ -129,7 +144,38 @@ export class KnowledgeVectorIndexService {
           .onRef('page.id', '=', 'chunk.knowledgePageId')
           .onRef('page.workspaceId', '=', 'chunk.workspaceId'),
       )
-      .select(['chunk.id', 'chunk.text', 'chunk.headingPath', 'page.pageType'])
+      .select([
+        'chunk.id',
+        'chunk.text',
+        'chunk.headingPath',
+        'chunk.stableKey',
+        'page.pageType',
+        'page.title as artifactTitle',
+      ])
+      .select((eb) =>
+        eb
+          .selectFrom('knowledgeChunkSources as source')
+          .innerJoin('pages as sourcePage', (join) =>
+            join
+              .onRef('sourcePage.id', '=', 'source.sourcePageId')
+              .onRef('sourcePage.workspaceId', '=', 'source.workspaceId'),
+          )
+          .select(({ fn, val }) =>
+            fn.coalesce('sourcePage.title', val('')).as('title'),
+          )
+          .whereRef('source.chunkId', '=', 'chunk.id')
+          .whereRef('source.workspaceId', '=', 'chunk.workspaceId')
+          .where(({ or, eb }) =>
+            or([
+              eb('page.pageType', '=', 'original_source'),
+              eb('chunk.stableKey', 'like', 'table-row:%'),
+              eb('chunk.stableKey', 'like', `${ATTACHMENT_EVIDENCE_PREFIX}%`),
+            ]),
+          )
+          .orderBy('source.sourcePageId', 'asc')
+          .limit(1)
+          .as('sourceTitle'),
+      )
       .where('chunk.workspaceId', '=', input.workspaceId)
       .where('chunk.spaceId', '=', input.spaceId)
       .where('chunk.staleAt', 'is', null)
@@ -177,7 +223,7 @@ export class KnowledgeVectorIndexService {
   protected async persistRebuiltEmbeddings(input: {
     workspaceId: string;
     spaceId: string;
-    chunks: Array<KnowledgeEmbedding & { id: string }>;
+    chunks: Array<KnowledgeEmbedding & { id: string; inputHash: string }>;
   }): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       for (const chunk of input.chunks) {
@@ -185,6 +231,7 @@ export class KnowledgeVectorIndexService {
           .updateTable('knowledgeChunks')
           .set({
             embedding: vectorToSql(chunk.vector),
+            embeddingInputHash: chunk.inputHash,
             embeddingProfile: chunk.profile,
             embeddingModel: chunk.model,
             embeddingDimensions: chunk.dimensions,
@@ -282,17 +329,22 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function embeddingInput(chunk: {
-  text: string;
-  headingPath: unknown;
-  pageType?: string | null;
-}): string {
+function embeddingInput(chunk: RebuildChunk): string {
   const headingPath = Array.isArray(chunk.headingPath)
     ? chunk.headingPath.filter(
         (value): value is string => typeof value === 'string' && Boolean(value),
       )
     : [];
-  return headingPath.length > 0
-    ? `${headingPath.join(' > ')}\n\n${chunk.text}`
-    : chunk.text;
+  const sourceTitle = chunk.sourceTitle ?? '';
+  if (chunk.stableKey?.startsWith('table-row:')) {
+    return tableRowEmbeddingText(sourceTitle, headingPath, chunk.text);
+  }
+
+  if (
+    chunk.pageType === 'original_source' ||
+    chunk.stableKey?.startsWith(ATTACHMENT_EVIDENCE_PREFIX)
+  ) {
+    return structuralEmbeddingText(sourceTitle, headingPath, chunk.text);
+  }
+  return structuralEmbeddingText(chunk.artifactTitle, headingPath, chunk.text);
 }

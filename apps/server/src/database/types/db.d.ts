@@ -316,6 +316,7 @@ export interface KnowledgeChunks {
   createdAt: Generated<Timestamp>;
   embedding: string | null;
   embeddingDimensions: number | null;
+  embeddingInputHash: string | null;
   embeddingModel: string | null;
   embeddingProfile: string | null;
   endOffset: number | null;

@@ -481,7 +481,6 @@ function legitAttachmentFixture(): {
       sourceVersion: source.sourceVersion,
       contentHash: source.contentHash,
     },
-    pageTitle: source.title,
   });
   const chunk = evidence.chunks.find(
     (candidate) => (candidate.attachmentOccurrences?.length ?? 0) > 0,
