@@ -369,6 +369,8 @@ export class SpaceService {
         spaceId,
         spaceCreatedAt: new Date(space.createdAt),
         name: space.name,
+        isPersonalSpace: space.personalOwnerId !== null,
+        isDefaultPersonal: space.isDefaultPersonal,
       })
       .catch((error) =>
         this.logger.warn(
