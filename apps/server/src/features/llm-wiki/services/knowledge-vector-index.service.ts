@@ -225,23 +225,41 @@ export class KnowledgeVectorIndexService {
     spaceId: string;
     chunks: Array<KnowledgeEmbedding & { id: string; inputHash: string }>;
   }): Promise<void> {
+    if (input.chunks.length === 0) return;
+
     await this.db.transaction().execute(async (trx) => {
-      for (const chunk of input.chunks) {
-        await trx
-          .updateTable('knowledgeChunks')
-          .set({
-            embedding: vectorToSql(chunk.vector),
-            embeddingInputHash: chunk.inputHash,
-            embeddingProfile: chunk.profile,
-            embeddingModel: chunk.model,
-            embeddingDimensions: chunk.dimensions,
-          })
-          .where('id', '=', chunk.id)
-          .where('workspaceId', '=', input.workspaceId)
-          .where('spaceId', '=', input.spaceId)
-          .where('staleAt', 'is', null)
-          .execute();
-      }
+      const values = input.chunks.map(
+        (chunk) =>
+          sql`(
+          ${chunk.id}::uuid,
+          ${vectorToSql(chunk.vector)}::vector,
+          ${chunk.inputHash}::text,
+          ${chunk.profile}::text,
+          ${chunk.model}::text,
+          ${chunk.dimensions}::integer
+        )`,
+      );
+
+      await sql`
+        UPDATE knowledge_chunks AS chunk
+        SET embedding = updates.embedding,
+            embedding_input_hash = updates.embedding_input_hash,
+            embedding_profile = updates.embedding_profile,
+            embedding_model = updates.embedding_model,
+            embedding_dimensions = updates.embedding_dimensions
+        FROM (VALUES ${sql.join(values)}) AS updates(
+          id,
+          embedding,
+          embedding_input_hash,
+          embedding_profile,
+          embedding_model,
+          embedding_dimensions
+        )
+        WHERE chunk.id = updates.id
+          AND chunk.workspace_id = ${input.workspaceId}
+          AND chunk.space_id = ${input.spaceId}
+          AND chunk.stale_at IS NULL
+      `.execute(trx);
     });
   }
 

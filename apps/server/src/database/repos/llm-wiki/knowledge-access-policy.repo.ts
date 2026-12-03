@@ -1,24 +1,22 @@
 import { Injectable } from '@nestjs/common';
+import { sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { KyselyDB, KyselyTransaction } from '@akasha/db/types/kysely.types';
-import { dbOrTx } from '@akasha/db/utils';
+import { dbOrTx, executeTx } from '@akasha/db/utils';
 import {
   InsertableKnowledgeSourceAccessPrincipal,
   InsertableKnowledgeSourceAccessRequirement,
-  InsertableKnowledgeSourceAccessPolicy,
   KnowledgeSourceAccessPolicy,
 } from '@akasha/db/types/entity.types';
 
-type UpsertPolicyInput = Pick<
-  InsertableKnowledgeSourceAccessPolicy,
-  | 'workspaceId'
-  | 'sourcePageId'
-  | 'sourceSpaceId'
-  | 'policyHash'
-  | 'restrictedAncestorCount'
->;
+// Keep multi-row inserts below the PostgreSQL bind parameter limit.
+const INSERT_BATCH_SIZE = 1_000;
 
-type ReplacePolicySnapshotInput = UpsertPolicyInput & {
+type PolicySnapshot = {
+  sourcePageId: string;
+  sourceSpaceId: string;
+  policyHash: string;
+  restrictedAncestorCount: number;
   requirements: Array<{
     requirementId: string;
     restrictedPageId: string;
@@ -56,26 +54,6 @@ export type KnowledgeSidecarSourceEligibility = {
 export class KnowledgeAccessPolicyRepo {
   constructor(@InjectKysely() private readonly db: KyselyDB) {}
 
-  async upsertPolicy(
-    input: UpsertPolicyInput,
-    trx?: KyselyTransaction,
-  ): Promise<KnowledgeSourceAccessPolicy> {
-    return dbOrTx(this.db, trx)
-      .insertInto('knowledgeSourceAccessPolicy')
-      .values({ ...input, staleAt: null })
-      .onConflict((oc) =>
-        oc.columns(['workspaceId', 'sourcePageId']).doUpdateSet({
-          sourceSpaceId: input.sourceSpaceId,
-          policyHash: input.policyHash,
-          restrictedAncestorCount: input.restrictedAncestorCount,
-          staleAt: null,
-          updatedAt: new Date(),
-        }),
-      )
-      .returningAll()
-      .executeTakeFirstOrThrow();
-  }
-
   async findPoliciesForSources(
     input: { workspaceId: string; sourcePageIds: string[] },
     trx?: KyselyTransaction,
@@ -90,70 +68,120 @@ export class KnowledgeAccessPolicyRepo {
       .execute();
   }
 
-  async replacePolicySnapshot(
-    input: ReplacePolicySnapshotInput,
-    trx?: KyselyTransaction,
-  ): Promise<KnowledgeSourceAccessPolicy> {
-    const db = dbOrTx(this.db, trx);
+  // Callers supplying a transaction must hold the workspace access index lock.
+  async replacePolicySnapshots(
+    workspaceId: string,
+    snapshots: PolicySnapshot[],
+    existingTrx?: KyselyTransaction,
+  ): Promise<void> {
+    if (snapshots.length === 0) return;
 
-    await db
-      .deleteFrom('knowledgeSourceAccessPrincipals')
-      .where('workspaceId', '=', input.workspaceId)
-      .where('sourcePageId', '=', input.sourcePageId)
-      .execute();
+    const policyRows = snapshots.map((snapshot) => ({
+      workspaceId,
+      sourcePageId: snapshot.sourcePageId,
+      sourceSpaceId: snapshot.sourceSpaceId,
+      policyHash: snapshot.policyHash,
+      restrictedAncestorCount: snapshot.restrictedAncestorCount,
+      staleAt: null,
+    }));
+    const sourcePageIds = policyRows.map((row) => row.sourcePageId);
+    const requirementRows: InsertableKnowledgeSourceAccessRequirement[] = [];
+    const principalRows: InsertableKnowledgeSourceAccessPrincipal[] = [];
+    for (const { sourcePageId, requirements } of snapshots) {
+      for (const {
+        requirementId,
+        restrictedPageId,
+        depth,
+        principals,
+      } of requirements) {
+        const key = { workspaceId, sourcePageId, requirementId };
+        requirementRows.push({ ...key, restrictedPageId, depth });
+        for (const { principalType, principalId, role } of principals) {
+          principalRows.push({ ...key, principalType, principalId, role });
+        }
+      }
+    }
 
-    await db
-      .deleteFrom('knowledgeSourceAccessRequirements')
-      .where('workspaceId', '=', input.workspaceId)
-      .where('sourcePageId', '=', input.sourcePageId)
-      .execute();
+    await executeTx(
+      this.db,
+      async (trx) => {
+        if (!existingTrx) {
+          await lockKnowledgeAccessIndex(trx, workspaceId);
+        }
+        for (
+          let offset = 0;
+          offset < policyRows.length;
+          offset += INSERT_BATCH_SIZE
+        ) {
+          await trx
+            .insertInto('knowledgeSourceAccessPolicy')
+            .values(policyRows.slice(offset, offset + INSERT_BATCH_SIZE))
+            .onConflict((oc) =>
+              oc.columns(['workspaceId', 'sourcePageId']).doUpdateSet((eb) => ({
+                sourceSpaceId: eb.ref('excluded.sourceSpaceId'),
+                policyHash: eb.ref('excluded.policyHash'),
+                restrictedAncestorCount: eb.ref(
+                  'excluded.restrictedAncestorCount',
+                ),
+                staleAt: null,
+                updatedAt: sql<Date>`clock_timestamp()`,
+              })),
+            )
+            .execute();
+        }
 
-    const policy = await this.upsertPolicy(
-      {
-        workspaceId: input.workspaceId,
-        sourcePageId: input.sourcePageId,
-        sourceSpaceId: input.sourceSpaceId,
-        policyHash: input.policyHash,
-        restrictedAncestorCount: input.restrictedAncestorCount,
+        await trx
+          .deleteFrom('knowledgeSourceAccessPrincipals')
+          .where('workspaceId', '=', workspaceId)
+          .where(
+            'sourcePageId',
+            '=',
+            sql<string>`any(${sourcePageIds}::uuid[])`,
+          )
+          .execute();
+        await trx
+          .deleteFrom('knowledgeSourceAccessRequirements')
+          .where('workspaceId', '=', workspaceId)
+          .where(
+            'sourcePageId',
+            '=',
+            sql<string>`any(${sourcePageIds}::uuid[])`,
+          )
+          .execute();
+
+        for (
+          let offset = 0;
+          offset < requirementRows.length;
+          offset += INSERT_BATCH_SIZE
+        ) {
+          await trx
+            .insertInto('knowledgeSourceAccessRequirements')
+            .values(requirementRows.slice(offset, offset + INSERT_BATCH_SIZE))
+            .execute();
+        }
+        for (
+          let offset = 0;
+          offset < principalRows.length;
+          offset += INSERT_BATCH_SIZE
+        ) {
+          await trx
+            .insertInto('knowledgeSourceAccessPrincipals')
+            .values(principalRows.slice(offset, offset + INSERT_BATCH_SIZE))
+            .execute();
+        }
       },
-      trx,
+      existingTrx,
     );
-
-    const requirementRows: InsertableKnowledgeSourceAccessRequirement[] =
-      input.requirements.map((requirement) => ({
-        workspaceId: input.workspaceId,
-        sourcePageId: input.sourcePageId,
-        requirementId: requirement.requirementId,
-        restrictedPageId: requirement.restrictedPageId,
-        depth: requirement.depth,
-      }));
-
-    if (requirementRows.length > 0) {
-      await db
-        .insertInto('knowledgeSourceAccessRequirements')
-        .values(requirementRows)
-        .execute();
-    }
-
-    const principalRows: InsertableKnowledgeSourceAccessPrincipal[] =
-      input.requirements.flatMap((requirement) =>
-        requirement.principals.map((principal) => ({
-          workspaceId: input.workspaceId,
-          sourcePageId: input.sourcePageId,
-          requirementId: requirement.requirementId,
-          principalType: principal.principalType,
-          principalId: principal.principalId,
-          role: principal.role,
-        })),
-      );
-
-    if (principalRows.length > 0) {
-      await db
-        .insertInto('knowledgeSourceAccessPrincipals')
-        .values(principalRows)
-        .execute();
-    }
-
-    return policy;
   }
+}
+
+// A page move can make a space reset and a reindex overlap on the same
+// source page even when they target different spaces.
+export async function lockKnowledgeAccessIndex(
+  trx: KyselyTransaction,
+  workspaceId: string,
+): Promise<void> {
+  await sql`select pg_advisory_xact_lock(
+    hashtextextended('knowledge-access-index:' || ${workspaceId}, 0)
+  )`.execute(trx);
 }

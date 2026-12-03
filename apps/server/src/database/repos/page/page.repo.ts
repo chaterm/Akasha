@@ -141,6 +141,7 @@ export class PageRepo {
   async findExistingPageRefs(input: {
     workspaceId: string;
     pageIds: string[];
+    trx?: KyselyTransaction;
   }): Promise<
     Array<{
       id: string;
@@ -151,7 +152,7 @@ export class PageRepo {
   > {
     if (input.pageIds.length === 0) return [];
 
-    return this.db
+    return dbOrTx(this.db, input.trx)
       .selectFrom('pages')
       .select(['id', 'workspaceId', 'spaceId', 'deletedAt'])
       .where('workspaceId', '=', input.workspaceId)
@@ -372,6 +373,38 @@ export class PageRepo {
     return new UpdateResult(BigInt(updatedPages.length), undefined);
   }
 
+  async detachPagesToSpaceRoot(
+    input: { spaceId: string; pageIds: string[]; positions: string[] },
+    trx: KyselyTransaction,
+  ): Promise<string[]> {
+    const result = await sql<{ id: string }>`
+      UPDATE pages AS page
+      SET parent_page_id = NULL,
+          position = updates.position,
+          updated_at = clock_timestamp()
+      FROM unnest(${input.pageIds}::uuid[], ${input.positions}::text[])
+        AS updates(id, position)
+      WHERE page.id = updates.id
+        AND page.space_id = ${input.spaceId}
+      RETURNING page.id
+    `.execute(trx);
+    return result.rows.map((row) => row.id);
+  }
+
+  async movePagesToSpace(
+    pageIds: string[],
+    spaceId: string,
+    trx: KyselyTransaction,
+  ): Promise<string[]> {
+    const updatedPages = await trx
+      .updateTable('pages')
+      .set({ spaceId, updatedAt: new Date() })
+      .where(sql<boolean>`id = any(${pageIds}::uuid[])`)
+      .returning('id')
+      .execute();
+    return updatedPages.map((page) => page.id);
+  }
+
   async insertPage(
     insertablePage: InsertablePage,
     trx?: KyselyTransaction,
@@ -458,7 +491,7 @@ export class PageRepo {
   async restorePage(pageId: string, workspaceId: string): Promise<void> {
     const pageToRestore = await this.db
       .selectFrom('pages')
-      .select(['id', 'parentPageId'])
+      .select(['id', 'parentPageId', 'spaceId'])
       .where('id', '=', pageId)
       .executeTakeFirst();
 
@@ -470,11 +503,14 @@ export class PageRepo {
     if (pageToRestore.parentPageId) {
       const parent = await this.db
         .selectFrom('pages')
-        .select(['id', 'deletedAt'])
+        .select(['spaceId', 'deletedAt'])
         .where('id', '=', pageToRestore.parentPageId)
         .executeTakeFirst();
 
-      shouldDetachFromParent = parent?.deletedAt !== null;
+      shouldDetachFromParent =
+        !parent ||
+        parent.deletedAt !== null ||
+        parent.spaceId !== pageToRestore.spaceId;
     }
 
     const pages = await this.db

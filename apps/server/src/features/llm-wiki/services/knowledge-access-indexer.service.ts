@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { createHash } from 'crypto';
-import { KnowledgeAccessPolicyRepo } from '@akasha/db/repos/llm-wiki/knowledge-access-policy.repo';
+import { InjectKysely } from 'nestjs-kysely';
+import { KyselyDB, KyselyTransaction } from '@akasha/db/types/kysely.types';
+import {
+  KnowledgeAccessPolicyRepo,
+  lockKnowledgeAccessIndex,
+} from '@akasha/db/repos/llm-wiki/knowledge-access-policy.repo';
 import { PagePermissionRepo } from '@akasha/db/repos/page/page-permission.repo';
 import { PageRepo } from '@akasha/db/repos/page/page.repo';
 import { SourcePageRestrictedAncestorRequirements } from '@akasha/db/repos/page/types/page-permission.types';
@@ -33,25 +38,37 @@ export class KnowledgeAccessIndexerService {
     private readonly pageRepo: PageRepo,
     private readonly pagePermissionRepo: PagePermissionRepo,
     private readonly accessPolicyRepo: KnowledgeAccessPolicyRepo,
+    @InjectKysely() private readonly db: KyselyDB,
   ) {}
 
   async reindexSourcePages(input: {
     workspaceId: string;
     sourcePageIds: string[];
   }): Promise<{ indexedCount: number }> {
-    const snapshots = await this.computePolicySnapshots(input);
+    if (input.sourcePageIds.length === 0) return { indexedCount: 0 };
 
-    for (const snapshot of snapshots) {
-      await this.accessPolicyRepo.replacePolicySnapshot(snapshot);
-    }
-
-    return { indexedCount: snapshots.length };
+    return this.db
+      .transaction()
+      .setIsolationLevel('read committed')
+      .execute(async (trx) => {
+        await lockKnowledgeAccessIndex(trx, input.workspaceId);
+        const snapshots = await this.computePolicySnapshots(input, trx);
+        await this.accessPolicyRepo.replacePolicySnapshots(
+          input.workspaceId,
+          snapshots,
+          trx,
+        );
+        return { indexedCount: snapshots.length };
+      });
   }
 
-  async computePolicySnapshots(input: {
-    workspaceId: string;
-    sourcePageIds: string[];
-  }): Promise<KnowledgeAccessPolicySnapshot[]> {
+  async computePolicySnapshots(
+    input: {
+      workspaceId: string;
+      sourcePageIds: string[];
+    },
+    trx?: KyselyTransaction,
+  ): Promise<KnowledgeAccessPolicySnapshot[]> {
     if (input.sourcePageIds.length === 0) {
       return [];
     }
@@ -64,25 +81,32 @@ export class KnowledgeAccessIndexerService {
       offset += ACCESS_REINDEX_BATCH_SIZE
     ) {
       snapshots.push(
-        ...(await this.computePolicySnapshotBatch({
-          workspaceId: input.workspaceId,
-          sourcePageIds: sourcePageIds.slice(
-            offset,
-            offset + ACCESS_REINDEX_BATCH_SIZE,
-          ),
-        })),
+        ...(await this.computePolicySnapshotBatch(
+          {
+            workspaceId: input.workspaceId,
+            sourcePageIds: sourcePageIds.slice(
+              offset,
+              offset + ACCESS_REINDEX_BATCH_SIZE,
+            ),
+          },
+          trx,
+        )),
       );
     }
     return snapshots;
   }
 
-  private async computePolicySnapshotBatch(input: {
-    workspaceId: string;
-    sourcePageIds: string[];
-  }): Promise<KnowledgeAccessPolicySnapshot[]> {
+  private async computePolicySnapshotBatch(
+    input: {
+      workspaceId: string;
+      sourcePageIds: string[];
+    },
+    trx?: KyselyTransaction,
+  ): Promise<KnowledgeAccessPolicySnapshot[]> {
     const pageRefs = await this.pageRepo.findExistingPageRefs({
       workspaceId: input.workspaceId,
       pageIds: input.sourcePageIds,
+      trx,
     });
     const livePageRefs = pageRefs.filter((page) => page.deletedAt === null);
     if (livePageRefs.length === 0) {
@@ -93,6 +117,7 @@ export class KnowledgeAccessIndexerService {
     const requirements =
       await this.pagePermissionRepo.findRestrictedAncestorRequirementsForPages(
         livePageIds,
+        trx,
       );
     const requirementsBySource = new Map(
       requirements.map((requirement) => [
