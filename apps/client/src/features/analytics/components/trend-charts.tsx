@@ -76,7 +76,7 @@ export function TrendCharts({ daily, isWorkspace }: TrendChartsProps) {
       </ChartCard>
 
       {isWorkspace && (
-        <ChartCard title={t("Total users and public spaces")}>
+        <ChartCard title={t("Total users and spaces")}>
           <LineChart
             {...common}
             curveType="monotone"
@@ -108,14 +108,14 @@ export function TrendCharts({ daily, isWorkspace }: TrendChartsProps) {
       </ChartCard>
 
       {isWorkspace && (
-        <ChartCard title={t("New users, public spaces and AI questions")}>
+        <ChartCard title={t("New users, spaces and AI questions")}>
           <BarChart
             {...common}
             series={[
               { name: "newUsers", label: t("New users"), color: "violet.5" },
               {
                 name: "newSpaces",
-                label: t("New public spaces"),
+                label: t("New spaces"),
                 color: "orange.5",
               },
               {

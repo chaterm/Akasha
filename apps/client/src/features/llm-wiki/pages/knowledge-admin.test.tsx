@@ -356,7 +356,9 @@ describe("KnowledgeAdminPage", () => {
     await waitFor(() =>
       expect(getKnowledgeRunDiagnosticsSummary).toHaveBeenCalledTimes(2),
     );
-    expect(getKnowledgeQualityDiagnostics).toHaveBeenCalledTimes(1);
+    expect(getKnowledgeQualityDiagnostics).toHaveBeenCalledTimes(2);
+    expect(getKnowledgeQuarantineDiagnostics).toHaveBeenCalledTimes(2);
+    expect(getKnowledgeRetrievalDiagnostics).toHaveBeenCalledTimes(2);
   });
 
   it("requires the exact page name before immediately compiling a delayed page", async () => {

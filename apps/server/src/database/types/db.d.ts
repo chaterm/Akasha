@@ -1014,7 +1014,6 @@ export interface Spaces {
   settings: Json | null;
   slug: string;
   updatedAt: Generated<Timestamp>;
-  visibility: Generated<string>;
   workspaceId: string;
 }
 

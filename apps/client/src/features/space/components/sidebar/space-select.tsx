@@ -14,6 +14,7 @@ interface SpaceSelectProps {
   width?: number;
   opened?: boolean;
   clearable?: boolean;
+  onClear?: () => void;
   canEditPages?: boolean;
 }
 
@@ -42,6 +43,7 @@ export function SpaceSelect({
   width,
   opened,
   clearable,
+  onClear,
   canEditPages,
 }: SpaceSelectProps) {
   const { t } = useTranslation();
@@ -78,6 +80,10 @@ export function SpaceSelect({
       clearable={clearable}
       variant="filled"
       onChange={(slug) => {
+        if (!slug) {
+          onClear?.();
+          return;
+        }
         const space = options.find((option) => option.value === slug)?.space;
         if (space) onChange(space);
       }}

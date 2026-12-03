@@ -6,10 +6,19 @@ import { KnowledgeAccessIndexerService } from './knowledge-access-indexer.servic
 describe('KnowledgeAccessIndexerService', () => {
   it('indexes restricted ancestors and allowed principals without expanding groups', async () => {
     const accessPolicyRepo = {
-      replacePolicySnapshot: jest.fn(),
+      replacePolicySnapshots: jest.fn(),
+    };
+    const pageRepo = {
+      findExistingPageRefs: jest
+        .fn()
+        .mockResolvedValue([
+          pageRef('page-1', 'space-1'),
+          pageRef('page-2', 'space-1'),
+        ]),
     };
     const service = createService({
       accessPolicyRepo,
+      pageRepo,
       pages: [pageRef('page-1', 'space-1'), pageRef('page-2', 'space-1')],
       restrictedRequirements: [
         {
@@ -43,49 +52,54 @@ describe('KnowledgeAccessIndexerService', () => {
       }),
     ).resolves.toEqual({ indexedCount: 2 });
 
-    expect(accessPolicyRepo.replacePolicySnapshot).toHaveBeenCalledTimes(2);
-    expect(accessPolicyRepo.replacePolicySnapshot).toHaveBeenCalledWith(
-      expect.objectContaining({
-        workspaceId: 'workspace-1',
-        sourcePageId: 'page-1',
-        sourceSpaceId: 'space-1',
-        restrictedAncestorCount: 2,
-        policyHash: expect.stringMatching(/^sha256:/),
-        requirements: [
-          {
-            requirementId: 'access-1',
-            restrictedPageId: 'restricted-1',
-            depth: 0,
-            principals: [
-              {
-                principalType: 'group',
-                principalId: 'group-1',
-                role: 'writer',
-              },
-              {
-                principalType: 'user',
-                principalId: 'user-1',
-                role: 'reader',
-              },
-            ],
-          },
-          {
-            requirementId: 'access-empty',
-            restrictedPageId: 'restricted-empty',
-            depth: 1,
-            principals: [],
-          },
-        ],
-      }),
+    expect(accessPolicyRepo.replacePolicySnapshots).toHaveBeenCalledTimes(1);
+    expect(pageRepo.findExistingPageRefs).toHaveBeenCalledWith(
+      expect.objectContaining({ trx: expect.anything() }),
     );
-    expect(accessPolicyRepo.replacePolicySnapshot).toHaveBeenCalledWith(
-      expect.objectContaining({
-        workspaceId: 'workspace-1',
-        sourcePageId: 'page-2',
-        sourceSpaceId: 'space-1',
-        restrictedAncestorCount: 0,
-        requirements: [],
-      }),
+    expect(accessPolicyRepo.replacePolicySnapshots).toHaveBeenCalledWith(
+      'workspace-1',
+      [
+        expect.objectContaining({
+          workspaceId: 'workspace-1',
+          sourcePageId: 'page-1',
+          sourceSpaceId: 'space-1',
+          restrictedAncestorCount: 2,
+          policyHash: expect.stringMatching(/^sha256:/),
+          requirements: [
+            {
+              requirementId: 'access-1',
+              restrictedPageId: 'restricted-1',
+              depth: 0,
+              principals: [
+                {
+                  principalType: 'group',
+                  principalId: 'group-1',
+                  role: 'writer',
+                },
+                {
+                  principalType: 'user',
+                  principalId: 'user-1',
+                  role: 'reader',
+                },
+              ],
+            },
+            {
+              requirementId: 'access-empty',
+              restrictedPageId: 'restricted-empty',
+              depth: 1,
+              principals: [],
+            },
+          ],
+        }),
+        expect.objectContaining({
+          workspaceId: 'workspace-1',
+          sourcePageId: 'page-2',
+          sourceSpaceId: 'space-1',
+          restrictedAncestorCount: 0,
+          requirements: [],
+        }),
+      ],
+      expect.anything(),
     );
   });
 
@@ -96,7 +110,7 @@ describe('KnowledgeAccessIndexerService', () => {
         .mockResolvedValue([]),
     };
     const accessPolicyRepo = {
-      replacePolicySnapshot: jest.fn(),
+      replacePolicySnapshots: jest.fn(),
     };
     const service = createService({
       accessPolicyRepo,
@@ -120,8 +134,12 @@ describe('KnowledgeAccessIndexerService', () => {
 
     expect(
       pagePermissionRepo.findRestrictedAncestorRequirementsForPages,
-    ).toHaveBeenCalledWith(['page-1']);
-    expect(accessPolicyRepo.replacePolicySnapshot).toHaveBeenCalledTimes(1);
+    ).toHaveBeenCalledWith(['page-1'], expect.anything());
+    expect(accessPolicyRepo.replacePolicySnapshots).toHaveBeenCalledWith(
+      'workspace-1',
+      [expect.objectContaining({ sourcePageId: 'page-1' })],
+      expect.anything(),
+    );
   });
 
   it('never sends more than 200 source pages into the recursive ancestor query', async () => {
@@ -141,7 +159,12 @@ describe('KnowledgeAccessIndexerService', () => {
         .fn()
         .mockResolvedValue([]),
     };
-    const service = createService({ pageRepo, pagePermissionRepo });
+    const accessPolicyRepo = { replacePolicySnapshots: jest.fn() };
+    const service = createService({
+      pageRepo,
+      pagePermissionRepo,
+      accessPolicyRepo,
+    });
 
     await expect(
       service.reindexSourcePages({ workspaceId: 'workspace-1', sourcePageIds }),
@@ -152,6 +175,10 @@ describe('KnowledgeAccessIndexerService', () => {
         ([ids]) => ids.length,
       ),
     ).toEqual([200, 200, 1]);
+    expect(accessPolicyRepo.replacePolicySnapshots).toHaveBeenCalledTimes(1);
+    expect(
+      accessPolicyRepo.replacePolicySnapshots.mock.calls[0][1],
+    ).toHaveLength(401);
   });
 });
 
@@ -193,7 +220,7 @@ function createService(
     ...overrides.pagePermissionRepo,
   };
   const accessPolicyRepo = {
-    replacePolicySnapshot: jest.fn(),
+    replacePolicySnapshots: jest.fn(),
     ...overrides.accessPolicyRepo,
   };
 
@@ -201,6 +228,19 @@ function createService(
     pageRepo as unknown as PageRepo,
     pagePermissionRepo as unknown as PagePermissionRepo,
     accessPolicyRepo as unknown as KnowledgeAccessPolicyRepo,
+    {
+      transaction: jest.fn().mockReturnValue({
+        setIsolationLevel: jest.fn().mockReturnThis(),
+        execute: (callback: (trx: never) => Promise<unknown>) =>
+          callback({
+            getExecutor: () => ({
+              transformQuery: (node: unknown) => node,
+              compileQuery: jest.fn(),
+              executeQuery: jest.fn().mockResolvedValue({ rows: [] }),
+            }),
+          } as never),
+      }),
+    } as never,
   );
 }
 

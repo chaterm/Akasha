@@ -39,7 +39,7 @@ import {
   IconTrash,
 } from "@tabler/icons-react";
 import { Helmet } from "react-helmet-async";
-import { Link } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { getAppName } from "@/lib/config";
 import { useGetSpacesQuery } from "@/features/space/queries/space-query";
@@ -164,8 +164,20 @@ type RunStatusFilter = KnowledgeRunStatus | "active";
 type DiagnosticsSection = "runs" | "delayed" | "log" | "health";
 
 export default function KnowledgeAdminPage() {
+  const { isOwner, isAdmin, isMember } = useUserRole();
+  if (isMember) return <Navigate to="/home" replace />;
+  if (!isAdmin) return null;
+  return <KnowledgeDiagnostics isOwner={isOwner} isAdmin={isAdmin} />;
+}
+
+function KnowledgeDiagnostics({
+  isOwner,
+  isAdmin,
+}: {
+  isOwner: boolean;
+  isAdmin: boolean;
+}) {
   const { t } = useTranslation();
-  const { isOwner, isAdmin } = useUserRole();
   const [spaceSelection, setSpaceSelection] = useState<string[]>([
     ALL_SPACES_VALUE,
   ]);
@@ -372,6 +384,11 @@ export default function KnowledgeAdminPage() {
     if (selectedRunId) void runPageDetailQuery.refetch();
     if (activeSection === "delayed") void delayedPageQuery.refetch();
     if (activeSection === "log") void pageLogQuery.refetch();
+    if (activeSection === "health") {
+      void qualityQuery.refetch();
+      if (isOwner) void quarantineQuery.refetch();
+      if (isOwner) void retrievalQuery.refetch();
+    }
   };
 
   const confirmedCompilationMutation = useMutation({
@@ -572,7 +589,10 @@ export default function KnowledgeAdminPage() {
                 loading={
                   runSummaryQuery.isFetching ||
                   runListQuery.isFetching ||
-                  delayedPageQuery.isFetching
+                  delayedPageQuery.isFetching ||
+                  qualityQuery.isFetching ||
+                  quarantineQuery.isFetching ||
+                  retrievalQuery.isFetching
                 }
                 disabled={!diagnosticsScopeReady}
                 onClick={refreshRunViews}

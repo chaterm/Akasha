@@ -259,6 +259,8 @@ describe('SpaceService personal spaces', () => {
         spaceId: 'team-1',
         spaceCreatedAt: createdAt,
         name: 'Team',
+        isPersonalSpace: personalOwnerId !== null,
+        isDefaultPersonal: false,
       });
     },
   );

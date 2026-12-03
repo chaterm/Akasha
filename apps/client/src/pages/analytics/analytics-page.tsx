@@ -82,6 +82,7 @@ export default function AnalyticsPage() {
               <SpaceSelect
                 value={space?.slug}
                 clearable
+                onClear={() => setSpace(null)}
                 width={280}
                 onChange={(value) => setSpace(value ?? null)}
               />
@@ -175,7 +176,7 @@ export default function AnalyticsPage() {
                   )}
                   {isWorkspace && (
                     <StatCard
-                      label={t("Public spaces")}
+                      label={t("Spaces")}
                       value={cards.totalSpaces!}
                       delta={cards.newSpaces}
                     />

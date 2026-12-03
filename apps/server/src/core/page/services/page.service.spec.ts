@@ -11,8 +11,108 @@ import { TiptapTransformer } from '@hocuspocus/transformer';
 import * as Y from 'yjs';
 import { WEEKLY_REPORT_DRAFT_TEXT } from '../../weekly-report/weekly-report-draft';
 import { QueueJob } from '../../../integrations/queue/constants';
+import { EventName } from '../../../common/events/event.contants';
 
 describe('PageService', () => {
+  it.each(['commit', 'rollback'])(
+    'batches detached pages and publishes the move according to the transaction outcome (%s)',
+    async (outcome) => {
+      const root = { id: 'root', workspaceId: 'workspace', spaceId: 'source' };
+      const pages = [
+        { ...root, parentPageId: null },
+        { id: 'child', parentPageId: root.id },
+        { id: 'restricted-first', parentPageId: root.id },
+        { id: 'restricted-second', parentPageId: 'child' },
+        { id: 'nested', parentPageId: 'restricted-second' },
+      ];
+      const pageRepo = {
+        getPageAndDescendants: jest.fn().mockResolvedValue(pages),
+        detachPagesToSpaceRoot: jest
+          .fn()
+          .mockResolvedValue(['restricted-first', 'restricted-second']),
+        updatePage: jest.fn().mockResolvedValue({ numUpdatedRows: 1n }),
+        movePagesToSpace: jest.fn().mockResolvedValue(['child']),
+      };
+      const pagePermissionRepo = {
+        filterAccessiblePageIds: jest
+          .fn()
+          .mockResolvedValue([root.id, 'child', 'nested']),
+      };
+      const query = {
+        select: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        limit: jest.fn().mockReturnThis(),
+        executeTakeFirst: jest.fn().mockResolvedValue({ position: 'a0' }),
+        set: jest.fn().mockReturnThis(),
+        execute: jest.fn(),
+      };
+      const trx = {
+        selectFrom: jest.fn().mockReturnValue(query),
+        updateTable: jest.fn().mockReturnValue(query),
+        deleteFrom: jest.fn().mockReturnValue(query),
+      };
+      const eventEmitter = { emit: jest.fn() };
+      const db = {
+        transaction: () => ({
+          execute: async (callback) => {
+            const result = await callback(trx);
+            expect(eventEmitter.emit).not.toHaveBeenCalled();
+            if (outcome === 'rollback') throw new Error('commit failed');
+            return result;
+          },
+        }),
+      };
+      const service = new PageService(
+        pageRepo as never,
+        pagePermissionRepo as never,
+        { updateAttachmentsByPageId: jest.fn() } as never,
+        db as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        eventEmitter as never,
+        {} as never,
+        { movePageWatchersToSpace: jest.fn() } as never,
+        {} as never,
+        {} as never,
+        {} as never,
+      );
+
+      const move = service.movePageToSpace(root as never, 'target', 'actor');
+      if (outcome === 'rollback') {
+        await expect(move).rejects.toThrow('commit failed');
+        expect(eventEmitter.emit).not.toHaveBeenCalled();
+        return;
+      }
+
+      await expect(move).resolves.toEqual({ childPageIds: ['child'] });
+      expect(trx.selectFrom).toHaveBeenCalledTimes(2);
+      expect(pageRepo.detachPagesToSpaceRoot).toHaveBeenCalledTimes(1);
+      const [detachment, transaction] =
+        pageRepo.detachPagesToSpaceRoot.mock.calls[0];
+      expect(transaction).toBe(trx);
+      expect(detachment).toMatchObject({
+        spaceId: 'source',
+        pageIds: ['restricted-first', 'restricted-second'],
+      });
+      expect(detachment.positions).toHaveLength(2);
+      expect(detachment.positions[0] > 'a0').toBe(true);
+      expect(detachment.positions[1] > detachment.positions[0]).toBe(true);
+      expect(pageRepo.movePagesToSpace).toHaveBeenCalledWith(
+        ['child'],
+        'target',
+        trx,
+      );
+      expect(eventEmitter.emit).toHaveBeenCalledTimes(1);
+      expect(eventEmitter.emit).toHaveBeenCalledWith(EventName.PAGE_UPDATED, {
+        pageIds: ['restricted-first', 'restricted-second', 'root', 'child'],
+        workspaceId: 'workspace',
+        skipKnowledgeCompile: false,
+      });
+    },
+  );
+
   it('strictly validates the second-step JSON and leaves compilation to the content commit', async () => {
     const pending = {
       id: 'page-1',

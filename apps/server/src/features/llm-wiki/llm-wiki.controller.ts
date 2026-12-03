@@ -256,9 +256,6 @@ export class LlmWikiController {
     @Param('pageId', ParseUUIDPipe) pageId: string,
     @AuthUser() user: User,
   ) {
-    if (user.role === UserRole.OWNER) {
-      return { expiresAt: null, step: 0 };
-    }
     const state = await this.cacheManager?.get<{
       step: number;
       expiresAt: number;
@@ -405,14 +402,11 @@ export class LlmWikiController {
       spaceIndexMode: resolved.spaceIndexMode,
     });
 
-    const bypassCooldown = user.role === UserRole.OWNER;
     const cooldownKey = this.publishCooldownKey(page.id);
-    const cooldown = bypassCooldown
-      ? undefined
-      : await this.cacheManager?.get<{
-          step: number;
-          expiresAt: number;
-        }>(cooldownKey);
+    const cooldown = await this.cacheManager?.get<{
+      step: number;
+      expiresAt: number;
+    }>(cooldownKey);
     if (cooldown && cooldown.expiresAt > Date.now()) {
       throw new HttpException(
         {
@@ -434,19 +428,17 @@ export class LlmWikiController {
       updatedBy: user.id,
     });
     const run = request.run!;
-    if (!bypassCooldown) {
-      const step = Math.min(
-        (cooldown?.step ?? 0) + 1,
-        LlmWikiController.PUBLISH_COOLDOWN_MS.length,
-      );
-      const expiresAt =
-        Date.now() + LlmWikiController.PUBLISH_COOLDOWN_MS[step - 1];
-      await this.cacheManager?.set(
-        cooldownKey,
-        { step, expiresAt },
-        LlmWikiController.PUBLISH_COOLDOWN_TTL,
-      );
-    }
+    const step = Math.min(
+      (cooldown?.step ?? 0) + 1,
+      LlmWikiController.PUBLISH_COOLDOWN_MS.length,
+    );
+    const expiresAt =
+      Date.now() + LlmWikiController.PUBLISH_COOLDOWN_MS[step - 1];
+    await this.cacheManager?.set(
+      cooldownKey,
+      { step, expiresAt },
+      LlmWikiController.PUBLISH_COOLDOWN_TTL,
+    );
     const result = {
       pageId: page.id,
       spaceId: page.spaceId,
@@ -697,7 +689,7 @@ export class LlmWikiController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    this.assertDiagnosticsEnabled(workspace);
+    this.assertDiagnosticsAccess(user, workspace);
     const spaceIds = await this.findAuthorizedDiagnosticSpaceIds(
       dto.spaceIds,
       user,
@@ -707,7 +699,7 @@ export class LlmWikiController {
       workspaceId: workspace.id,
       spaceIds,
       enforceSpaceScope: true,
-      canViewGlobalQueues: user.role === UserRole.OWNER,
+      canViewGlobalQueues: true,
     });
   }
 
@@ -718,7 +710,7 @@ export class LlmWikiController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    this.assertDiagnosticsEnabled(workspace);
+    this.assertDiagnosticsAccess(user, workspace);
     const spaceIds = await this.findAuthorizedDiagnosticSpaceIds(
       dto.spaceIds,
       user,
@@ -743,7 +735,7 @@ export class LlmWikiController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    this.assertDiagnosticsEnabled(workspace);
+    this.assertDiagnosticsAccess(user, workspace);
     const spaceIds = await this.findAuthorizedDiagnosticSpaceIds(
       dto.spaceIds,
       user,
@@ -854,7 +846,7 @@ export class LlmWikiController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    this.assertDiagnosticsEnabled(workspace);
+    this.assertDiagnosticsAccess(user, workspace);
     const spaceIds = await this.findAuthorizedDiagnosticSpaceIds(
       dto.spaceIds,
       user,
@@ -883,7 +875,7 @@ export class LlmWikiController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    this.assertDiagnosticsEnabled(workspace);
+    this.assertDiagnosticsAccess(user, workspace);
     const spaceIds = await this.findAuthorizedDiagnosticSpaceIds(
       dto.spaceIds,
       user,
@@ -902,7 +894,7 @@ export class LlmWikiController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    this.assertDiagnosticsEnabled(workspace);
+    this.assertDiagnosticsAccess(user, workspace);
     if (user.role !== UserRole.OWNER) {
       throw new ForbiddenException(
         'Knowledge quarantine diagnostics are restricted to workspace owners',
@@ -926,7 +918,7 @@ export class LlmWikiController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    this.assertDiagnosticsEnabled(workspace);
+    this.assertDiagnosticsAccess(user, workspace);
     if (user.role !== UserRole.OWNER) {
       throw new ForbiddenException(
         'Knowledge retrieval diagnostics are restricted to workspace owners',
@@ -944,7 +936,7 @@ export class LlmWikiController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    this.assertDiagnosticsEnabled(workspace);
+    this.assertDiagnosticsAccess(user, workspace);
     const spaceId = await this.diagnosticsService.findRunDiagnosticSpaceId({
       workspaceId: workspace.id,
       runId,
@@ -977,7 +969,7 @@ export class LlmWikiController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    this.assertDiagnosticsEnabled(workspace);
+    this.assertDiagnosticsAccess(user, workspace);
     if (user.role !== UserRole.OWNER) {
       throw new ForbiddenException(
         'Knowledge worker diagnostics are restricted to workspace owners',
@@ -1182,7 +1174,11 @@ export class LlmWikiController {
     }
   }
 
-  private assertDiagnosticsEnabled(workspace: Workspace): void {
+  private assertDiagnosticsAccess(user: User, workspace: Workspace): void {
+    this.assertAdmin(
+      user,
+      'Knowledge diagnostics are restricted to workspace admins',
+    );
     if (!this.chatService.isEnabledForWorkspace(workspace)) {
       throw new ForbiddenException(
         errorBody(

@@ -4,6 +4,7 @@ import { JsonValue } from '@akasha/db/types/db';
 import { KyselyDB, KyselyTransaction } from '@akasha/db/types/kysely.types';
 import { executeTx } from '@akasha/db/utils';
 import { sql } from 'kysely';
+import { lockKnowledgeAccessIndex } from './knowledge-access-policy.repo';
 import { reconcileRunPipelineInTransaction } from './knowledge-run-pipeline';
 import {
   buildSpaceJobId,
@@ -1185,6 +1186,7 @@ export class KnowledgeSpaceCompilationRepo {
     deferInitialization?: boolean;
   }) {
     return executeTx(this.db, async (trx) => {
+      await lockKnowledgeAccessIndex(trx, input.workspaceId);
       const now = new Date();
       const deferredCompile = await trx
         .selectFrom('knowledgeSpaceDeferredCompiles')

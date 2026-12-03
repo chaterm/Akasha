@@ -1188,7 +1188,7 @@ describe('LlmWikiController', () => {
     expect(cacheManager.del).toHaveBeenCalled();
   });
 
-  it('lets owners publish immediately without starting a cooldown', async () => {
+  it('applies the publish cooldown to owners as well', async () => {
     const cacheManager = {
       get: jest
         .fn()
@@ -1196,10 +1196,7 @@ describe('LlmWikiController', () => {
       set: jest.fn(),
       del: jest.fn(),
     };
-    const requestImmediatePagePublish = jest.fn().mockResolvedValue({
-      disposition: 'created',
-      run: { id: 'run-1', spaceId: 'space-1', knowledgeGeneration: 7 },
-    });
+    const requestImmediatePagePublish = jest.fn();
     const controller = createController({
       cacheManager,
       pageAccessService: { validateCanEdit: jest.fn() },
@@ -1221,15 +1218,20 @@ describe('LlmWikiController', () => {
         owner,
         workspace(),
       ),
-    ).resolves.toEqual(expect.objectContaining({ runId: 'run-1' }));
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({
+        message: 'Page publish is cooling down',
+      }),
+      status: 429,
+    });
     await expect(
       controller.getPagePublishCooldown(
         '11111111-1111-4111-8111-111111111111',
         owner,
       ),
-    ).resolves.toEqual({ expiresAt: null, step: 0 });
-    expect(requestImmediatePagePublish).toHaveBeenCalled();
-    expect(cacheManager.get).not.toHaveBeenCalled();
+    ).resolves.toEqual(expect.objectContaining({ step: 1 }));
+    expect(requestImmediatePagePublish).not.toHaveBeenCalled();
+    expect(cacheManager.get).toHaveBeenCalled();
     expect(cacheManager.set).not.toHaveBeenCalled();
   });
 
@@ -1341,7 +1343,38 @@ describe('LlmWikiController', () => {
     expect(knowledgeQueue.add).not.toHaveBeenCalled();
   });
 
-  it('scopes the scalable Run summary to readable Spaces and hides global queues from admins', async () => {
+  it('rejects workspace members before reading diagnostics', async () => {
+    const diagnosticsService = {
+      findWorkspaceSpaceIds: jest.fn(),
+      findRunDiagnosticSpaceId: jest.fn(),
+    };
+    const controller = createController({ diagnosticsService });
+    const member = user();
+    const currentWorkspace = workspace();
+
+    const requests = [
+      controller.getRunDiagnosticsSummary({}, member, currentWorkspace),
+      controller.getRunDiagnostics({}, member, currentWorkspace),
+      controller.getDelayedPageDiagnostics({}, member, currentWorkspace),
+      controller.getPageCompilationLog({}, member, currentWorkspace),
+      controller.getQualityDiagnostics({}, member, currentWorkspace),
+      controller.getRunPageDiagnostics(
+        '11111111-1111-4111-8111-111111111111',
+        {},
+        member,
+        currentWorkspace,
+      ),
+    ];
+    await Promise.all(
+      requests.map((request) =>
+        expect(request).rejects.toBeInstanceOf(ForbiddenException),
+      ),
+    );
+    expect(diagnosticsService.findWorkspaceSpaceIds).not.toHaveBeenCalled();
+    expect(diagnosticsService.findRunDiagnosticSpaceId).not.toHaveBeenCalled();
+  });
+
+  it('scopes the scalable Run summary to readable Spaces and includes global queues for admins', async () => {
     const diagnosticsService = {
       findWorkspaceSpaceIds: jest
         .fn()
@@ -1365,7 +1398,7 @@ describe('LlmWikiController', () => {
       workspaceId: 'workspace-1',
       spaceIds: ['space-readable'],
       enforceSpaceScope: true,
-      canViewGlobalQueues: false,
+      canViewGlobalQueues: true,
     });
   });
 
@@ -1389,7 +1422,7 @@ describe('LlmWikiController', () => {
     await expect(
       controller.getDelayedPageDiagnostics(
         { statuses: ['waiting'], page: 1, limit: 50 },
-        user(),
+        adminUser(),
         workspace(),
       ),
     ).resolves.toEqual({ items: [], total: 0 });
@@ -1539,7 +1572,7 @@ describe('LlmWikiController', () => {
       controller.getRunPageDiagnostics(
         '11111111-1111-4111-8111-111111111111',
         { page: 1, limit: 50 },
-        user(),
+        adminUser(),
         workspace(),
       ),
     ).rejects.toBeInstanceOf(NotFoundException);
@@ -1572,7 +1605,7 @@ describe('LlmWikiController', () => {
       },
     });
 
-    await controller.getQualityDiagnostics({}, user(), workspace());
+    await controller.getQualityDiagnostics({}, adminUser(), workspace());
 
     expect(diagnosticsService.getQualityDiagnostics).toHaveBeenCalledWith({
       workspaceId: 'workspace-1',

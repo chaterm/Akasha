@@ -768,6 +768,7 @@ export class KnowledgeDiagnosticsService {
       open: isCompileWindowOpen(windowConfig, sampledAt),
       nextOpenAt: isoDate(nextCompileWindowStartAt(windowConfig, sampledAt)),
     };
+    const dispatchWindowOpen = !windowConfig.enabled || compileWindow.open;
     if (input.enforceSpaceScope && input.spaceIds.length === 0) {
       return {
         summary: {
@@ -807,10 +808,10 @@ export class KnowledgeDiagnosticsService {
 
     const summaryPromise = scope
       .select([
-        sql<number>`count(*) filter (where schedule.eligible_at > ${sampledAt})`.as(
+        sql<number>`count(*) filter (where schedule.eligible_at > ${sampledAt} or not ${dispatchWindowOpen})`.as(
           'waitingPageCount',
         ),
-        sql<number>`count(*) filter (where schedule.eligible_at <= ${sampledAt})`.as(
+        sql<number>`count(*) filter (where schedule.eligible_at <= ${sampledAt} and ${dispatchWindowOpen})`.as(
           'duePageCount',
         ),
         sql<number>`count(distinct schedule.space_id)`.as('affectedSpaceCount'),
@@ -824,8 +825,12 @@ export class KnowledgeDiagnosticsService {
     if (statuses.length === 1) {
       list =
         statuses[0] === 'waiting'
-          ? list.where('schedule.eligibleAt', '>', sampledAt)
-          : list.where('schedule.eligibleAt', '<=', sampledAt);
+          ? dispatchWindowOpen
+            ? list.where('schedule.eligibleAt', '>', sampledAt)
+            : list
+          : dispatchWindowOpen
+            ? list.where('schedule.eligibleAt', '<=', sampledAt)
+            : list.where(sql<boolean>`false`);
     }
     const search = input.search?.trim();
     if (search) {
@@ -864,6 +869,11 @@ export class KnowledgeDiagnosticsService {
         .execute(),
     ]);
 
+    const rawNextEligibleAt = summaryRow?.nextEligibleAt ?? null;
+    const nextEligibleAt = rawNextEligibleAt
+      ? effectiveCompileStartAt(windowConfig, rawNextEligibleAt, sampledAt)
+          .startAt
+      : null;
     return {
       summary: {
         sampledAt: sampledAt.toISOString(),
@@ -871,7 +881,7 @@ export class KnowledgeDiagnosticsService {
         duePageCount: numberValue(summaryRow?.duePageCount),
         affectedSpaceCount: numberValue(summaryRow?.affectedSpaceCount),
         oldestFirstChangedAt: isoDate(summaryRow?.oldestFirstChangedAt),
-        nextEligibleAt: isoDate(summaryRow?.nextEligibleAt),
+        nextEligibleAt: isoDate(nextEligibleAt),
         compileWindow,
       },
       items: rows.map((row) => {
@@ -890,7 +900,10 @@ export class KnowledgeDiagnosticsService {
           trigger: row.trigger,
           changeCount: row.changeCount,
           status:
-            row.eligibleAt.getTime() <= sampledAt.getTime() ? 'due' : 'waiting',
+            row.eligibleAt.getTime() <= sampledAt.getTime() &&
+            !start.windowDeferred
+              ? 'due'
+              : 'waiting',
           firstChangedAt: row.firstChangedAt.toISOString(),
           lastChangedAt: row.lastChangedAt.toISOString(),
           eligibleAt: row.eligibleAt.toISOString(),

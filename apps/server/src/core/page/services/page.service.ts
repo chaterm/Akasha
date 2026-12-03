@@ -22,7 +22,10 @@ import {
 } from '@akasha/db/pagination/cursor-pagination';
 import { InjectKysely } from 'nestjs-kysely';
 import { KyselyDB, KyselyTransaction } from '@akasha/db/types/kysely.types';
-import { generateJitteredKeyBetween } from 'fractional-indexing-jittered';
+import {
+  generateJitteredKeyBetween,
+  generateNJitteredKeysBetween,
+} from 'fractional-indexing-jittered';
 import { MovePageDto } from '../dto/move-page.dto';
 import { generateSlugId } from '../../../common/helpers';
 import { getPageTitle } from '../../../common/helpers';
@@ -205,39 +208,29 @@ export class PageService {
     parentPageId?: string,
     trx?: KyselyTransaction,
   ) {
-    let pagePosition: string;
+    const lastPosition = await this.findLastPagePosition(
+      spaceId,
+      parentPageId,
+      trx,
+    );
+    return generateJitteredKeyBetween(lastPosition, null);
+  }
 
-    const lastPageQuery = dbOrTx(this.db, trx)
+  private async findLastPagePosition(
+    spaceId: string,
+    parentPageId?: string,
+    trx?: KyselyTransaction,
+  ): Promise<string | null> {
+    const lastPage = await dbOrTx(this.db, trx)
       .selectFrom('pages')
       .select(['position'])
       .where('spaceId', '=', spaceId)
       .where('deletedAt', 'is', null)
+      .where('parentPageId', parentPageId ? '=' : 'is', parentPageId || null)
       .orderBy('position', (ob) => ob.collate('C').desc())
-      .limit(1);
-
-    if (parentPageId) {
-      const lastPage = await lastPageQuery
-        .where('parentPageId', '=', parentPageId)
-        .executeTakeFirst();
-
-      if (!lastPage) {
-        pagePosition = generateJitteredKeyBetween(null, null);
-      } else {
-        pagePosition = generateJitteredKeyBetween(lastPage.position, null);
-      }
-    } else {
-      const lastPage = await lastPageQuery
-        .where('parentPageId', 'is', null)
-        .executeTakeFirst();
-
-      if (!lastPage) {
-        pagePosition = generateJitteredKeyBetween(null, null);
-      } else {
-        pagePosition = generateJitteredKeyBetween(lastPage.position, null);
-      }
-    }
-
-    return pagePosition;
+      .limit(1)
+      .executeTakeFirst();
+    return lastPage?.position ?? null;
   }
 
   async update(
@@ -474,8 +467,6 @@ export class PageService {
   }
 
   async movePageToSpace(rootPage: Page, spaceId: string, userId: string) {
-    let childPageIds: string[] = [];
-
     const allPages = await this.pageRepo.getPageAndDescendants(rootPage.id, {
       includeContent: false,
     });
@@ -495,32 +486,45 @@ export class PageService {
         accessibleIds.has(p.parentPageId),
     );
 
-    await executeTx(this.db, async (trx) => {
-      for (const page of pagesToOrphan) {
-        const orphanPosition = await this.nextPagePosition(
+    const pageIdsToMove = accessiblePages.map((p) => p.id);
+    const childPageIds = pageIdsToMove.filter((id) => id !== rootPage.id);
+    const updatedPageIds = await executeTx(this.db, async (trx) => {
+      const updatedIds: string[] = [];
+      if (pagesToOrphan.length > 0) {
+        const lastPosition = await this.findLastPagePosition(
           rootPage.spaceId,
           null,
-        );
-        await this.pageRepo.updatePage(
-          { parentPageId: null, position: orphanPosition },
-          page.id,
           trx,
         );
+        const positions = generateNJitteredKeysBetween(
+          lastPosition,
+          null,
+          pagesToOrphan.length,
+        );
+        const detachedIds = await this.pageRepo.detachPagesToSpaceRoot(
+          {
+            spaceId: rootPage.spaceId,
+            pageIds: pagesToOrphan.map((page) => page.id),
+            positions,
+          },
+          trx,
+        );
+        updatedIds.push(...detachedIds);
       }
 
-      const nextPosition = await this.nextPagePosition(spaceId);
-      await this.pageRepo.updatePage(
+      const nextPosition = await this.nextPagePosition(spaceId, null, trx);
+      const rootUpdate = await this.pageRepo.updatePage(
         { spaceId, parentPageId: null, position: nextPosition },
         rootPage.id,
         trx,
+        { skipEvent: true },
       );
+      if (rootUpdate.numUpdatedRows > 0n) updatedIds.push(rootPage.id);
 
-      const pageIdsToMove = accessiblePages.map((p) => p.id);
-
-      childPageIds = pageIdsToMove.filter((id) => id !== rootPage.id);
-
-      if (pageIdsToMove.length > 1) {
-        await this.pageRepo.updatePages({ spaceId }, childPageIds, trx);
+      if (childPageIds.length > 0) {
+        updatedIds.push(
+          ...(await this.pageRepo.movePagesToSpace(childPageIds, spaceId, trx)),
+        );
       }
 
       if (pageIdsToMove.length > 0) {
@@ -567,8 +571,16 @@ export class PageService {
           },
         );
       }
+      return updatedIds;
     });
 
+    if (updatedPageIds.length > 0) {
+      this.eventEmitter.emit(EventName.PAGE_UPDATED, {
+        pageIds: updatedPageIds,
+        workspaceId: rootPage.workspaceId,
+        skipKnowledgeCompile: false,
+      });
+    }
     return { childPageIds };
   }
 

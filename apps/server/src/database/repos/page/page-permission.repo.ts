@@ -705,10 +705,11 @@ export class PagePermissionRepo {
 
   async findRestrictedAncestorRequirementsForPages(
     pageIds: string[],
+    trx?: KyselyTransaction,
   ): Promise<SourcePageRestrictedAncestorRequirements[]> {
     if (pageIds.length === 0) return [];
 
-    const rows = await this.db
+    const rows = await dbOrTx(this.db, trx)
       .withRecursive('allAncestors', (qb) =>
         qb
           .selectFrom('pages')
