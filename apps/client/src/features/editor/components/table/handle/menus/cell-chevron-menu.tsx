@@ -16,7 +16,9 @@ import {
 import { useTranslation } from "react-i18next";
 import { useTableClear } from "../hooks/use-table-clear";
 import { TABLE_COLORS } from "../../table-background-color";
+import { useTableDeleteActions } from "../../use-table-delete-actions";
 import { AlignmentSubmenu } from "./alignment-submenu";
+import { DeleteTableMenuItem } from "./delete-table-menu-item";
 
 interface CellChevronMenuProps {
   editor: Editor;
@@ -32,6 +34,7 @@ export const CellChevronMenu = React.memo(function CellChevronMenu({
   tablePos,
 }: CellChevronMenuProps) {
   const { t } = useTranslation();
+  const { available, run } = useTableDeleteActions(editor, tablePos);
 
   const clearCell = useTableClear(editor, tableNode, tablePos, {
     kind: "cell",
@@ -137,18 +140,26 @@ export const CellChevronMenu = React.memo(function CellChevronMenu({
       <Menu.Item leftSection={<IconEraser size={16} />} onClick={clearCell}>
         {t("Clear cell")}
       </Menu.Item>
-      <Menu.Item
-        leftSection={<IconColumnRemove size={16} />}
-        onClick={() => editor.chain().focus().deleteColumn().run()}
-      >
-        {t("Delete column")}
-      </Menu.Item>
-      <Menu.Item
-        leftSection={<IconRowRemove size={16} />}
-        onClick={() => editor.chain().focus().deleteRow().run()}
-      >
-        {t("Delete row")}
-      </Menu.Item>
+      {available.deleteColumn && (
+        <Menu.Item
+          leftSection={<IconColumnRemove size={16} />}
+          onClick={() => run("deleteColumn")}
+        >
+          {t("Delete column")}
+        </Menu.Item>
+      )}
+      {available.deleteRow && (
+        <Menu.Item
+          leftSection={<IconRowRemove size={16} />}
+          onClick={() => run("deleteRow")}
+        >
+          {t("Delete row")}
+        </Menu.Item>
+      )}
+      <DeleteTableMenuItem
+        disabled={!available.deleteTable}
+        onClick={() => run("deleteTable")}
+      />
     </>
   );
 });
