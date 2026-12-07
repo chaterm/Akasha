@@ -1,14 +1,39 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { promises as fs } from 'node:fs';
-import * as path from 'node:path';
-import { load } from 'cheerio';
 import { z } from 'zod';
 import type { KyselyDB } from '@akasha/db/types/kysely.types';
-import { sanitizeFileName } from '../../common/helpers';
-import { parseConfluencePageId } from './confluence-page-mapping';
-import { extractComments, insertComments } from './confluence-comments';
+import {
+  CommentImportStats,
+  ConfluenceComment,
+  applyInlineMarks,
+  insertComments,
+} from './confluence-comments';
 
 const count = z.number().int().nonnegative();
+const commentSchema = z.object({
+  pageId: z.string().regex(/^[1-9]\d*$/),
+  sourceId: z.string().min(1),
+  parentSourceId: z.string().nullable().optional(),
+  authorKey: z.string().nullable().optional(),
+  authorUsername: z.string().nullable().optional(),
+  authorName: z.string().nullable().optional(),
+  authorEmail: z.string().email().nullable().optional(),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().nullable().optional(),
+  bodyHtml: z.string(),
+  type: z.enum(['page', 'inline']),
+  selection: z.string().nullable().optional(),
+  markerRef: z.string().nullable().optional(),
+  resolved: z.boolean().optional(),
+  anchor: z
+    .object({
+      text: z.string().max(10000),
+      prefix: z.string().max(1000),
+      suffix: z.string().max(1000),
+    })
+    .nullable()
+    .optional(),
+});
+const commentsSchema = z.array(commentSchema).max(100000);
 const statsSchema = z.object({
   detected: count,
   imported: count,
@@ -31,95 +56,20 @@ const metadataSchema = z.looseObject({
     .optional(),
 });
 
-export async function contentDir(root: string) {
-  const dirs = [
-    root,
-    ...(await fs.readdir(root, { withFileTypes: true }))
-      .filter((e) => e.isDirectory())
-      .map((e) => path.join(root, e.name)),
-  ];
-  for (const dir of dirs)
-    if ((await fs.readdir(dir)).includes('index.html')) return dir;
-  throw new BadRequestException('Confluence ZIP must contain index.html');
-}
-
-// Reuse files attached to this destination page by the original import.
-async function resolveCommentFiles(
-  html: string,
-  aliases: Map<string, string>,
-  dir: string,
-  attachments: {
-    id: string;
-    fileName: string;
-    fileSize: string | number | bigint | null;
-  }[],
-  context: string,
-) {
-  const $ = load(html, null, false);
-  for (const el of $('img[src], a[href], video[src], audio[src]').toArray()) {
-    const node = $(el),
-      attr = node.is('a') ? 'href' : 'src',
-      url = node.attr(attr)!;
-    if (/^(?:https?:|\/\/|\/api\/files\/)/i.test(url)) continue;
-    const rel = decodeURIComponent(url.split(/[?#]/, 1)[0]).replace(
-      /^\.\//,
-      '',
-    );
-    if (!rel.startsWith('attachments/')) {
-      if (!node.is('a'))
-        throw new BadRequestException(
-          `Unsupported media reference in ${context}`,
-        );
-      continue;
-    }
-    const file = path.resolve(dir, rel);
-    if (!file.startsWith(path.resolve(dir, 'attachments') + path.sep))
-      throw new BadRequestException(`Invalid attachment path in ${context}`);
-    const size = (await fs.stat(file)).size;
-    const original =
-      node.attr('data-linked-resource-default-alias') ||
-      aliases.get(url) ||
-      path.basename(rel);
-    const ext = path.extname(original);
-    const name =
-      sanitizeFileName(path.basename(original, ext)) + ext.toLowerCase();
-    const matches = attachments.filter(
-      (a) => a.fileName === name && Number(a.fileSize) === size,
-    );
-    if (matches.length !== 1)
-      throw new BadRequestException(
-        `Expected one existing attachment for ${context}: ${name} (${matches.length} matches)`,
-      );
-    const attachment = matches[0];
-    node
-      .attr(
-        attr,
-        '/api/files/' +
-          attachment.id +
-          '/' +
-          encodeURIComponent(attachment.fileName),
-      )
-      .attr('data-attachment-id', attachment.id);
-  }
-  return $.html();
-}
-
 export async function backfillComments(
   db: KyselyDB,
-  dir: string,
   taskId: string,
   apply: boolean,
   spaceId: string,
   workspaceId: string,
+  inputComments: unknown,
   checkEditAccess: (page: {
     id: string;
     spaceId: string;
     workspaceId: string;
   }) => Promise<unknown>,
 ) {
-  const files = (await fs.readdir(dir)).filter(
-    (f) => f.endsWith('.html') && f !== 'index.html',
-  );
+  const comments = commentsSchema.parse(inputComments) as ConfluenceComment[];
   return db
     .transaction()
     .setAccessMode(apply ? 'read write' : 'read only')
@@ -136,12 +86,14 @@ export async function backfillComments(
         .where('deletedAt', 'is', null);
       if (apply) query = query.forUpdate();
       const task = await query.executeTakeFirst();
-      if (!task)
+      if (!task) {
         throw new NotFoundException(
           'Successful Confluence import task not found: ' + taskId,
         );
+      }
+
       const meta = metadataSchema.parse(task.metadata);
-      const stats = meta.confluence?.commentImport ?? {
+      const stats: CommentImportStats = meta.confluence?.commentImport ?? {
         detected: 0,
         imported: 0,
         matchedAuthors: 0,
@@ -151,16 +103,19 @@ export async function backfillComments(
       if (
         stats.mappings.length !== stats.imported ||
         stats.detected !== stats.imported
-      )
+      ) {
         throw new BadRequestException('Incomplete comment import metadata');
-      const seen = new Set(
-        stats.mappings.map((m) => m.akashaPageId + '/' + m.sourceCommentId),
-      );
+      }
+
       const mapped = new Map(
-        meta.pageMappings.map((p) => [p.confluencePageId, p.akashaPageId]),
+        meta.pageMappings.map((page) => [
+          page.confluencePageId,
+          page.akashaPageId,
+        ]),
       );
-      if (mapped.size !== meta.pageMappings.length)
+      if (mapped.size !== meta.pageMappings.length) {
         throw new BadRequestException('Duplicate source page mapping');
+      }
       const space = await trx
         .selectFrom('spaces')
         .select('slug')
@@ -175,90 +130,111 @@ export async function backfillComments(
         .where('deletedAt', 'is', null)
         .where('id', 'in', Array.from(mapped.values()))
         .execute();
-      const byId = new Map(destinations.map((p) => [p.id, p]));
-      const urls = new Map<string, string>();
-      const zipIds = new Set<string>();
-      for (const file of files) {
-        const sourceId = parseConfluencePageId(file);
-        if (!sourceId) continue;
-        if (zipIds.has(sourceId))
-          throw new BadRequestException('Duplicate ZIP page ID: ' + sourceId);
-        zipIds.add(sourceId);
-        const page = byId.get(mapped.get(sourceId));
-        if (page) urls.set(file, '/s/' + space.slug + '/p/' + page.slugId);
-      }
-      for (const sourceId of mapped.keys())
-        if (!zipIds.has(sourceId))
-          throw new BadRequestException('ZIP is missing task page ' + sourceId);
+      const byId = new Map(destinations.map((page) => [page.id, page]));
+      const pageUrls = new Map(
+        meta.pageMappings.map((mapping) => {
+          const page = byId.get(mapping.akashaPageId);
+          return [
+            mapping.confluencePageId + '.html',
+            page ? `/s/${space.slug}/p/${page.slugId}` : '',
+          ];
+        }),
+      );
+      const seen = new Set(
+        stats.mappings.map(
+          (mapping) => `${mapping.akashaPageId}/${mapping.sourceCommentId}`,
+        ),
+      );
       const authors = new Map<string, string | null>();
-      const pages = [];
-      let pending = 0,
-        skipped = 0;
-      for (const file of files) {
-        const $ = load(await fs.readFile(path.join(dir, file), 'utf8'));
-        $('script,style').remove();
-        const comments = extractComments($, file);
-        if (!comments.length) continue;
-        const page = byId.get(mapped.get(parseConfluencePageId(file)));
+      const commentsByPage = new Map<string, ConfluenceComment[]>();
+      for (const comment of comments) {
+        const pageId = mapped.get(comment.pageId);
+        if (!pageId) {
+          throw new BadRequestException(
+            `Comment ${comment.sourceId} references unmapped Confluence page ${comment.pageId}`,
+          );
+        }
+        const page = byId.get(pageId);
         if (!page)
           throw new BadRequestException(
-            'No active destination page in task for ' + file,
+            `Destination page is missing: ${pageId}`,
           );
+        const list = commentsByPage.get(pageId) ?? [];
+        list.push({
+          ...comment,
+          parentSourceId: comment.parentSourceId ?? null,
+          resolved: comment.resolved ?? false,
+        });
+        commentsByPage.set(pageId, list);
+      }
+
+      const pages = [];
+      let pending = 0;
+      let skipped = 0;
+      let highlighted = 0;
+      let unanchored = 0;
+      for (const [pageId, pageComments] of commentsByPage) {
+        const page = byId.get(pageId)!;
         await checkEditAccess(page);
-        const fresh = comments.filter(
-          (c) => !seen.has(page.id + '/' + c.sourceId),
+        const fresh = pageComments.filter(
+          (comment) => !seen.has(`${pageId}/${comment.sourceId}`),
         );
-        pages.push({
-          file,
-          title: page.title,
-          pending: fresh.length,
-          alreadyImported: comments.length - fresh.length,
-        });
+        const confluencePageId = meta.pageMappings.find(
+          (mapping) => mapping.akashaPageId === pageId,
+        )?.confluencePageId;
         pending += fresh.length;
-        skipped += comments.length - fresh.length;
-        if (!fresh.length) continue;
-        const aliases = new Map<string, string>();
-        $('div.greybox a[href]').each((_, a) => {
-          aliases.set($(a).attr('href')!, $(a).text().trim());
-        });
-        const attachments = await trx
-          .selectFrom('attachments')
-          .select(['id', 'fileName', 'fileSize'])
-          .where('workspaceId', '=', task.workspaceId)
-          .where('spaceId', '=', task.spaceId)
-          .where('pageId', '=', page.id)
-          .where('deletedAt', 'is', null)
-          .execute();
-        for (const c of fresh)
-          c.html = await resolveCommentFiles(
-            c.html,
-            aliases,
-            dir,
-            attachments,
-            file + '#comment-' + c.sourceId,
-          );
-        if (apply)
+        skipped += pageComments.length - fresh.length;
+        if (apply && fresh.length > 0) {
           await insertComments(
             trx,
             task,
-            page.id,
-            file,
+            pageId,
+            `${confluencePageId}.html`,
             fresh,
-            urls,
+            pageUrls,
             authors,
             stats,
           );
+        }
+        const pageMappings = new Map(
+          stats.mappings
+            .filter((mapping) => mapping.akashaPageId === pageId)
+            .map((mapping) => [mapping.sourceCommentId, mapping.akashaCommentId]),
+        );
+        // Re-applied for already imported comments too, so reruns repair marks.
+        const marks = await applyInlineMarks(
+          trx,
+          pageId,
+          pageComments,
+          pageMappings,
+          apply,
+        );
+        highlighted += marks.highlighted;
+        unanchored += marks.unanchored;
+        pages.push({
+          confluencePageId,
+          title: page.title,
+          pending: fresh.length,
+          alreadyImported: pageComments.length - fresh.length,
+          highlighted: marks.highlighted,
+          unanchored: marks.unanchored,
+        });
       }
-      if (apply && pending) {
+
+      if (apply && pending > 0) {
         const original =
           task.metadata as import('@akasha/db/types/db').JsonObject;
+        const metadata = {
+          ...original,
+          confluence: {
+            ...meta.confluence,
+            commentImport: JSON.parse(JSON.stringify(stats)),
+          },
+        } as import('@akasha/db/types/db').JsonObject;
         await trx
           .updateTable('fileTasks')
           .set({
-            metadata: {
-              ...original,
-              confluence: { ...meta.confluence, commentImport: stats },
-            },
+            metadata,
           })
           .where('id', '=', task.id)
           .executeTakeFirstOrThrow();
@@ -270,6 +246,8 @@ export async function backfillComments(
         pending,
         alreadyImported: skipped,
         inserted: apply ? pending : 0,
+        highlighted,
+        unanchored,
       };
     });
 }

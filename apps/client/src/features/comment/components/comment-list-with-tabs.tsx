@@ -1,4 +1,11 @@
-import React, { useState, useRef, useCallback, memo, useMemo } from "react";
+import React, {
+  useState,
+  useRef,
+  useCallback,
+  memo,
+  useMemo,
+  useEffect,
+} from "react";
 import { useParams } from "react-router-dom";
 import {
   ActionIcon,
@@ -27,10 +34,34 @@ import { extractPageSlugId } from "@/lib";
 import { useTranslation } from "react-i18next";
 import { useGetSpaceBySlugQuery } from "@/features/space/queries/space-query.ts";
 import { IconArrowUp, IconMessageOff } from "@tabler/icons-react";
-import { useAtom } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import { currentUserAtom } from "@/features/user/atoms/current-user-atom";
-import { commentPanelTabAtom } from "@/features/comment/atoms/comment-atom";
+import {
+  activeCommentIdAtom,
+  commentPanelTabAtom,
+} from "@/features/comment/atoms/comment-atom";
 import { CustomAvatar } from "@/components/ui/custom-avatar.tsx";
+import classes from "./comment.module.css";
+
+// Render threads in small batches so pages with hundreds of migrated comments
+// do not block the main thread when the panel opens.
+const RENDER_BATCH = 15;
+
+function useProgressiveCount(total: number, resetKey: string) {
+  const [state, setState] = useState({ key: resetKey, count: RENDER_BATCH });
+  const count = state.key === resetKey ? state.count : RENDER_BATCH;
+
+  useEffect(() => {
+    if (count >= total) return;
+    const handle = setTimeout(
+      () => setState({ key: resetKey, count: count + RENDER_BATCH }),
+      0,
+    );
+    return () => clearTimeout(handle);
+  }, [count, total, resetKey]);
+
+  return count;
+}
 
 function CommentListWithTabs() {
   const { t } = useTranslation();
@@ -69,6 +100,27 @@ function CommentListWithTabs() {
 
     return { activeComments: active, resolvedComments: resolved };
   }, [comments]);
+
+  const visibleThreads =
+    activeTab === "resolved" ? resolvedComments : activeComments;
+  const renderedCount = useProgressiveCount(
+    visibleThreads.length,
+    `${page?.id}:${activeTab}`,
+  );
+  const activeCommentId = useAtomValue(activeCommentIdAtom);
+  const scrolledCommentRef = useRef<string | null>(null);
+
+  // The thread a user jumped to may only appear after a few batches.
+  useEffect(() => {
+    if (!activeCommentId || scrolledCommentRef.current === activeCommentId)
+      return;
+    const index = visibleThreads.findIndex((c) => c.id === activeCommentId);
+    if (index < 0 || index >= renderedCount) return;
+    scrolledCommentRef.current = activeCommentId;
+    document
+      .querySelector(`div[data-comment-id="${activeCommentId}"]`)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [activeCommentId, renderedCount, visibleThreads]);
 
   const [isPageCommentLoading, setIsPageCommentLoading] = useState(false);
 
@@ -187,6 +239,7 @@ function CommentListWithTabs() {
       }}
     >
       <Tabs
+        keepMounted={false}
         value={activeTab}
         onChange={(value) =>
           setActiveTab(value === "resolved" ? "resolved" : "open")
@@ -243,7 +296,7 @@ function CommentListWithTabs() {
                   </Stack>
                 </Center>
               ) : (
-                activeComments.map(renderComments)
+                activeComments.slice(0, renderedCount).map(renderComments)
               )}
             </Tabs.Panel>
 
@@ -262,7 +315,7 @@ function CommentListWithTabs() {
                   </Stack>
                 </Center>
               ) : (
-                resolvedComments.map(renderComments)
+                resolvedComments.slice(0, renderedCount).map(renderComments)
               )}
             </Tabs.Panel>
           </div>
@@ -326,15 +379,41 @@ const CommentEditorWithActions = ({
   isLoading,
   placeholder = undefined,
 }) => {
+  const { t } = useTranslation();
   const [content, setContent] = useState("");
   const { ref, focused } = useFocusWithin();
   const commentEditorRef = useRef(null);
+  // One reply editor per thread is costly on pages with hundreds of comments,
+  // so the real editor is mounted only when the user starts replying.
+  const [activated, setActivated] = useState(false);
 
   const handleSave = useCallback(() => {
     onSave(commentId, content);
     setContent("");
     commentEditorRef.current?.clearContent();
   }, [commentId, content, onSave]);
+
+  if (!activated) {
+    const label = placeholder || t("Reply...");
+    return (
+      <div className={classes.commentEditor} data-editable>
+        <div className={classes.ProseMirror}>
+          <div
+            className="ProseMirror"
+            role="textbox"
+            tabIndex={0}
+            aria-label={label}
+            onFocus={() => setActivated(true)}
+            onMouseDown={() => setActivated(true)}
+          >
+            <p className="is-editor-empty" data-placeholder={label}>
+              <br />
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div ref={ref}>
@@ -344,6 +423,7 @@ const CommentEditorWithActions = ({
         onSave={handleSave}
         editable={true}
         placeholder={placeholder}
+        autofocus={true}
       />
       {focused && <CommentActions onSave={handleSave} isLoading={isLoading} />}
     </div>

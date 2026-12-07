@@ -1,9 +1,3 @@
-import {
-  insertComments,
-  CommentImportStats,
-  ConfluenceComment,
-  extractComments,
-} from './confluence-comments';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectKysely } from 'nestjs-kysely';
 import { KyselyDB } from '@akasha/db/types/kysely.types';
@@ -35,6 +29,7 @@ import {
   parseConfluencePageId,
 } from './confluence-page-mapping';
 import { EnvironmentService } from '../../integrations/environment/environment.service';
+import { buildPageUrl } from './confluence-page-url';
 import { transformConfluencePanels } from './confluence-panel.utils';
 import { transformConfluenceFileLists } from './confluence-file-list.utils';
 
@@ -155,25 +150,10 @@ export class ConfluenceImportService {
     const validPageIds = new Set<string>();
     const allBacklinks: any[] = [];
     const pageMappings: ConfluencePageMapping[] = [];
-    const authors = new Map<string, string | null>();
-    const stats: CommentImportStats = {
-      detected: 0,
-      imported: 0,
-      matchedAuthors: 0,
-      snapshotAuthors: 0,
-      mappings: [],
-    };
-    const pageUrls = new Map(
-      orderedPages.map((page) => [
-        page.filePath,
-        buildPageUrl(appUrl, space?.slug, page.slugId),
-      ]),
-    );
     let totalProcessed = 0;
 
     try {
       await executeTx(this.db, async (trx) => {
-        if (await this.alreadyImported(trx, fileTask.id)) return;
         for (const page of orderedPages) {
           const absPath = path.join(extractDir, page.filePath);
 
@@ -188,10 +168,9 @@ export class ConfluenceImportService {
 
           const {
             cleanedHtml,
-            comments,
             pageAttachments,
             title: confluenceTitle,
-          } = this.extractAndClean(rawHtml, page.filePath);
+          } = this.extractAndClean(rawHtml);
 
           const htmlWithCode = this.transformCodeBlocks(cleanedHtml);
 
@@ -212,18 +191,23 @@ export class ConfluenceImportService {
 
           const htmlWithPanels = transformConfluencePanels(htmlWithoutDynamic);
 
-          const htmlWithAttachments = await this.processPageAttachments(
+          const htmlWithInlineImages = await this.materializeDataUriImages(
             htmlWithPanels,
-            comments,
-            {
+            extractDir,
+            attachmentCandidates,
+          );
+
+          const htmlWithAttachments =
+            await this.importAttachmentService.processAttachments({
+              html: htmlWithInlineImages,
               pageRelativePath: page.filePath,
               extractDir,
               pageId: page.id,
               fileTask,
               attachmentCandidates,
               pageAttachments,
-            },
-          );
+              isConfluenceImport: true,
+            });
 
           const { html: finalHtml, backlinks } = await formatImportHtml({
             html: htmlWithAttachments,
@@ -258,16 +242,6 @@ export class ConfluenceImportService {
           };
 
           await trx.insertInto('pages').values(insertablePage).execute();
-          await insertComments(
-            trx,
-            fileTask,
-            page.id,
-            page.filePath,
-            comments,
-            pageUrls,
-            authors,
-            stats,
-          );
           validPageIds.add(page.id);
           pageMappings.push({
             confluencePageId: page.confluencePageId,
@@ -293,17 +267,13 @@ export class ConfluenceImportService {
           }
         }
 
-        await this.persistLegacyPageMappings(trx, {
-          workspaceId: fileTask.workspaceId,
-          spaceId: fileTask.spaceId,
-          importTaskId: fileTask.id,
-          pageMappings,
-        });
-
         await trx
           .updateTable('fileTasks')
           .set({
-            metadata: this.importMetadata(fileTask, pageMappings, stats),
+            metadata: mergeConfluencePageMappings(
+              fileTask.metadata,
+              pageMappings,
+            ),
           })
           .where('id', '=', fileTask.id)
           .execute();
@@ -474,17 +444,13 @@ export class ConfluenceImportService {
     return result;
   }
 
-  private extractAndClean(
-    rawHtml: string,
-    filePath: string,
-  ): {
+  private extractAndClean(rawHtml: string): {
     cleanedHtml: string;
-    comments: ConfluenceComment[];
     pageAttachments: AttachmentInfo[];
     title?: string;
   } {
     if (!rawHtml) {
-      return { cleanedHtml: '', pageAttachments: [], comments: [] };
+      return { cleanedHtml: '', pageAttachments: [] };
     }
 
     const $ = cheerioLoad(rawHtml);
@@ -497,7 +463,6 @@ export class ConfluenceImportService {
 
     $('script').remove();
     $('style').remove();
-    const comments = extractComments($, filePath);
     transformConfluenceFileLists($, pageAttachments);
 
     $('h1, h2, h3, h4, h5, h6')
@@ -513,6 +478,7 @@ export class ConfluenceImportService {
     $('#footer').remove();
     $('.footer-body').remove();
     $('h2#attachments').closest('.pageSection').remove();
+    $('h2#comments').closest('.pageSection').remove();
     $('div.greybox').remove();
 
     let content = '';
@@ -534,7 +500,7 @@ export class ConfluenceImportService {
       content = $('body').html() ?? '';
     }
 
-    return { cleanedHtml: content, comments, pageAttachments, title };
+    return { cleanedHtml: content, pageAttachments, title };
   }
 
   private extractAttachmentMetadata($: CheerioAPI): AttachmentInfo[] {
@@ -898,24 +864,8 @@ export class ConfluenceImportService {
     );
     const validPageIds = new Set<string>();
     const pageMappings: ConfluencePageMapping[] = [];
-    const authors = new Map<string, string | null>();
-    const stats: CommentImportStats = {
-      detected: 0,
-      imported: 0,
-      matchedAuthors: 0,
-      snapshotAuthors: 0,
-      mappings: [],
-    };
 
-    const slugs = new Map(htmlFiles.map((file) => [file, generateSlugId()]));
-    const pageUrls = new Map(
-      htmlFiles.map((file) => [
-        file,
-        buildPageUrl(appUrl, space?.slug, slugs.get(file)!),
-      ]),
-    );
     await executeTx(this.db, async (trx) => {
-      if (await this.alreadyImported(trx, fileTask.id)) return;
       let prev: string | null = null;
 
       for (let i = 0; i < htmlFiles.length; i++) {
@@ -925,10 +875,9 @@ export class ConfluenceImportService {
 
         const {
           cleanedHtml,
-          comments,
           pageAttachments,
           title: confluenceTitle,
-        } = this.extractAndClean(rawHtml, filePath);
+        } = this.extractAndClean(rawHtml);
         const htmlWithCode = this.transformCodeBlocks(cleanedHtml);
         const htmlWithMermaid = this.transformMermaidMacros(htmlWithCode);
         const htmlWithNoformat = this.transformNoformatMacros(htmlWithMermaid);
@@ -938,26 +887,31 @@ export class ConfluenceImportService {
         const htmlWithSection = this.transformSectionMacros(htmlWithStatus);
         const htmlWithoutDynamic = this.stripDynamicMacros(htmlWithSection);
         const htmlWithPanels = transformConfluencePanels(htmlWithoutDynamic);
-        const $ = cheerioLoad(htmlWithPanels);
+        const htmlWithInlineImages = await this.materializeDataUriImages(
+          htmlWithPanels,
+          extractDir,
+          attachmentCandidates,
+        );
+
+        const $ = cheerioLoad(htmlWithInlineImages);
         $('a[href]').each((_, el) => {
           const href = $(el).attr('href') ?? '';
           if (/^\d+\.html$/.test(href)) $(el).removeAttr('href');
         });
-        const htmlWithLinks = $.root().html() ?? htmlWithPanels;
+        const htmlWithLinks = $.root().html() ?? htmlWithInlineImages;
 
         const pageId = v7();
-        const htmlWithAttachments = await this.processPageAttachments(
-          htmlWithLinks,
-          comments,
-          {
+        const htmlWithAttachments =
+          await this.importAttachmentService.processAttachments({
+            html: htmlWithLinks,
             pageRelativePath: filePath,
             extractDir,
             pageId,
             fileTask,
             attachmentCandidates,
             pageAttachments,
-          },
-        );
+            isConfluenceImport: true,
+          });
 
         const pmState = getProsemirrorContent(
           await this.importService.processHTML(htmlWithAttachments),
@@ -972,7 +926,7 @@ export class ConfluenceImportService {
         const titleFallback = path.basename(filePath, '.html');
         const insertablePage: InsertablePage = {
           id: pageId,
-          slugId: slugs.get(filePath)!,
+          slugId: generateSlugId(),
           title: confluenceTitle || title || titleFallback,
           content: prosemirrorJson,
           textContent: jsonToText(prosemirrorJson),
@@ -986,16 +940,6 @@ export class ConfluenceImportService {
         };
 
         await trx.insertInto('pages').values(insertablePage).execute();
-        await insertComments(
-          trx,
-          fileTask,
-          pageId,
-          filePath,
-          comments,
-          pageUrls,
-          authors,
-          stats,
-        );
         validPageIds.add(pageId);
         const confluencePageId = parseConfluencePageId(filePath);
         if (confluencePageId) {
@@ -1014,17 +958,13 @@ export class ConfluenceImportService {
         }
       }
 
-      await this.persistLegacyPageMappings(trx, {
-        workspaceId: fileTask.workspaceId,
-        spaceId: fileTask.spaceId,
-        importTaskId: fileTask.id,
-        pageMappings,
-      });
-
       await trx
         .updateTable('fileTasks')
         .set({
-          metadata: this.importMetadata(fileTask, pageMappings, stats),
+          metadata: mergeConfluencePageMappings(
+            fileTask.metadata,
+            pageMappings,
+          ),
         })
         .where('id', '=', fileTask.id)
         .execute();
@@ -1038,142 +978,6 @@ export class ConfluenceImportService {
       });
     }
   }
-
-  private async processPageAttachments(
-    html: string,
-    comments: ConfluenceComment[],
-    options: Omit<
-      Parameters<ImportAttachmentService['processAttachments']>[0],
-      'html' | 'isConfluenceImport'
-    >,
-  ): Promise<string> {
-    // A single attachment pass shares its upload cache across all bodies. Any
-    // unreferenced attachments appended by the importer stay in the page body.
-    const marker = v7();
-    let combinedHtml = html;
-    if (comments.length) {
-      const $ = cheerioLoad(html);
-      for (const comment of comments) {
-        $('body').append(
-          $('<section>')
-            .attr('data-import-group', marker)
-            .attr('data-comment-id', comment.sourceId)
-            .html(comment.html),
-        );
-      }
-      combinedHtml = $.html();
-    }
-    const withImages = await this.materializeDataUriImages(
-      combinedHtml,
-      options.extractDir,
-      options.attachmentCandidates,
-    );
-    const processed = await this.importAttachmentService.processAttachments({
-      ...options,
-      html: withImages,
-      isConfluenceImport: true,
-      requireSuccessfulUploads: comments.length > 0,
-    });
-    if (!comments.length) return processed;
-    const $ = cheerioLoad(processed);
-    const sections = $('section[data-import-group="' + marker + '"]');
-    for (const comment of comments) {
-      const section = sections.filter(
-        '[data-comment-id="' + comment.sourceId + '"]',
-      );
-      if (section.length !== 1)
-        throw new Error(
-          'Lost comment ' +
-            comment.sourceId +
-            ' in ' +
-            options.pageRelativePath,
-        );
-      comment.html = section.html()!;
-      section.remove();
-    }
-    return $.html();
-  }
-
-  // The worker marks success after committing the pages. A redelivered job
-  // may arrive in between those writes or run on another consumer.
-  private async alreadyImported(trx: KyselyTransaction, taskId: string) {
-    const { metadata } = await trx
-      .selectFrom('fileTasks')
-      .select('metadata')
-      .where('id', '=', taskId)
-      .forUpdate()
-      .executeTakeFirstOrThrow();
-    return (
-      metadata &&
-      typeof metadata === 'object' &&
-      'pageMappings' in metadata &&
-      Array.isArray(metadata.pageMappings)
-    );
-  }
-
-  private importMetadata(
-    task: FileTask,
-    pages: ConfluencePageMapping[],
-    stats: CommentImportStats,
-  ) {
-    if (stats.detected !== stats.imported)
-      throw new Error('Confluence comment count mismatch');
-    const metadata = mergeConfluencePageMappings(task.metadata, pages);
-    const source = metadata.confluence;
-    return {
-      ...metadata,
-      confluence: {
-        ...(source && typeof source === 'object' && !Array.isArray(source)
-          ? source
-          : {}),
-        commentImport: { ...stats },
-      },
-    };
-  }
-
-  private async persistLegacyPageMappings(
-    trx: KyselyTransaction,
-    input: {
-      workspaceId: string;
-      spaceId: string;
-      importTaskId: string;
-      pageMappings: ConfluencePageMapping[];
-    },
-  ): Promise<void> {
-    if (input.pageMappings.length === 0) return;
-
-    await trx
-      .insertInto('legacyLinkMappings')
-      .values(
-        input.pageMappings.map((mapping) => ({
-          workspaceId: input.workspaceId,
-          source: 'confluence',
-          legacySpaceKey: mapping.spaceKey ?? null,
-          legacyPageId: mapping.confluencePageId,
-          legacyTitle: mapping.title,
-          legacyPath: `/pages/viewpage.action?pageId=${mapping.confluencePageId}`,
-          targetSpaceId: input.spaceId,
-          targetPageId: mapping.akashaPageId,
-          targetUrl: mapping.targetUrl,
-          importTaskId: input.importTaskId,
-        })),
-      )
-      .onConflict((oc) =>
-        oc
-          .columns(['workspaceId', 'source', 'legacyPageId'])
-          .doUpdateSet((eb) => ({
-            legacySpaceKey: eb.ref('excluded.legacySpaceKey'),
-            legacyTitle: eb.ref('excluded.legacyTitle'),
-            legacyPath: eb.ref('excluded.legacyPath'),
-            targetSpaceId: eb.ref('excluded.targetSpaceId'),
-            targetPageId: eb.ref('excluded.targetPageId'),
-            targetUrl: eb.ref('excluded.targetUrl'),
-            importTaskId: eb.ref('excluded.importTaskId'),
-            updatedAt: new Date(),
-          })),
-      )
-      .execute();
-  }
 }
 
 function stripConfluenceSpacePrefix(rawTitle: string): string {
@@ -1181,17 +985,6 @@ function stripConfluenceSpacePrefix(rawTitle: string): string {
   if (sepIndex === -1) return rawTitle;
   const stripped = rawTitle.slice(sepIndex + 3).trim();
   return stripped.length > 0 ? stripped : rawTitle;
-}
-
-function buildPageUrl(
-  appUrl: string,
-  spaceSlug: string | undefined,
-  pageSlugId: string,
-): string {
-  const prefix = appUrl.replace(/\/+$/, '');
-  return spaceSlug
-    ? `${prefix}/s/${spaceSlug}/p/${pageSlugId}`
-    : `${prefix}/p/${pageSlugId}`;
 }
 
 async function resolveConfluenceSpaceKey(
