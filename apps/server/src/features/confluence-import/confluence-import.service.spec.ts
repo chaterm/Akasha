@@ -68,7 +68,17 @@ describe('ConfluenceImportService page mapping persistence', () => {
       expect(harness.insertedPages[0].id).not.toBe(fixture.sourcePageId);
       expect(harness.insertedPages[0].title).toBe(fixture.title);
       expect(harness.taskMetadata).toEqual({
-        confluence: { spaceId: '6389822', spaceKey: 'open' },
+        confluence: {
+          spaceId: '6389822',
+          spaceKey: 'open',
+          commentImport: {
+            detected: 0,
+            imported: 0,
+            matchedAuthors: 0,
+            snapshotAuthors: 0,
+            mappings: [],
+          },
+        },
         pageMappings: [
           {
             confluencePageId: fixture.sourcePageId,
@@ -116,6 +126,107 @@ describe('ConfluenceImportService page mapping persistence', () => {
     } finally {
       await rm(extractDir, { recursive: true, force: true });
     }
+  });
+
+  it.each([true, false])(
+    'imports historical comments and handles task redelivery (index=%s)',
+    async (indexed) => {
+      const extractDir = await mkdtemp(
+        path.join(tmpdir(), 'confluence-comments-'),
+      );
+      const row = (id: number, author: string, html: string) =>
+        '<tr><td><a name="comment-' +
+        id +
+        '"></a><font class="smallfont">' +
+        html +
+        '</font><div class="smallfont">Posted by ' +
+        author +
+        ' at 2026-12-04 09:08:07</div></td></tr>';
+      try {
+        if (indexed)
+          await writeFile(
+            path.join(extractDir, 'index.html'),
+            '<div id="content"><ul><li><a href="cc_42.html">Test</a></li></ul></div>',
+          );
+        await writeFile(
+          path.join(extractDir, 'cc_42.html'),
+          '<main id="main-content"><p>Page body</p></main><div class="pageSection"><h2 id="comments">Comments:</h2><table>' +
+            row(
+              17,
+              'original@example.org',
+              '<pre><code>hello</code></pre><p><a href="cc_42.html">self</a></p>',
+            ) +
+            row(18, 'former-user', '<img src="/api/files/fixture.png">') +
+            '</table></div>',
+        );
+        const harness = createHarness();
+        const options = {
+          extractDir,
+          fileTask: {
+            id: 'task',
+            creatorId: 'importer',
+            spaceId: 'space',
+            workspaceId: 'workspace',
+            metadata: null,
+          } as never,
+        };
+        await harness.service.processConfluenceImport(options);
+        await harness.service.processConfluenceImport(options);
+        expect(harness.insertedPages).toHaveLength(1);
+        expect(harness.processedHtml).not.toContain('hello');
+        expect(harness.insertedComments).toHaveLength(2);
+        const [first, second] = harness.insertedComments;
+        expect(first).toMatchObject({
+          creatorId: 'historical-user',
+          createdAt: new Date('2026-12-04T01:08:07Z'),
+          type: 'page',
+          pageId: harness.insertedPages[0].id,
+        });
+        expect(JSON.stringify(first.content)).toContain('codeBlock');
+        expect(JSON.stringify(first.content)).toContain('/s/space-slug/p/');
+        expect(second).toMatchObject({
+          creatorId: null,
+          content: {
+            attrs: { confluenceAuthor: 'former-user' },
+            content: [expect.objectContaining({ type: 'image' })],
+          },
+        });
+        expect(harness.taskMetadata).toMatchObject({
+          confluence: {
+            commentImport: {
+              detected: 2,
+              imported: 2,
+              matchedAuthors: 1,
+              snapshotAuthors: 1,
+              mappings: [
+                {
+                  sourceCommentId: '17',
+                  akashaCommentId: first.id,
+                  akashaPageId: first.pageId,
+                },
+                {
+                  sourceCommentId: '18',
+                  akashaCommentId: second.id,
+                  akashaPageId: second.pageId,
+                },
+              ],
+            },
+          },
+        });
+        expect(harness.emitted).toHaveLength(1);
+      } finally {
+        await rm(extractDir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('identifies a malformed historical comment before consuming the page body', () => {
+    const raw =
+      '<div class="pageSection"><h2 id="comments"></h2><table><tr><td>' +
+      '<a name="comment-18"></a><font class="smallfont"><p>Text</p></font></td></tr></table></div>';
+    expect(() =>
+      (createHarness().service as any).extractAndClean(raw, '42.html'),
+    ).toThrow(/42.html.*comment-18/);
   });
 
   it('falls back to zip index.html space key when metadata is missing', async () => {
@@ -901,6 +1012,7 @@ describe('ConfluenceImportService transformStatusMacros', () => {
 });
 
 function createHarness({ failMetadataUpdate = false } = {}) {
+  const insertedComments: Record<string, any>[] = [];
   const insertedPages: Record<string, any>[] = [];
   const insertedLegacyMappings: Record<string, any>[] = [];
   const emitted: unknown[] = [];
@@ -909,9 +1021,29 @@ function createHarness({ failMetadataUpdate = false } = {}) {
   let processedHtml = '';
 
   const trx = {
+    selectFrom(table: string) {
+      return {
+        select() {
+          return this;
+        },
+        where() {
+          return this;
+        },
+        forUpdate() {
+          return this;
+        },
+        async executeTakeFirstOrThrow() {
+          return { metadata: taskMetadata };
+        },
+        async executeTakeFirst() {
+          return table === 'users' ? { id: 'historical-user' } : undefined;
+        },
+      };
+    },
     insertInto(table: string) {
       return {
         values(value: Record<string, any>) {
+          if (table === 'comments') insertedComments.push(value);
           if (table === 'pages') {
             insertedPages.push(value);
             events.push('insert:pages');
@@ -922,6 +1054,9 @@ function createHarness({ failMetadataUpdate = false } = {}) {
             events.push('insert:legacyLinkMappings');
           }
           return this;
+        },
+        async executeTakeFirstOrThrow() {
+          return {};
         },
         onConflict() {
           return this;
@@ -1003,6 +1138,7 @@ function createHarness({ failMetadataUpdate = false } = {}) {
     service,
     insertedPages,
     insertedLegacyMappings,
+    insertedComments,
     emitted,
     events,
     get taskMetadata() {

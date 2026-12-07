@@ -1,7 +1,8 @@
 import { EditorContent, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
 import { Placeholder } from "@tiptap/extension-placeholder";
 import { StarterKit } from "@tiptap/starter-kit";
-import { Mention, LinkExtension } from "@docmost/editor-ext";
+import { Mention, LinkExtension, SharedStorage, TiptapImage } from "@docmost/editor-ext";
+import ImageView from "@/features/editor/components/image/image-view";
 import classes from "./comment.module.css";
 import { useFocusWithin } from "@mantine/hooks";
 import clsx from "clsx";
@@ -49,6 +50,8 @@ const CommentEditor = forwardRef(
           placeholder: placeholder || t("Reply..."),
         }),
         LinkExtension,
+        SharedStorage,
+        TiptapImage.configure({ view: ImageView }),
         EmojiCommand,
         Mention.configure({
           suggestion: {

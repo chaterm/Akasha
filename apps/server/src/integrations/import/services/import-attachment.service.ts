@@ -56,6 +56,7 @@ export class ImportAttachmentService {
     attachmentCandidates: Map<string, string>;
     pageAttachments?: AttachmentInfo[];
     isConfluenceImport?: boolean;
+    requireSuccessfulUploads?: boolean;
   }): Promise<string> {
     const {
       html,
@@ -594,6 +595,9 @@ export class ImportAttachmentService {
         this.logger.error({ err }, 'Import attachment upload error');
       }
 
+      if (opts.requireSuccessfulUploads && uploadStats.completed !== uploadStats.total) {
+        throw new Error(`Incomplete attachment upload for ${pageRelativePath}`);
+      }
       if (uploadStats.failed > 0) {
         this.logger.warn(
           {

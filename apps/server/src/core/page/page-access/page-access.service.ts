@@ -101,7 +101,7 @@ export class PageAccessService {
   }
 
   async validateCanEdit(
-    page: Page,
+    page: Pick<Page, 'id' | 'spaceId' | 'workspaceId'>,
     user: User,
   ): Promise<{ hasRestriction: boolean }> {
     this.assertSameWorkspace(page, user);
@@ -159,7 +159,10 @@ export class PageAccessService {
     }
   }
 
-  private assertSameWorkspace(page: Page, user: User): void {
+  private assertSameWorkspace(
+    page: Pick<Page, 'workspaceId'>,
+    user: User,
+  ): void {
     if (page.workspaceId !== user.workspaceId) {
       throw new NotFoundException('Page not found');
     }
