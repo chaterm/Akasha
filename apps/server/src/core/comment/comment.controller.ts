@@ -30,7 +30,6 @@ import {
   SpaceCaslSubject,
 } from '../casl/interfaces/space-ability.type';
 import { CommentRepo } from '@akasha/db/repos/comment/comment.repo';
-import { WorkspaceRepo } from '@akasha/db/repos/workspace/workspace.repo';
 import { PageAccessService } from '../page/page-access/page-access.service';
 import { AuditEvent, AuditResource } from '../../common/events/audit-events';
 import {
@@ -39,8 +38,6 @@ import {
 } from '../../integrations/audit/audit.service';
 import { WsService } from '../../ws/ws.service';
 import { ErrorCode, errorBody } from '../../common/errors/error-codes';
-import { Feature } from '../../common/features';
-import { LicenseCheckService } from '../../integrations/environment/license-check.service';
 
 @UseGuards(JwtAuthGuard)
 @Controller('comments')
@@ -53,8 +50,6 @@ export class CommentController {
     private readonly pageAccessService: PageAccessService,
     private readonly wsService: WsService,
     @Inject(AUDIT_SERVICE) private readonly auditService: IAuditService,
-    private readonly licenseCheckService: LicenseCheckService,
-    private readonly workspaceRepo: WorkspaceRepo,
   ) {}
 
   @HttpCode(HttpStatus.OK)
@@ -161,22 +156,6 @@ export class CommentController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    const licenseKey =
-      workspace.licenseKey ??
-      (await this.workspaceRepo.findLicenseKeyById(workspace.id));
-    if (
-      !this.licenseCheckService
-        .resolveFeatures(licenseKey, workspace.plan)
-        .includes(Feature.COMMENT_RESOLUTION)
-    ) {
-      throw new ForbiddenException(
-        errorBody(
-          ErrorCode.LICENSE_REQUIRED,
-          'This feature requires a valid license',
-        ),
-      );
-    }
-
     const comment = await this.commentRepo.findById(dto.commentId, {
       includeCreator: true,
       includeResolvedBy: true,

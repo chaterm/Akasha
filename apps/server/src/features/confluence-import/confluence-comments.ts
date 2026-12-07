@@ -8,6 +8,11 @@ import { StarterKit } from '@tiptap/starter-kit';
 import { LinkExtension, TiptapImage } from '@docmost/editor-ext';
 import { posix } from 'node:path';
 import { generateJSON } from '../../common/helpers/prosemirror/html';
+import * as Y from 'yjs';
+import {
+  InlineCommentAnchor,
+  markInlineComments,
+} from './inline-comment-marks';
 
 export interface ConfluenceComment {
   pageId: string;
@@ -24,6 +29,7 @@ export interface ConfluenceComment {
   selection: string | null;
   markerRef: string | null;
   resolved: boolean;
+  anchor?: { text: string; prefix: string; suffix: string } | null;
 }
 
 export interface CommentImportStats {
@@ -170,5 +176,60 @@ export async function insertComments(
       );
     }
     remaining.splice(0, remaining.length, ...deferred);
+  }
+
+}
+
+export async function applyInlineMarks(
+  trx: KyselyTransaction,
+  pageId: string,
+  comments: ConfluenceComment[],
+  sourceToAkasha: Map<string, string>,
+  write: boolean,
+) {
+  const anchors: InlineCommentAnchor[] = [];
+  for (const comment of comments) {
+    if (comment.type !== 'inline' || comment.parentSourceId) continue;
+    const commentId =
+      sourceToAkasha.get(comment.sourceId) ??
+      (write ? undefined : `source:${comment.sourceId}`);
+    if (!commentId) continue;
+    anchors.push({
+      commentId,
+      text: comment.anchor?.text || comment.selection || '',
+      prefix: comment.anchor?.prefix,
+      suffix: comment.anchor?.suffix,
+      resolved: comment.resolved,
+    });
+  }
+  if (anchors.length === 0) return { highlighted: 0, unanchored: 0 };
+  const page = await trx
+    .selectFrom('pages')
+    .select('ydoc')
+    .where('id', '=', pageId)
+    .executeTakeFirstOrThrow();
+  if (!page.ydoc) return { highlighted: 0, unanchored: anchors.length };
+
+  const ydoc = new Y.Doc();
+  try {
+    Y.applyUpdate(ydoc, new Uint8Array(page.ydoc));
+    const fragment = ydoc.getXmlFragment('default');
+    let result!: ReturnType<typeof markInlineComments>;
+    ydoc.transact(() => {
+      result = markInlineComments(fragment, anchors, write);
+    });
+    if (write) {
+      await trx
+        .updateTable('pages')
+        .set({ ydoc: Buffer.from(Y.encodeStateAsUpdate(ydoc)) })
+        .where('id', '=', pageId)
+        .execute();
+    }
+    return {
+      highlighted: result.highlighted,
+      unanchored: result.unmatched.length,
+    };
+  } finally {
+    ydoc.destroy();
   }
 }

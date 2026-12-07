@@ -4,6 +4,7 @@ import type { KyselyDB } from '@akasha/db/types/kysely.types';
 import {
   CommentImportStats,
   ConfluenceComment,
+  applyInlineMarks,
   insertComments,
 } from './confluence-comments';
 
@@ -23,6 +24,14 @@ const commentSchema = z.object({
   selection: z.string().nullable().optional(),
   markerRef: z.string().nullable().optional(),
   resolved: z.boolean().optional(),
+  anchor: z
+    .object({
+      text: z.string().max(10000),
+      prefix: z.string().max(1000),
+      suffix: z.string().max(1000),
+    })
+    .nullable()
+    .optional(),
 });
 const commentsSchema = z.array(commentSchema).max(100000);
 const statsSchema = z.object({
@@ -162,20 +171,17 @@ export async function backfillComments(
       const pages = [];
       let pending = 0;
       let skipped = 0;
+      let highlighted = 0;
+      let unanchored = 0;
       for (const [pageId, pageComments] of commentsByPage) {
         const page = byId.get(pageId)!;
         await checkEditAccess(page);
         const fresh = pageComments.filter(
           (comment) => !seen.has(`${pageId}/${comment.sourceId}`),
         );
-        pages.push({
-          confluencePageId: meta.pageMappings.find(
-            (mapping) => mapping.akashaPageId === pageId,
-          )?.confluencePageId,
-          title: page.title,
-          pending: fresh.length,
-          alreadyImported: pageComments.length - fresh.length,
-        });
+        const confluencePageId = meta.pageMappings.find(
+          (mapping) => mapping.akashaPageId === pageId,
+        )?.confluencePageId;
         pending += fresh.length;
         skipped += pageComments.length - fresh.length;
         if (apply && fresh.length > 0) {
@@ -183,13 +189,36 @@ export async function backfillComments(
             trx,
             task,
             pageId,
-            `${meta.pageMappings.find((mapping) => mapping.akashaPageId === pageId)?.confluencePageId}.html`,
+            `${confluencePageId}.html`,
             fresh,
             pageUrls,
             authors,
             stats,
           );
         }
+        const pageMappings = new Map(
+          stats.mappings
+            .filter((mapping) => mapping.akashaPageId === pageId)
+            .map((mapping) => [mapping.sourceCommentId, mapping.akashaCommentId]),
+        );
+        // Re-applied for already imported comments too, so reruns repair marks.
+        const marks = await applyInlineMarks(
+          trx,
+          pageId,
+          pageComments,
+          pageMappings,
+          apply,
+        );
+        highlighted += marks.highlighted;
+        unanchored += marks.unanchored;
+        pages.push({
+          confluencePageId,
+          title: page.title,
+          pending: fresh.length,
+          alreadyImported: pageComments.length - fresh.length,
+          highlighted: marks.highlighted,
+          unanchored: marks.unanchored,
+        });
       }
 
       if (apply && pending > 0) {
@@ -217,6 +246,8 @@ export async function backfillComments(
         pending,
         alreadyImported: skipped,
         inserted: apply ? pending : 0,
+        highlighted,
+        unanchored,
       };
     });
 }

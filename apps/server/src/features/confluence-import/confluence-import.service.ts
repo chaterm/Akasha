@@ -478,6 +478,7 @@ export class ConfluenceImportService {
     $('#footer').remove();
     $('.footer-body').remove();
     $('h2#attachments').closest('.pageSection').remove();
+    $('h2#comments').closest('.pageSection').remove();
     $('div.greybox').remove();
 
     let content = '';

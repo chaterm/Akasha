@@ -52,6 +52,8 @@ it.each([undefined, 'apply'])(
       pending: 0,
       alreadyImported: 0,
       inserted: 0,
+      highlighted: 0,
+      unanchored: 0,
     });
     const result = await controller.backfill(
       { spaceId, importTaskId: taskId, mode, comments },
