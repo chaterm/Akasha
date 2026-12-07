@@ -3,111 +3,27 @@ import { v7 } from 'uuid';
 import { UserType } from '../../common/auth/user-type';
 import type { FileTask } from '@akasha/db/types/entity.types';
 import type { KyselyTransaction } from '@akasha/db/types/kysely.types';
-import { CheerioAPI, load } from 'cheerio';
+import { load } from 'cheerio';
 import { StarterKit } from '@tiptap/starter-kit';
 import { LinkExtension, TiptapImage } from '@docmost/editor-ext';
 import { posix } from 'node:path';
 import { generateJSON } from '../../common/helpers/prosemirror/html';
 
 export interface ConfluenceComment {
+  pageId: string;
   sourceId: string;
-  author: string;
-  createdAt: Date;
-  html: string;
-}
-
-export function extractComments(
-  $: CheerioAPI,
-  filePath: string,
-): ConfluenceComment[] {
-  const section = $('h2#comments').closest('.pageSection');
-  const comments: ConfluenceComment[] = [];
-  const ids = new Set<string>();
-  for (const row of section
-    .children('table')
-    .children('tbody, thead, tfoot')
-    .children('tr')
-    .toArray()) {
-    const cell = $(row).children('td');
-    const anchor = cell.children('a[name]').attr('name') ?? '(missing anchor)';
-    const sourceId = /^comment-(\d+)$/.exec(anchor)?.[1];
-    const body = cell.children('font.smallfont');
-    const metadata = cell.children('div.smallfont').text().trim();
-    const match =
-      /^Posted by\s+(.+?)\s+at\s+(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)$/.exec(
-        metadata,
-      );
-    if (
-      !sourceId ||
-      ids.has(sourceId) ||
-      !match ||
-      body.length !== 1 ||
-      !body.html()?.trim()
-    ) {
-      throw new Error(`Invalid Confluence comment in ${filePath} at ${anchor}`);
-    }
-    // HTML exports from this instance use Asia/Shanghai wall time.
-    const localTime = `${match[2]}T${match[3]}`;
-    const createdAt = new Date(localTime + '+08:00');
-    if (
-      !Number.isFinite(+createdAt) ||
-      new Date(+createdAt + 8 * 3600000).toISOString().slice(0, 19) !==
-        localTime
-    ) {
-      throw new Error(
-        `Invalid Confluence comment date in ${filePath} at ${anchor}`,
-      );
-    }
-    ids.add(sourceId);
-    comments.push({
-      sourceId,
-      author: match[1].trim(),
-      createdAt,
-      html: body.html()!,
-    });
-  }
-  if (section.find('a[name^="comment-"]').length !== comments.length) {
-    throw new Error(`Unexpected Confluence comment structure in ${filePath}`);
-  }
-  section.remove();
-  return comments;
-}
-
-// Parse with the comment editor's schema. Attachment blocks are downloadable links.
-export function commentDocument(
-  html: string,
-  filePath: string,
-  pageUrls: Map<string, string>,
-) {
-  const $ = load(html, null, false);
-  $(
-    '[data-type="attachment"], [data-type="pdf"], [data-type="drawio"], video, audio',
-  ).each((_, el) => {
-    const node = $(el);
-    const url =
-      node.attr('data-attachment-url') ||
-      node.attr('src') ||
-      node.attr('data-src');
-    if (url)
-      node.replaceWith(
-        $('<a>')
-          .attr('href', url)
-          .text(
-            node.attr('data-attachment-name') || url.split('/').pop() || url,
-          ),
-      );
-  });
-  $('a[href]').each((_, el) => {
-    const link = $(el);
-    const [file, fragment] = link.attr('href')!.split('#', 2);
-    const url = pageUrls.get(posix.join(posix.dirname(filePath), file));
-    if (url) link.attr('href', fragment ? `${url}#${fragment}` : url);
-  });
-  return generateJSON($.html(), [
-    StarterKit.configure({ link: false }),
-    LinkExtension,
-    TiptapImage,
-  ]);
+  parentSourceId: string | null;
+  authorKey: string | null;
+  authorUsername: string | null;
+  authorName: string | null;
+  authorEmail: string | null;
+  createdAt: string;
+  updatedAt: string | null;
+  bodyHtml: string;
+  type: 'page' | 'inline';
+  selection: string | null;
+  markerRef: string | null;
+  resolved: boolean;
 }
 
 export interface CommentImportStats {
@@ -122,6 +38,26 @@ export interface CommentImportStats {
   }[];
 }
 
+export function commentDocument(
+  html: string,
+  filePath: string,
+  pageUrls: Map<string, string>,
+) {
+  const $ = load(html, null, false);
+  $('a[href]').each((_, el) => {
+    const link = $(el);
+    const href = link.attr('href') || '';
+    const [file, fragment] = href.split('#', 2);
+    const url = pageUrls.get(posix.join(posix.dirname(filePath), file));
+    if (url) link.attr('href', fragment ? `${url}#${fragment}` : url);
+  });
+  return generateJSON($.html(), [
+    StarterKit.configure({ link: false }),
+    LinkExtension,
+    TiptapImage,
+  ]);
+}
+
 export async function insertComments(
   trx: KyselyTransaction,
   task: FileTask,
@@ -133,49 +69,106 @@ export async function insertComments(
   stats: CommentImportStats,
 ) {
   stats.detected += comments.length;
-  for (const comment of comments) {
-    const email = comment.author.toLowerCase();
-    if (!authors.has(email)) {
-      const user = email.includes('@')
-        ? await trx
-            .selectFrom('users')
-            .select('id')
-            .where('workspaceId', '=', task.workspaceId)
-            .where('userType', '=', UserType.NORMAL)
-            .where('deletedAt', 'is', null)
-            .where(sql<string>`lower(email)`, '=', email)
-            .executeTakeFirst()
+  const sourceToAkasha = new Map(
+    stats.mappings
+      .filter((mapping) => mapping.akashaPageId === pageId)
+      .map((mapping) => [mapping.sourceCommentId, mapping.akashaCommentId]),
+  );
+  const remaining = [...comments];
+
+  while (remaining.length > 0) {
+    const deferred: ConfluenceComment[] = [];
+    let insertedThisRound = 0;
+    for (const comment of remaining) {
+      if (
+        comment.parentSourceId &&
+        !sourceToAkasha.has(comment.parentSourceId)
+      ) {
+        deferred.push(comment);
+        continue;
+      }
+
+      const authorKey =
+        comment.authorEmail?.toLowerCase() ||
+        comment.authorUsername?.toLowerCase() ||
+        comment.authorKey?.toLowerCase() ||
+        '';
+      if (!authors.has(authorKey)) {
+        const user = comment.authorEmail
+          ? await trx
+              .selectFrom('users')
+              .select('id')
+              .where('workspaceId', '=', task.workspaceId)
+              .where('userType', '=', UserType.NORMAL)
+              .where('deletedAt', 'is', null)
+              .where(
+                sql<string>`lower(email)`,
+                '=',
+                comment.authorEmail.toLowerCase(),
+              )
+              .executeTakeFirst()
+          : null;
+        authors.set(authorKey, user?.id ?? null);
+      }
+
+      const creatorId = authors.get(authorKey) ?? null;
+      const creatorSnapshot =
+        comment.authorName ||
+        comment.authorEmail ||
+        comment.authorUsername ||
+        comment.authorKey ||
+        'Unknown Confluence user';
+      const id = v7();
+      const content = commentDocument(comment.bodyHtml, filePath, pageUrls);
+      if (!creatorId) {
+        content.attrs = { ...content.attrs, confluenceAuthor: creatorSnapshot };
+      }
+      const createdAt = new Date(comment.createdAt);
+      if (!Number.isFinite(+createdAt)) {
+        throw new Error(`Invalid Confluence comment date: ${comment.sourceId}`);
+      }
+      const updatedAt = comment.updatedAt
+        ? new Date(comment.updatedAt)
+        : createdAt;
+      const parentCommentId = comment.parentSourceId
+        ? (sourceToAkasha.get(comment.parentSourceId) ?? null)
         : null;
-      authors.set(email, user?.id ?? null);
+
+      await trx
+        .insertInto('comments')
+        .values({
+          id,
+          pageId,
+          spaceId: task.spaceId,
+          workspaceId: task.workspaceId,
+          creatorId,
+          type: comment.type,
+          selection: comment.selection,
+          parentCommentId,
+          content,
+          resolvedAt: comment.resolved ? updatedAt : null,
+          resolvedById: comment.resolved ? creatorId : null,
+          createdAt,
+          updatedAt,
+        })
+        .executeTakeFirstOrThrow();
+
+      sourceToAkasha.set(comment.sourceId, id);
+      stats.mappings.push({
+        sourceCommentId: comment.sourceId,
+        akashaCommentId: id,
+        akashaPageId: pageId,
+      });
+      stats.imported++;
+      if (creatorId) stats.matchedAuthors++;
+      else stats.snapshotAuthors++;
+      insertedThisRound++;
     }
-    const creatorId = authors.get(email) ?? null;
-    const id = v7();
-    const content = commentDocument(comment.html, filePath, pageUrls);
-    if (!creatorId)
-      content.attrs = { ...content.attrs, confluenceAuthor: comment.author };
-    await trx
-      .insertInto('comments')
-      .values({
-        id,
-        pageId,
-        spaceId: task.spaceId,
-        workspaceId: task.workspaceId,
-        creatorId,
-        type: 'page',
-        selection: null,
-        parentCommentId: null,
-        content,
-        createdAt: comment.createdAt,
-        updatedAt: comment.createdAt,
-      })
-      .executeTakeFirstOrThrow();
-    stats.mappings.push({
-      sourceCommentId: comment.sourceId,
-      akashaCommentId: id,
-      akashaPageId: pageId,
-    });
-    stats.imported++;
-    if (creatorId) stats.matchedAuthors++;
-    else stats.snapshotAuthors++;
+    if (insertedThisRound === 0) {
+      throw new Error(
+        `Confluence comment parent cannot be resolved on page ${pageId}: ${deferred.map((comment) => comment.sourceId).join(', ')}`,
+      );
+    }
+    remaining.splice(0, remaining.length, ...deferred);
   }
 }

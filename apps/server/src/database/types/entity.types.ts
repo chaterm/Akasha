@@ -5,6 +5,7 @@ import {
   Attachments,
   Comments,
   Groups,
+  LegacyLinkMappings,
   Labels,
   Notifications,
   PageLabels,
@@ -278,6 +279,8 @@ export type UpdatableUserToken = Updateable<Omit<UserTokens, 'id'>>;
 export type Backlink = Selectable<Backlinks>;
 export type InsertableBacklink = Insertable<Backlink>;
 export type UpdatableBacklink = Updateable<Omit<Backlink, 'id'>>;
+
+export type InsertableLegacyLinkMapping = Insertable<LegacyLinkMappings>;
 
 export type Billing = Selectable<BillingSubscription>;
 export type InsertableBilling = Insertable<BillingSubscription>;
