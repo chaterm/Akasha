@@ -46,6 +46,7 @@ function CommentListItem({
   const resolveCommentMutation = useResolveCommentMutation();
   const [currentUser] = useAtom(currentUserAtom);
   const canResolve = useHasFeature(Feature.COMMENT_RESOLUTION);
+  const authorName = comment.creator?.name || t("Unknown user");
   const createdAtAgo = useTimeAgo(comment.createdAt);
 
   useEffect(() => {
@@ -127,14 +128,14 @@ function CommentListItem({
       <Group>
         <CustomAvatar
           size="sm"
-          avatarUrl={comment.creator.avatarUrl}
-          name={comment.creator.name}
+          avatarUrl={comment.creator?.avatarUrl}
+          name={authorName}
         />
 
         <div style={{ flex: 1 }}>
           <Group justify="space-between" wrap="nowrap">
             <Text size="sm" fw={500} lineClamp={1}>
-              {comment.creator.name}
+              {authorName}
             </Text>
 
             <div style={{ visibility: hovered ? "visible" : "hidden" }}>
