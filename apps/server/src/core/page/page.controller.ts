@@ -165,6 +165,11 @@ export class PageController {
     @AuthWorkspace() workspace: Workspace,
     @AgentAccess() agentAccess?: AgentAccessContext,
   ) {
+    if (agentAccess && !dto.spaceId) {
+      throw new ForbiddenException(
+        'spaceId is required for Page search with an Agent API key',
+      );
+    }
     const spaceId = dto.spaceId ?? getApiKeyAccess(user)?.personalSpaceId;
     if (!spaceId) {
       throw new ForbiddenException(
@@ -260,12 +265,17 @@ export class PageController {
 
   @HttpCode(HttpStatus.OK)
   @Post('permission-info')
+  @AgentCallable(AgentCapability.PAGE_PERMISSION_READ)
   async getPagePermissionInfo(
     @Body() dto: PageIdDto,
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
+    @AgentAccess() agentAccess?: AgentAccessContext,
   ) {
     const page = await this.findPageForPermissions(dto.pageId, workspace.id);
+    if (agentAccess) {
+      await this.agentAccessService.assertPageInScope(agentAccess, page);
+    }
     const permissions =
       await this.pageAccessService.validateCanViewWithPermissions(page, user);
     await this.pageAccessService.assertPagePermissionsAvailable(page);
@@ -343,15 +353,18 @@ export class PageController {
 
   @HttpCode(HttpStatus.OK)
   @Post('restrict')
+  @AgentCallable(AgentCapability.PAGE_PERMISSION_MANAGE)
   async restrictPage(
     @Body() dto: PageIdDto,
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
+    @AgentAccess() agentAccess?: AgentAccessContext,
   ) {
     await this.updatePagePermissions(
       dto.pageId,
       user,
       workspace.id,
+      agentAccess,
       async (page, trx) => {
         let pageAccess = await this.pagePermissionRepo.findPageAccessByPageId(
           page.id,
@@ -402,15 +415,18 @@ export class PageController {
 
   @HttpCode(HttpStatus.OK)
   @Post('remove-restriction')
+  @AgentCallable(AgentCapability.PAGE_PERMISSION_MANAGE)
   async removePageRestriction(
     @Body() dto: PageIdDto,
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
+    @AgentAccess() agentAccess?: AgentAccessContext,
   ) {
     await this.updatePagePermissions(
       dto.pageId,
       user,
       workspace.id,
+      agentAccess,
       async (page, trx) => {
         await this.pagePermissionRepo.deletePageAccess(page.id, trx);
       },
@@ -419,10 +435,12 @@ export class PageController {
 
   @HttpCode(HttpStatus.OK)
   @Post('add-permission')
+  @AgentCallable(AgentCapability.PAGE_PERMISSION_MANAGE)
   async addPagePermission(
     @Body() dto: AddPagePermissionDto,
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
+    @AgentAccess() agentAccess?: AgentAccessContext,
   ) {
     const userIds = dto.userIds ?? [];
     const groupIds = dto.groupIds ?? [];
@@ -434,6 +452,7 @@ export class PageController {
       dto.pageId,
       user,
       workspace.id,
+      agentAccess,
       async (page, trx) => {
         await this.assertNormalPermissionUsers(userIds, workspace.id, trx);
         let pageAccess = await this.pagePermissionRepo.findPageAccessByPageId(
@@ -516,10 +535,12 @@ export class PageController {
 
   @HttpCode(HttpStatus.OK)
   @Post('remove-permission')
+  @AgentCallable(AgentCapability.PAGE_PERMISSION_MANAGE)
   async removePagePermission(
     @Body() dto: RemovePagePermissionDto,
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
+    @AgentAccess() agentAccess?: AgentAccessContext,
   ) {
     const userIds = dto.userIds ?? [];
     const groupIds = dto.groupIds ?? [];
@@ -531,6 +552,7 @@ export class PageController {
       dto.pageId,
       user,
       workspace.id,
+      agentAccess,
       async (page, trx) => {
         const pageAccess = await this.pagePermissionRepo.findPageAccessByPageId(
           page.id,
@@ -556,10 +578,12 @@ export class PageController {
 
   @HttpCode(HttpStatus.OK)
   @Post('update-permission')
+  @AgentCallable(AgentCapability.PAGE_PERMISSION_MANAGE)
   async updatePagePermissionRole(
     @Body() dto: UpdatePagePermissionRoleDto,
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
+    @AgentAccess() agentAccess?: AgentAccessContext,
   ) {
     if ((!dto.userId && !dto.groupId) || (dto.userId && dto.groupId)) {
       throw new BadRequestException('Provide exactly one user or group');
@@ -569,6 +593,7 @@ export class PageController {
       dto.pageId,
       user,
       workspace.id,
+      agentAccess,
       async (page, trx) => {
         if (dto.userId) {
           await this.assertNormalPermissionUsers(
@@ -614,9 +639,13 @@ export class PageController {
     pageId: string,
     user: User,
     workspaceId: string,
+    agentAccess: AgentAccessContext | undefined,
     update: (page: Page, trx: KyselyTransaction) => Promise<void>,
   ): Promise<void> {
     const page = await this.findPageForPermissions(pageId, workspaceId);
+    if (agentAccess) {
+      await this.agentAccessService.assertPageInScope(agentAccess, page);
+    }
     await this.pageAccessService.validateCanEdit(page, user);
     await this.pageAccessService.assertPagePermissionsAvailable(page);
 
@@ -869,10 +898,12 @@ export class PageController {
 
   @HttpCode(HttpStatus.OK)
   @Post('delete')
+  @AgentCallable(AgentCapability.PAGE_DELETE)
   async delete(
     @Body() deletePageDto: DeletePageDto,
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
+    @AgentAccess() agentAccess?: AgentAccessContext,
   ) {
     const page = await this.pageRepo.findById(deletePageDto.pageId, {
       workspaceId: workspace.id,
@@ -880,6 +911,10 @@ export class PageController {
 
     if (!page) {
       throw new NotFoundException('Page not found');
+    }
+
+    if (agentAccess) {
+      await this.agentAccessService.assertPageInScope(agentAccess, page);
     }
 
     const ability = await this.spaceAbility.createForUser(user, page.spaceId);
@@ -976,12 +1011,20 @@ export class PageController {
 
   @HttpCode(HttpStatus.OK)
   @Post('recent')
+  @AgentCallable(AgentCapability.PAGE_READ)
   async getRecentPages(
     @Body() recentPageDto: RecentPageDto,
     @Body() pagination: PaginationOptions,
     @AuthUser() user: User,
+    @AgentAccess() agentAccess?: AgentAccessContext,
   ) {
     if (recentPageDto.spaceId) {
+      if (agentAccess) {
+        await this.agentAccessService.assertSpaceBound(
+          agentAccess,
+          recentPageDto.spaceId,
+        );
+      }
       const ability = await this.spaceAbility.createForUser(
         user,
         recentPageDto.spaceId,
@@ -998,7 +1041,14 @@ export class PageController {
       );
     }
 
-    return this.pageService.getRecentPages(user.id, pagination);
+    const allowedSpaceIds = agentAccess
+      ? await this.agentAccessService.getBoundSpaceIds(agentAccess)
+      : undefined;
+    return this.pageService.getRecentPages(
+      user.id,
+      pagination,
+      allowedSpaceIds,
+    );
   }
 
   @HttpCode(HttpStatus.OK)

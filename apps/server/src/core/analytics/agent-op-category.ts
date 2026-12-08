@@ -10,6 +10,7 @@ export const AGENT_OP_CATEGORIES = [
 export type AgentOpCategory = (typeof AGENT_OP_CATEGORIES)[number];
 
 const API_CATEGORIES: Record<string, AgentOpCategory> = {
+  'identity.read': 'read',
   'knowledge.query': 'query',
   'space.read': 'read',
   'space.binding.update': 'write',
@@ -17,6 +18,10 @@ const API_CATEGORIES: Record<string, AgentOpCategory> = {
   'page.tree.read': 'read',
   'page.create': 'write',
   'page.content.update': 'write',
+  'page.delete': 'delete',
+  'page.publish': 'write',
+  'page.permission.read': 'read',
+  'page.permission.manage': 'write',
   'attachment.upload': 'write',
 };
 

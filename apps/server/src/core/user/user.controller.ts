@@ -15,6 +15,8 @@ import { AuthWorkspace } from '../../common/decorators/auth-workspace.decorator'
 import { User, Workspace } from '@akasha/db/types/entity.types';
 import { WorkspaceRepo } from '@akasha/db/repos/workspace/workspace.repo';
 import { SpaceRepo } from '@akasha/db/repos/space/space.repo';
+import { AgentCallable } from '../../common/decorators/agent-callable.decorator';
+import { AgentCapability } from '../../common/auth/agent-capability';
 import { getApiKeyAccess } from '../../common/auth/api-key-access';
 import { UserRole } from '../../common/helpers/types/permission';
 import { AuthCredentials } from '../../common/decorators/auth-credentials.decorator';
@@ -63,6 +65,7 @@ export class UserController {
 
   @HttpCode(HttpStatus.OK)
   @Post('me')
+  @AgentCallable(AgentCapability.IDENTITY_READ)
   async getUserInfo(
     @AuthUser() authUser: User,
     @AuthWorkspace() workspace: Workspace,

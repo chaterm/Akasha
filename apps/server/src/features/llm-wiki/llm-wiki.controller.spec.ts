@@ -32,6 +32,8 @@ import { withApiKeyAccess } from '../../common/auth/api-key-access';
 import { ApiKeyType } from '../../common/auth/api-key-type';
 import { KnowledgeQueryType } from './dto/query-knowledge.dto';
 import { EnvironmentService } from '../../integrations/environment/environment.service';
+import { AGENT_CAPABILITY } from '../../common/decorators/agent-callable.decorator';
+import { AgentCapability } from '../../common/auth/agent-capability';
 
 describe('LlmWikiController', () => {
   it('rejects queries when workspace AI knowledge chat is disabled', async () => {
@@ -1134,6 +1136,91 @@ describe('LlmWikiController', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(getPageCompileStatus).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['getPageCompileStatus', AgentCapability.PAGE_READ],
+    ['setPageIndexMode', AgentCapability.PAGE_PUBLISH],
+    ['publishPageKnowledge', AgentCapability.PAGE_PUBLISH],
+  ])('%s declares its Agent capability', (handler, capability) => {
+    expect(
+      Reflect.getMetadata(
+        AGENT_CAPABILITY,
+        (LlmWikiController.prototype as any)[handler],
+      ),
+    ).toBe(capability);
+  });
+
+  it.each([
+    [
+      'compile-status',
+      (controller: LlmWikiController, pageId: string) =>
+        controller.getPageCompileStatus(
+          pageId,
+          workspace(),
+          user(),
+          agentAccess(),
+        ),
+    ],
+    [
+      'index-mode',
+      (controller: LlmWikiController, pageId: string) =>
+        controller.setPageIndexMode(
+          pageId,
+          { indexMode: 'inherit' } as never,
+          user(),
+          workspace(),
+          agentAccess(),
+        ),
+    ],
+    [
+      'publish',
+      (controller: LlmWikiController, pageId: string) =>
+        controller.publishPageKnowledge(
+          pageId,
+          user(),
+          workspace(),
+          {},
+          agentAccess(),
+        ),
+    ],
+  ])(
+    '%s rejects pages outside the Agent key spaces before user checks',
+    async (_, call) => {
+      const page = {
+        id: '11111111-1111-4111-8111-111111111111',
+        workspaceId: 'workspace-1',
+        spaceId: 'space-2',
+        deletedAt: null,
+      };
+      const assertPageInScope = jest
+        .fn()
+        .mockRejectedValue(new ForbiddenException());
+      const validateCanView = jest.fn();
+      const validateCanEdit = jest.fn();
+      const requestImmediatePagePublish = jest.fn();
+      const controller = createController({
+        pageRepo: { findById: jest.fn().mockResolvedValue(page) },
+        pageAccessService: { validateCanView, validateCanEdit },
+        agentAccessService: { assertPageInScope },
+        spaceCompilation: { requestImmediatePagePublish },
+        pageIndexSettingsRepo: {
+          resolveMode: jest.fn().mockResolvedValue(null),
+          setMode: jest.fn(),
+        },
+      });
+
+      await expect(call(controller, page.id)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+      expect(assertPageInScope).toHaveBeenCalledWith(
+        expect.objectContaining({ apiKeyId: 'public-1' }),
+        page,
+      );
+      expect(validateCanView).not.toHaveBeenCalled();
+      expect(validateCanEdit).not.toHaveBeenCalled();
+      expect(requestImmediatePagePublish).not.toHaveBeenCalled();
+    },
+  );
 
   it('rejects immediate publish while the page cooldown is active', async () => {
     const cacheManager = {

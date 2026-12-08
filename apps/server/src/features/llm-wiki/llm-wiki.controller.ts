@@ -276,17 +276,31 @@ export class LlmWikiController {
 
   @HttpCode(HttpStatus.OK)
   @Get('pages/:pageId/compile-status')
+  @AgentCallable(AgentCapability.PAGE_READ)
   async getPageCompileStatus(
     @Param('pageId', ParseUUIDPipe) pageId: string,
     @AuthWorkspace() workspace: Workspace,
     @AuthUser() user: User,
+    @AgentAccess() agentAccess?: AgentAccessContext,
   ) {
     const page = await this.pageRepo.findById(pageId);
     if (!page || page.workspaceId !== workspace.id || page.deletedAt !== null) {
       throw new NotFoundException('Page not found');
     }
+    await this.assertAgentPageScope(agentAccess, page);
     await this.pageAccessService.validateCanView(page, user);
     return this.buildPageCompileStatus(page);
+  }
+
+  private async assertAgentPageScope(
+    agentAccess: AgentAccessContext | undefined,
+    page: { workspaceId: string; spaceId: string },
+  ): Promise<void> {
+    if (!agentAccess) return;
+    if (!this.agentAccessService) {
+      throw new ForbiddenException('Agent page authorization unavailable');
+    }
+    await this.agentAccessService.assertPageInScope(agentAccess, page);
   }
 
   private async buildPageCompileStatus(page: {
@@ -321,11 +335,13 @@ export class LlmWikiController {
 
   @HttpCode(HttpStatus.OK)
   @Post('pages/:pageId/index-mode')
+  @AgentCallable(AgentCapability.PAGE_PUBLISH)
   async setPageIndexMode(
     @Param('pageId', ParseUUIDPipe) pageId: string,
     @Body() dto: PageIndexModeDto,
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
+    @AgentAccess() agentAccess?: AgentAccessContext,
   ) {
     if (!this.chatService.isEnabledForWorkspace(workspace)) {
       throw new ForbiddenException(
@@ -343,6 +359,7 @@ export class LlmWikiController {
     if (!page || page.workspaceId !== workspace.id || page.deletedAt !== null) {
       throw new NotFoundException('Page not found');
     }
+    await this.assertAgentPageScope(agentAccess, page);
 
     await this.pageAccessService.validateCanEdit(page, user);
 
@@ -367,11 +384,13 @@ export class LlmWikiController {
 
   @HttpCode(HttpStatus.OK)
   @Post('pages/:pageId/publish')
+  @AgentCallable(AgentCapability.PAGE_PUBLISH)
   async publishPageKnowledge(
     @Param('pageId', ParseUUIDPipe) pageId: string,
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
     @Body() dto: PagePublishDto = {},
+    @AgentAccess() agentAccess?: AgentAccessContext,
   ) {
     if (!this.chatService.isEnabledForWorkspace(workspace)) {
       throw new ForbiddenException(
@@ -386,6 +405,7 @@ export class LlmWikiController {
     if (!page || page.workspaceId !== workspace.id || page.deletedAt !== null) {
       throw new NotFoundException('Page not found');
     }
+    await this.assertAgentPageScope(agentAccess, page);
 
     await this.pageAccessService.validateCanEdit(page, user);
 
