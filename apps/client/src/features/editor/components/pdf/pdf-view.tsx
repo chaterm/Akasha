@@ -15,6 +15,19 @@ import {
   IconTrash,
 } from "@tabler/icons-react";
 
+export function getPdfDisplayName(
+  name: string | null | undefined,
+  src: string | null | undefined,
+): string {
+  if (name) return name;
+  const segment = src?.split(/[?#]/, 1)[0].split("/").pop() ?? "";
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 export default function PdfView(props: NodeViewProps) {
   const { t } = useTranslation();
   const { editor, node, getPos, selected, updateAttributes } = props;
@@ -55,7 +68,10 @@ export default function PdfView(props: NodeViewProps) {
           type: "attachment",
           attrs: {
             url: currentNode.attrs.src,
-            name: currentNode.attrs.name,
+            name: getPdfDisplayName(
+              currentNode.attrs.name,
+              currentNode.attrs.src,
+            ),
             attachmentId: currentNode.attrs.attachmentId,
             size: currentNode.attrs.size,
             mime: "application/pdf",
@@ -123,7 +139,8 @@ export default function PdfView(props: NodeViewProps) {
   }
 
   if (!editor.isEditable) {
-    const { name, size } = node.attrs;
+    const { size } = node.attrs;
+    const name = getPdfDisplayName(node.attrs.name, src);
     return (
       <NodeViewWrapper>
         <Paper withBorder p="4px">

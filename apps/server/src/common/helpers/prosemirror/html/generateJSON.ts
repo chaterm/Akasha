@@ -2,6 +2,7 @@ import type { Extensions } from '@tiptap/core';
 import { getSchema } from '@tiptap/core';
 import { type ParseOptions, DOMParser as PMDOMParser } from '@tiptap/pm/model';
 import { Window } from 'happy-dom';
+import { installFastSelectorMatches } from './fast-selector-matches';
 
 export function generateJSON(
   html: string,
@@ -28,6 +29,8 @@ export function generateJSON(
     if (!doc) {
       throw new Error('Failed to parse HTML string');
     }
+
+    installFastSelectorMatches(doc.body);
 
     result = PMDOMParser.fromSchema(schema)
       .parse(doc.body as unknown as Node, options)
