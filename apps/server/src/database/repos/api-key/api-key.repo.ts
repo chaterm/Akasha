@@ -194,18 +194,18 @@ export class ApiKeyRepo {
       .where('workspaceId', '=', workspaceId)
       .where('id', 'in', spaceIds)
       .where('deletedAt', 'is', null)
-      .where('personalOwnerId', 'is', null)
       .execute();
     return rows.map((row) => row.id);
   }
 
-  async findBindableSpaces(workspaceId: string) {
+  async findBindableSpaces(workspaceId: string, includePersonal = false) {
     return this.db
       .selectFrom('spaces')
       .select(['id', 'name'])
       .where('workspaceId', '=', workspaceId)
       .where('deletedAt', 'is', null)
-      .where('personalOwnerId', 'is', null)
+      .$if(includePersonal, (qb) => qb.select('personalOwnerId'))
+      .$if(!includePersonal, (qb) => qb.where('personalOwnerId', 'is', null))
       .orderBy('name', 'asc')
       .execute();
   }
@@ -250,7 +250,6 @@ export class ApiKeyRepo {
       .where('aks.apiKeyId', '=', apiKeyId)
       .where('s.workspaceId', '=', workspaceId)
       .where('s.deletedAt', 'is', null)
-      .where('s.personalOwnerId', 'is', null)
       .orderBy('s.name', 'asc')
       .execute();
   }
