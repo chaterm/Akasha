@@ -438,6 +438,10 @@ export class ImportAttachmentService {
 
       const { attachmentId, apiFilePath, abs } = processFile(relPath);
       const ext = path.extname(relPath).toLowerCase();
+      const attachmentName =
+        $a.attr('data-linked-resource-default-alias') ||
+        attachmentNameByRelPath.get(relPath) ||
+        path.basename(abs);
 
       const audioExtensions = new Set([
         '.mp3',
@@ -453,6 +457,7 @@ export class ImportAttachmentService {
         const $pdf = $('<div>')
           .attr('data-type', 'pdf')
           .attr('src', apiFilePath)
+          .attr('data-name', attachmentName)
           .attr('data-attachment-id', attachmentId)
           .attr('width', '800')
           .attr('height', '600');
@@ -473,10 +478,6 @@ export class ImportAttachmentService {
         $a.replaceWith($audio);
         unwrapFromParagraph($, $audio);
       } else {
-        const confAliasName = $a.attr('data-linked-resource-default-alias');
-        let attachmentName = path.basename(abs);
-        if (confAliasName) attachmentName = confAliasName;
-
         const $div = $('<div>')
           .attr('data-type', 'attachment')
           .attr('data-attachment-url', apiFilePath)
