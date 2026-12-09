@@ -9,8 +9,9 @@ import { StorageService } from '../../storage/storage.service';
 import { ModuleRef } from '@nestjs/core';
 import { InjectKysely } from 'nestjs-kysely';
 import { KyselyDB } from '@akasha/db/types/kysely.types';
+import { FILE_TASK_WORKER_OPTIONS } from './file-task-worker-options';
 
-@Processor(QueueName.FILE_TASK_QUEUE)
+@Processor(QueueName.FILE_TASK_QUEUE, FILE_TASK_WORKER_OPTIONS)
 export class FileTaskProcessor
   extends ContextualWorkerHost
   implements OnModuleDestroy

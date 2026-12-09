@@ -20,7 +20,10 @@ import {
 } from '../../integrations/import/services/import-attachment.service';
 import { PageService } from '../../core/page/services/page.service';
 import { BacklinkRepo } from '@akasha/db/repos/backlink/backlink.repo';
-import { buildAttachmentCandidates } from '../../integrations/import/utils/import.utils';
+import {
+  buildAttachmentCandidates,
+  logSlowImportPage,
+} from '../../integrations/import/utils/import.utils';
 import { formatImportHtml } from '../../integrations/import/utils/import-formatter';
 import { EventName } from '../../common/events/event.contants';
 import {
@@ -155,6 +158,7 @@ export class ConfluenceImportService {
     try {
       await executeTx(this.db, async (trx) => {
         for (const page of orderedPages) {
+          const startedAt = Date.now();
           const absPath = path.join(extractDir, page.filePath);
 
           let rawHtml = '';
@@ -242,6 +246,12 @@ export class ConfluenceImportService {
           };
 
           await trx.insertInto('pages').values(insertablePage).execute();
+          logSlowImportPage({
+            fileTaskId: fileTask.id,
+            filePath: page.filePath,
+            sourceBytes: Buffer.byteLength(rawHtml),
+            startedAt,
+          });
           validPageIds.add(page.id);
           pageMappings.push({
             confluencePageId: page.confluencePageId,
@@ -869,6 +879,7 @@ export class ConfluenceImportService {
       let prev: string | null = null;
 
       for (let i = 0; i < htmlFiles.length; i++) {
+        const startedAt = Date.now();
         const filePath = htmlFiles[i];
         const absPath = path.join(extractDir, filePath);
         const rawHtml = await fs.readFile(absPath, 'utf-8');
@@ -940,6 +951,12 @@ export class ConfluenceImportService {
         };
 
         await trx.insertInto('pages').values(insertablePage).execute();
+        logSlowImportPage({
+          fileTaskId: fileTask.id,
+          filePath,
+          sourceBytes: Buffer.byteLength(rawHtml),
+          startedAt,
+        });
         validPageIds.add(pageId);
         const confluencePageId = parseConfluencePageId(filePath);
         if (confluencePageId) {
