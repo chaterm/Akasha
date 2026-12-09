@@ -26,6 +26,7 @@ import {
   collectMarkdownAndHtmlFiles,
   encodeFilePath,
   extractNotionPartialId,
+  logSlowImportPage,
   readDocmostMetadata,
   stripNotionID,
 } from '../utils/import.utils';
@@ -450,12 +451,15 @@ export class FileImportTaskService {
           const levelPages = pagesByLevel.get(level)!;
 
           for (const [filePath, page] of levelPages) {
+            const startedAt = Date.now();
             const absPath = path.join(extractDir, filePath);
             let content = '';
+            let sourceBytes = 0;
 
             try {
               await fs.access(absPath);
               content = await fs.readFile(absPath, 'utf-8');
+              sourceBytes = Buffer.byteLength(content);
 
               if (page.fileExtension.toLowerCase() === '.md') {
                 content = await markdownToHtml(content);
@@ -512,6 +516,12 @@ export class FileImportTaskService {
             };
 
             await trx.insertInto('pages').values(insertablePage).execute();
+            logSlowImportPage({
+              fileTaskId: fileTask.id,
+              filePath: page.filePath,
+              sourceBytes,
+              startedAt,
+            });
 
             validPageIds.add(insertablePage.id);
             pageTitles.set(insertablePage.id, insertablePage.title);

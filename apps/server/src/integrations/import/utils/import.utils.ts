@@ -5,6 +5,27 @@ import { ExportMetadata } from '../../../common/helpers/types/export-metadata.ty
 
 const logger = new Logger('ImportUtils');
 
+export const SLOW_IMPORT_PAGE_MS = 5_000;
+
+export function logSlowImportPage(input: {
+  fileTaskId: string;
+  filePath: string;
+  sourceBytes: number;
+  startedAt: number;
+}): void {
+  const durationMs = Date.now() - input.startedAt;
+  if (durationMs < SLOW_IMPORT_PAGE_MS) return;
+  logger.warn(
+    {
+      fileTaskId: input.fileTaskId,
+      filePath: input.filePath,
+      sourceBytes: input.sourceBytes,
+      durationMs,
+    },
+    'Slow import page',
+  );
+}
+
 export async function buildAttachmentCandidates(
   extractDir: string,
 ): Promise<Map<string, string>> {
