@@ -11,6 +11,9 @@ import {
   UserRole,
 } from '../../common/helpers/types/permission';
 import { PageAccessService } from './page-access/page-access.service';
+import { AgentAccessService } from './page-access/agent-access.service';
+import { AGENT_CAPABILITY } from '../../common/decorators/agent-callable.decorator';
+import { AgentCapability } from '../../common/auth/agent-capability';
 import { PageController } from './page.controller';
 
 describe('PageController', () => {
@@ -299,6 +302,7 @@ describe('PageController page permissions', () => {
       db as never,
       {} as never,
       {} as never,
+      new AgentAccessService({} as never, pageAccessService),
     );
 
     return { controller, pageRepo, pagePermissionRepo, spaceRepo };
@@ -414,6 +418,124 @@ describe('PageController page permissions', () => {
     },
   );
 
+  const agentAccess = (spaceIds: string[]) =>
+    ({ apiKeyId: 'agent-key-1', workspace, spaceIds }) as never;
+
+  const agentEndpoints: Array<
+    [
+      string,
+      AgentCapability,
+      (controller: PageController, access: never) => Promise<unknown>,
+    ]
+  > = [
+    [
+      'getPagePermissionInfo',
+      AgentCapability.PAGE_PERMISSION_READ,
+      (controller, access) =>
+        controller.getPagePermissionInfo(dto, owner, workspace, access),
+    ],
+    [
+      'restrictPage',
+      AgentCapability.PAGE_PERMISSION_MANAGE,
+      (controller, access) =>
+        controller.restrictPage(dto, owner, workspace, access),
+    ],
+    [
+      'removePageRestriction',
+      AgentCapability.PAGE_PERMISSION_MANAGE,
+      (controller, access) =>
+        controller.removePageRestriction(dto, owner, workspace, access),
+    ],
+    [
+      'addPagePermission',
+      AgentCapability.PAGE_PERMISSION_MANAGE,
+      (controller, access) =>
+        controller.addPagePermission(
+          { ...dto, role, groupIds: [groupId] },
+          owner,
+          workspace,
+          access,
+        ),
+    ],
+    [
+      'removePagePermission',
+      AgentCapability.PAGE_PERMISSION_MANAGE,
+      (controller, access) =>
+        controller.removePagePermission(
+          { ...dto, groupIds: [groupId] },
+          owner,
+          workspace,
+          access,
+        ),
+    ],
+    [
+      'updatePagePermissionRole',
+      AgentCapability.PAGE_PERMISSION_MANAGE,
+      (controller, access) =>
+        controller.updatePagePermissionRole(
+          { ...dto, role, groupId },
+          owner,
+          workspace,
+          access,
+        ),
+    ],
+  ];
+
+  it.each(agentEndpoints)(
+    '%s declares its Agent capability',
+    (handler, capability) => {
+      expect(
+        Reflect.getMetadata(
+          AGENT_CAPABILITY,
+          (PageController.prototype as any)[handler],
+        ),
+      ).toBe(capability);
+    },
+  );
+
+  it.each(agentEndpoints)(
+    '%s rejects pages outside the Agent key spaces',
+    async (_, __, call) => {
+      const { controller, pageRepo, spaceRepo, pagePermissionRepo } =
+        createSubject(publicSpace);
+      pageRepo.findById.mockResolvedValue(page);
+
+      await expect(
+        call(controller, agentAccess(['other-space'])),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(spaceRepo.findById).not.toHaveBeenCalled();
+      expect(pagePermissionRepo.findPageAccessByPageId).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(agentEndpoints)(
+    '%s still applies user permissions inside the Agent key spaces',
+    async (_, __, call) => {
+      const { controller, pageRepo, pagePermissionRepo } =
+        createSubject(privateSpace);
+      pageRepo.findById.mockResolvedValue(page);
+
+      await expect(
+        call(controller, agentAccess([page.spaceId])),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(pagePermissionRepo.findPageAccessByPageId).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(agentEndpoints)(
+    '%s works for pages inside the Agent key spaces',
+    async (_, __, call) => {
+      const { controller, pageRepo, spaceRepo } = createSubject(publicSpace);
+      pageRepo.findById.mockResolvedValue(page);
+
+      await call(controller, agentAccess([page.spaceId]));
+      expect(spaceRepo.findById).toHaveBeenCalledWith(
+        page.spaceId,
+        workspace.id,
+      );
+    },
+  );
+
   it('does not change permissions if the page moves before the write', async () => {
     const { controller, pageRepo, pagePermissionRepo } =
       createSubject(publicSpace);
@@ -431,5 +553,129 @@ describe('PageController page permissions', () => {
       trx: expect.anything(),
     });
     expect(pagePermissionRepo.deletePageAccess).not.toHaveBeenCalled();
+  });
+});
+
+describe('PageController Agent space scope', () => {
+  const workspace = { id: 'workspace-1' } as Workspace;
+  const user = { id: 'user-1', workspaceId: workspace.id } as User;
+  const agentAccess = { apiKeyId: 'agent-key-1', workspace, spaceIds: ['space-1'] } as never;
+
+  function createSubject() {
+    const pageService = {
+      removePage: jest.fn(),
+      forceDelete: jest.fn(),
+      getRecentPages: jest.fn().mockResolvedValue({ items: [] }),
+      getRecentSpacePages: jest.fn().mockResolvedValue({ items: [] }),
+    };
+    const pageRepo = { findById: jest.fn() };
+    const spaceAbility = {
+      createForUser: jest.fn().mockResolvedValue({
+        cannot: jest.fn().mockReturnValue(false),
+      }),
+    };
+    const pageAccessService = { validateCanEdit: jest.fn() };
+    const controller = new PageController(
+      pageService as never,
+      pageRepo as never,
+      {} as never,
+      {} as never,
+      spaceAbility as never,
+      pageAccessService as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { log: jest.fn() } as never,
+      {} as never,
+      new AgentAccessService({} as never, pageAccessService as never),
+    );
+    return { controller, pageService, pageRepo, spaceAbility };
+  }
+
+  it.each([
+    ['delete', AgentCapability.PAGE_DELETE],
+    ['getRecentPages', AgentCapability.PAGE_READ],
+  ])('%s declares its Agent capability', (handler, capability) => {
+    expect(
+      Reflect.getMetadata(
+        AGENT_CAPABILITY,
+        (PageController.prototype as any)[handler],
+      ),
+    ).toBe(capability);
+  });
+
+  it('rejects deleting a page outside the Agent key spaces', async () => {
+    const { controller, pageService, pageRepo, spaceAbility } = createSubject();
+    pageRepo.findById.mockResolvedValue({
+      id: 'page-1',
+      spaceId: 'space-2',
+      workspaceId: workspace.id,
+    });
+
+    await expect(
+      controller.delete({ pageId: 'page-1' } as any, user, workspace, agentAccess),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(spaceAbility.createForUser).not.toHaveBeenCalled();
+    expect(pageService.removePage).not.toHaveBeenCalled();
+  });
+
+  it('deletes a page inside the Agent key spaces after user checks', async () => {
+    const { controller, pageService, pageRepo } = createSubject();
+    pageRepo.findById.mockResolvedValue({
+      id: 'page-1',
+      spaceId: 'space-1',
+      workspaceId: workspace.id,
+    });
+
+    await controller.delete({ pageId: 'page-1' } as any, user, workspace, agentAccess);
+    expect(pageService.removePage).toHaveBeenCalledWith('page-1', user.id, workspace.id);
+  });
+
+  it('limits recent pages to the Agent key spaces when no space is given', async () => {
+    const { controller, pageService } = createSubject();
+    const pagination = new PaginationOptions();
+
+    await controller.getRecentPages({} as any, pagination, user, agentAccess);
+    expect(pageService.getRecentPages).toHaveBeenCalledWith(user.id, pagination, ['space-1']);
+  });
+
+  it('rejects recent pages for a space outside the Agent key spaces', async () => {
+    const { controller, pageService } = createSubject();
+
+    await expect(
+      controller.getRecentPages(
+        { spaceId: 'space-2' } as any,
+        new PaginationOptions(),
+        user,
+        agentAccess,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(pageService.getRecentSpacePages).not.toHaveBeenCalled();
+  });
+
+  it('keeps recent pages unscoped without an Agent key', async () => {
+    const { controller, pageService } = createSubject();
+    const pagination = new PaginationOptions();
+
+    await controller.getRecentPages({} as any, pagination, user);
+    expect(pageService.getRecentPages).toHaveBeenCalledWith(user.id, pagination, undefined);
+  });
+
+  it('rejects search without spaceId instead of falling back to the personal space', async () => {
+    const { controller, spaceAbility } = createSubject();
+    const apiUser = withApiKeyAccess(user, {
+      apiKeyId: 'key-1',
+      personalSpaceId: 'personal-1',
+    });
+
+    await expect(
+      controller.searchPersonalPages(
+        { query: 'q', limit: 5 } as any,
+        apiUser,
+        workspace,
+        agentAccess,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(spaceAbility.createForUser).not.toHaveBeenCalled();
   });
 });

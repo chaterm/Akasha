@@ -8,7 +8,10 @@ import {
   UpdatablePage,
 } from '@akasha/db/types/entity.types';
 import { PaginationOptions } from '@akasha/db/pagination/pagination-options';
-import { executeWithCursorPagination } from '@akasha/db/pagination/cursor-pagination';
+import {
+  emptyCursorPaginationResult,
+  executeWithCursorPagination,
+} from '@akasha/db/pagination/cursor-pagination';
 import { validate as isValidUUID } from 'uuid';
 import { ExpressionBuilder, sql, UpdateResult } from 'kysely';
 import { DB } from '@akasha/db/types/db';
@@ -574,13 +577,24 @@ export class PageRepo {
     });
   }
 
-  async getRecentPages(userId: string, pagination: PaginationOptions) {
-    const query = this.db
+  async getRecentPages(
+    userId: string,
+    pagination: PaginationOptions,
+    allowedSpaceIds?: string[],
+  ) {
+    if (allowedSpaceIds?.length === 0) {
+      return emptyCursorPaginationResult<Page>(pagination.limit);
+    }
+    let query = this.db
       .selectFrom('pages')
       .select(this.baseFields)
       .select((eb) => this.withSpace(eb))
       .where('spaceId', 'in', this.spaceMemberRepo.getUserSpaceIdsQuery(userId))
       .where('deletedAt', 'is', null);
+
+    if (allowedSpaceIds) {
+      query = query.where('spaceId', 'in', allowedSpaceIds);
+    }
 
     return executeWithCursorPagination(query, {
       perPage: pagination.limit,

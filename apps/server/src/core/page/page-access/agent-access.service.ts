@@ -28,15 +28,25 @@ export class AgentAccessService {
     }
   }
 
+  async assertPageInScope(
+    context: AgentAccessContext,
+    page: Pick<Page, 'workspaceId' | 'spaceId'>,
+  ): Promise<void> {
+    if (page.workspaceId !== context.workspace.id) {
+      throw new ForbiddenException();
+    }
+    await this.assertSpaceBound(context, page.spaceId);
+  }
+
   async assertPageReadable(
     context: AgentAccessContext,
     page: Page,
     user: User,
   ): Promise<{ canEdit: boolean; hasRestriction: boolean }> {
-    if (page.workspaceId !== context.workspace.id || page.deletedAt) {
+    if (page.deletedAt) {
       throw new ForbiddenException();
     }
-    await this.assertSpaceBound(context, page.spaceId);
+    await this.assertPageInScope(context, page);
 
     return this.pageAccessService.validateCanViewWithPermissions(page, user);
   }
@@ -46,10 +56,10 @@ export class AgentAccessService {
     page: Page,
     user: User,
   ): Promise<{ hasRestriction: boolean }> {
-    if (page.workspaceId !== context.workspace.id || page.deletedAt) {
+    if (page.deletedAt) {
       throw new ForbiddenException();
     }
-    await this.assertSpaceBound(context, page.spaceId);
+    await this.assertPageInScope(context, page);
 
     return this.pageAccessService.validateCanEdit(page, user);
   }

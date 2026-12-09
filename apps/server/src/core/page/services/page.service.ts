@@ -990,8 +990,13 @@ export class PageService {
   async getRecentPages(
     userId: string,
     pagination: PaginationOptions,
+    allowedSpaceIds?: string[],
   ): Promise<CursorPaginationResult<Page>> {
-    const result = await this.pageRepo.getRecentPages(userId, pagination);
+    const result = await this.pageRepo.getRecentPages(
+      userId,
+      pagination,
+      allowedSpaceIds,
+    );
 
     if (result.items.length > 0) {
       const pageIds = result.items.map((p) => p.id);

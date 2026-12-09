@@ -87,12 +87,21 @@ SSO 令牌有两种验证路径：普通用户令牌，以及带 `x-iself-agent:
 
 | 接口 | 声明的能力 |
 | --- | --- |
+| `POST /api/users/me` | `identity.read` |
 | `POST /api/pages/info` | `page.read` |
 | `POST /api/pages/search` | `page.read` |
+| `POST /api/pages/recent` | `page.read` |
+| `POST /api/pages/export` | `page.read` |
 | `POST /api/pages/sidebar-pages` | `page.tree.read` |
 | `POST /api/pages/create` | `page.create` |
 | `POST /api/pages/update` | `page.content.update` |
+| `POST /api/pages/delete` | `page.delete` |
+| `POST /api/pages/permission-info` | `page.permission.read` |
+| `POST /api/pages/restrict`、`remove-restriction`、`add-permission`、`update-permission`、`remove-permission` | `page.permission.manage` |
 | `POST /api/files/upload` | `attachment.upload` |
+| `GET /api/llm-wiki/pages/{id}/compile-status` | `page.read` |
+| `POST /api/llm-wiki/pages/{id}/index-mode` | `page.publish` |
+| `POST /api/llm-wiki/pages/{id}/publish` | `page.publish` |
 | `POST /api/spaces/` | `space.read` |
 | `POST /api/spaces/info` | `space.read` |
 | `POST /api/llm-wiki/query` | `knowledge.query`（仅 robot 模式） |
@@ -116,9 +125,9 @@ SSO 令牌有两种验证路径：普通用户令牌，以及带 `x-iself-agent:
 
 **MCP（`/mcp`）不接受 Agent 密钥**，连接时即返回 401。MCP 只支持个人密钥和 SSO 令牌。
 
-白名单之外的接口（含 `pages/delete`、`pages/restore`、`pages/move-to-space`、`pages/move`、`pages/duplicate`、页面权限管理、评论等）带 Agent 密钥一律 403。
+白名单之外的接口（含 `pages/restore`、`pages/move-to-space`、`pages/move`、`pages/duplicate`、`pages/permissions`、评论等）带 Agent 密钥一律 403。
 
-> 带 Agent 密钥是**整个请求**降到白名单内，不是「只有 Agent 相关逻辑受限」。同一个人用个人密钥能调 `pages/delete`，加上 Agent 密钥后同一请求会 403。客户端若把密钥固定配在所有请求上，会连本人原有的能力一起失去；要混用必须按接口决定是否发送该头。
+> 带 Agent 密钥是**整个请求**降到白名单内，不是「只有 Agent 相关逻辑受限」。同一个人用个人密钥能调 `pages/move`，加上 Agent 密钥后同一请求会 403。客户端若把密钥固定配在所有请求上，会连本人原有的能力一起失去；要混用必须按接口决定是否发送该头。
 
 > 守卫只检查声明是否存在，不校验能力名与接口实际行为是否一致。能力名只进使用统计的 `op` 字段。
 
@@ -154,9 +163,10 @@ SSO 令牌有两种验证路径：普通用户令牌，以及带 `x-iself-agent:
 
 这两个接口不再预检「请求的空间是否都在密钥范围内」——范围外但本人能读的空间照常可用，两者都不满足的空间检索为空。
 
-- 只有非个人空间可被绑定，个人空间永不可绑
-- 绑定由该空间的管理员（或工作区所有者）通过 `POST /api/iself/space-api-key/update` 修改，发起人必须是每个目标空间的管理员
-- 列表类接口按该范围过滤
+- 共享空间和个人空间都可绑定；个人空间在绑定上下文中单独列为 `manageablePrivateSpaces`，绑定后同样进入密钥的空间范围
+- 绑定通过 `POST /api/iself/space-api-key/update` 修改，发起人必须是每个目标空间的管理员；工作区所有者或管理员（OWNER/ADMIN）对所有空间都有管理权，包括个人空间
+- 列表类接口按该范围过滤。`pages/recent` 不带 `spaceId` 时只返回绑定空间内的页面，带了范围外的 `spaceId` 返回 403。`pages/search` 必须带 `spaceId`，不带时直接返回 403，不回退到个人空间
+- 只带 `pageId` 的接口先查出页面所属空间再判定，范围外返回 403，之后照常走本人的页面权限校验
 
 不带 Agent 密钥的请求没有空间范围概念，直接使用本人的空间关系。
 
