@@ -11,6 +11,9 @@ import {
   SpaceCaslSubject,
 } from '../../casl/interfaces/space-ability.type';
 import { SpaceRepo } from '@akasha/db/repos/space/space.repo';
+import { UserRepo } from '@akasha/db/repos/user/user.repo';
+import { UserType } from '../../../common/auth/user-type';
+import { isUserDisabled } from '../../../common/helpers/utils';
 import { UserRole } from '../../../common/helpers/types/permission';
 
 @Injectable()
@@ -19,6 +22,7 @@ export class PageAccessService {
     private readonly pagePermissionRepo: PagePermissionRepo,
     private readonly spaceAbility: SpaceAbilityFactory,
     private readonly spaceRepo: SpaceRepo,
+    private readonly userRepo: UserRepo,
   ) {}
 
   async assertPagePermissionsAvailable(page: Page): Promise<void> {
@@ -91,6 +95,46 @@ export class PageAccessService {
     user: User,
   ): Promise<{ canEdit: boolean; hasRestriction: boolean }> {
     return this.validateCanViewWithPermissions(page, user);
+  }
+
+  async checkUserViewAccess(page: Page, userId: string) {
+    const user = await this.userRepo.findById(userId, page.workspaceId);
+    if (!user || user.deletedAt || user.userType !== UserType.NORMAL) {
+      throw new NotFoundException('User not found');
+    }
+    if (isUserDisabled(user)) {
+      return { canAccess: false, reason: 'user_disabled' } as const;
+    }
+    if (user.role === UserRole.OWNER) {
+      return { canAccess: true } as const;
+    }
+
+    const noSpaceAccess = {
+      canAccess: false,
+      reason: 'space_access_required',
+    } as const;
+    try {
+      const ability = await this.spaceAbility.createForUser(user, page.spaceId);
+      if (ability.cannot(SpaceCaslAction.Read, SpaceCaslSubject.Page)) {
+        return noSpaceAccess;
+      }
+    } catch (error) {
+      if (error instanceof NotFoundException) {
+        return noSpaceAccess;
+      }
+      throw error;
+    }
+
+    const restrictedPages =
+      await this.pagePermissionRepo.findPagesBlockingAccess(user.id, page.id);
+    if (restrictedPages.length > 0) {
+      return {
+        canAccess: false,
+        reason: 'page_restrictions',
+        restrictedPages,
+      } as const;
+    }
+    return { canAccess: true } as const;
   }
 
   async validateCanReadCitationSourceWithPermissions(

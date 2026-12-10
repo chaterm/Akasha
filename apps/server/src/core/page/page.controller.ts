@@ -21,6 +21,7 @@ import { MovePageDto, MovePageToSpaceDto } from './dto/move-page.dto';
 import {
   DeletePageDto,
   AddPagePermissionDto,
+  CheckPageAccessDto,
   PageHistoryIdDto,
   PageIdDto,
   PageInfoDto,
@@ -315,6 +316,18 @@ export class PageController {
         canManage: permissions.canEdit,
       },
     };
+  }
+
+  @HttpCode(HttpStatus.OK)
+  @Post('check-access')
+  async checkPageAccess(
+    @Body() dto: CheckPageAccessDto,
+    @AuthUser() user: User,
+  ) {
+    const page = await this.findPageForPermissions(dto.pageId, user.workspaceId);
+    await this.pageAccessService.validateCanEdit(page, user);
+    await this.pageAccessService.assertPagePermissionsAvailable(page);
+    return this.pageAccessService.checkUserViewAccess(page, dto.userId);
   }
 
   @HttpCode(HttpStatus.OK)

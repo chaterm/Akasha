@@ -18,6 +18,7 @@ import { usePageQuery } from "@/features/page/queries/page-query";
 import { usePageRestrictionInfoQuery } from "@/ee/page-permission/queries/page-permission-query";
 import { PagePermissionTab } from "@/ee/page-permission";
 import { PublishTab } from "./publish-tab";
+import { PageAccessCheckTab } from "./page-access-check-tab";
 import { useShareForPageQuery } from "@/features/share/queries/share-query";
 import { useHasFeature } from "@/ee/hooks/use-feature";
 import { Feature } from "@/ee/features";
@@ -53,10 +54,25 @@ export function PageShareModal({ readOnly }: PageShareModalProps) {
   const { data: share } = useShareForPageQuery(pageId);
   const isPubliclyShared = !!share;
 
-  const { data: restrictionInfo, isLoading: restrictionLoading } =
-    usePageRestrictionInfoQuery(
-      opened && hasPagePermissions && showAccessTab ? pageId : undefined,
-    );
+  const {
+    data: restrictionInfo,
+    isLoading: restrictionLoading,
+    isSuccess: restrictionLoaded,
+    fetchStatus: restrictionFetchStatus,
+  } = usePageRestrictionInfoQuery(
+    opened && hasPagePermissions && showAccessTab ? pageId : undefined,
+  );
+  const showAccessCheckTab =
+    showAccessTab &&
+    hasPagePermissions &&
+    restrictionLoaded &&
+    restrictionFetchStatus === "idle" &&
+    restrictionInfo?.userAccess.canEdit;
+  const visibleTab = !showAccessTab
+    ? "publish"
+    : activeTab === "check-access" && !showAccessCheckTab
+      ? "access"
+      : activeTab;
 
   return (
     <>
@@ -92,11 +108,7 @@ export function PageShareModal({ readOnly }: PageShareModalProps) {
         size={600}
         closeButtonProps={{ "aria-label": t("Close") }}
       >
-        <Tabs
-          value={showAccessTab ? activeTab : "publish"}
-          color="dark"
-          onChange={setActiveTab}
-        >
+        <Tabs value={visibleTab} color="dark" onChange={setActiveTab}>
           <Tabs.List mb="md">
             {showAccessTab && <Tabs.Tab value="access">{t("Access")}</Tabs.Tab>}
             <Tabs.Tab
@@ -109,6 +121,9 @@ export function PageShareModal({ readOnly }: PageShareModalProps) {
             >
               {t("Publish")}
             </Tabs.Tab>
+            {showAccessCheckTab && (
+              <Tabs.Tab value="check-access">{t("Permission check")}</Tabs.Tab>
+            )}
           </Tabs.List>
 
           {showAccessTab && (
@@ -149,6 +164,12 @@ export function PageShareModal({ readOnly }: PageShareModalProps) {
               spaceSharingDisabled={spaceSharingDisabled}
             />
           </Tabs.Panel>
+
+          {showAccessCheckTab && pageId && (
+            <Tabs.Panel value="check-access" keepMounted={false}>
+              <PageAccessCheckTab key={pageId} pageId={pageId} />
+            </Tabs.Panel>
+          )}
         </Tabs>
       </Modal>
     </>

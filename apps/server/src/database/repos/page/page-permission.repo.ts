@@ -388,28 +388,11 @@ export class PagePermissionRepo {
           canAccess: boolean | null;
           canEdit: boolean | null;
         }>`
-          WITH RECURSIVE ancestors AS (
-            SELECT id AS ancestor_id, parent_page_id, 0 AS depth
-            FROM pages
-            WHERE id = ${pageId}::uuid
-            UNION ALL
-            SELECT p.id, p.parent_page_id, a.depth + 1
-            FROM pages p
-            JOIN ancestors a ON a.parent_page_id = p.id
-          )
           SELECT
-            bool_and(pp.id IS NOT NULL) AS "canAccess",
+            bool_and(permission_id IS NOT NULL) AS "canAccess",
             -- nearest restricted ancestor's highest role wins (DESC: 'writer' > 'reader', NULLS LAST: no-permission after real roles)
-            (array_agg(pp.role ORDER BY a.depth ASC, pp.role DESC NULLS LAST))[1] = 'writer' AS "canEdit"
-          FROM ancestors a
-          JOIN page_access pa ON pa.page_id = a.ancestor_id
-          LEFT JOIN page_permissions pp ON pp.page_access_id = pa.id
-            AND (
-              pp.user_id = ${userId}::uuid
-              OR pp.group_id IN (
-                SELECT gu.group_id FROM group_users gu WHERE gu.user_id = ${userId}::uuid
-              )
-            )
+            (array_agg(role ORDER BY depth ASC, role DESC NULLS LAST))[1] = 'writer' AS "canEdit"
+          FROM (${this.restrictedPageGrants(userId, pageId)}) AS grants
         `.execute(this.db);
 
         const row = result.rows[0];
@@ -423,6 +406,41 @@ export class PagePermissionRepo {
         };
       },
     );
+  }
+
+  async findPagesBlockingAccess(userId: string, pageId: string) {
+    const { rows } = await sql<{ id: string; title: string | null; isAncestor: boolean }>`
+      SELECT p.id, p.title, (grants.depth > 0) AS "isAncestor"
+      FROM (${this.restrictedPageGrants(userId, pageId)}) AS grants
+      JOIN pages p ON p.id = grants.ancestor_id
+      WHERE grants.permission_id IS NULL
+      ORDER BY grants.depth DESC
+    `.execute(this.db);
+    return rows;
+  }
+
+  private restrictedPageGrants(userId: string, pageId: string) {
+    return sql`
+      WITH RECURSIVE ancestors AS (
+        SELECT id AS ancestor_id, parent_page_id, 0 AS depth
+        FROM pages
+        WHERE id = ${pageId}::uuid
+        UNION ALL
+        SELECT p.id, p.parent_page_id, a.depth + 1
+        FROM pages p
+        JOIN ancestors a ON a.parent_page_id = p.id
+      )
+      SELECT a.ancestor_id, a.depth, pp.id AS permission_id, pp.role
+      FROM ancestors a
+      JOIN page_access pa ON pa.page_id = a.ancestor_id
+      LEFT JOIN page_permissions pp ON pp.page_access_id = pa.id
+        AND (
+          pp.user_id = ${userId}::uuid
+          OR pp.group_id IN (
+            SELECT gu.group_id FROM group_users gu WHERE gu.user_id = ${userId}::uuid
+          )
+        )
+    `;
   }
 
   async getUserPageAccessLevel(

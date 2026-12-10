@@ -2,6 +2,7 @@ import { withApiKeyAccess } from '../../../common/auth/api-key-access';
 import { UserRole } from '../../../common/helpers/types/permission';
 import { PageAccessService } from './page-access.service';
 import { NotFoundException } from '@nestjs/common';
+import { UserType } from '../../../common/auth/user-type';
 
 describe('PageAccessService API key policy', () => {
   const page = {
@@ -17,6 +18,7 @@ describe('PageAccessService API key policy', () => {
   const createService = () => {
     const pagePermissionRepo = {
       hasRestrictedAncestor: jest.fn(),
+      findPagesBlockingAccess: jest.fn().mockResolvedValue([]),
       canUserEditPage: jest.fn().mockResolvedValue({
         hasAnyRestriction: true,
         canAccess: true,
@@ -30,16 +32,88 @@ describe('PageAccessService API key policy', () => {
       }),
     };
     const spaceRepo = { findById: jest.fn() };
+    const userRepo = {
+      findById: jest
+        .fn()
+        .mockResolvedValue({ ...apiUser, userType: UserType.NORMAL }),
+    };
     return {
       service: new PageAccessService(
         pagePermissionRepo as any,
         spaceAbility as any,
         spaceRepo as any,
+        userRepo as any,
       ),
       pagePermissionRepo,
       spaceAbility,
+      userRepo,
     };
   };
+
+  it('checks access as the selected workspace user and returns every blocking page', async () => {
+    const { service, pagePermissionRepo, userRepo } = createService();
+    const restrictedPages = [
+      { id: 'root', title: 'Root', isAncestor: true },
+      { id: page.id, title: 'Target', isAncestor: false },
+    ];
+    pagePermissionRepo.findPagesBlockingAccess.mockResolvedValue(
+      restrictedPages,
+    );
+
+    await expect(
+      service.checkUserViewAccess(page, apiUser.id),
+    ).resolves.toEqual({
+      canAccess: false,
+      reason: 'page_restrictions',
+      restrictedPages,
+    });
+    expect(userRepo.findById).toHaveBeenCalledWith(
+      apiUser.id,
+      page.workspaceId,
+    );
+    expect(pagePermissionRepo.findPagesBlockingAccess).toHaveBeenCalledWith(
+      apiUser.id,
+      page.id,
+    );
+  });
+
+  it('reports lack of space permissions before checking page restrictions', async () => {
+    const { service, spaceAbility, pagePermissionRepo } = createService();
+    spaceAbility.createForUser.mockRejectedValue(new NotFoundException());
+
+    await expect(
+      service.checkUserViewAccess(page, apiUser.id),
+    ).resolves.toEqual({
+      canAccess: false,
+      reason: 'space_access_required',
+    });
+    expect(pagePermissionRepo.findPagesBlockingAccess).not.toHaveBeenCalled();
+  });
+
+  it('allows workspace owners and reports deactivated accounts', async () => {
+    const { service, userRepo, spaceAbility } = createService();
+    const owner = {
+      ...apiUser,
+      userType: UserType.NORMAL,
+      role: UserRole.OWNER,
+    };
+    userRepo.findById.mockResolvedValueOnce(owner);
+    userRepo.findById.mockResolvedValueOnce({
+      ...owner,
+      deactivatedAt: new Date(),
+    });
+
+    await expect(
+      service.checkUserViewAccess(page, apiUser.id),
+    ).resolves.toEqual({ canAccess: true });
+    await expect(
+      service.checkUserViewAccess(page, apiUser.id),
+    ).resolves.toEqual({
+      canAccess: false,
+      reason: 'user_disabled',
+    });
+    expect(spaceAbility.createForUser).not.toHaveBeenCalled();
+  });
 
   it('allows editing a shared-space page when the API key owner has page-level writer access', async () => {
     const { service, pagePermissionRepo } = createService();
