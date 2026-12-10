@@ -14,6 +14,7 @@ import { PageAccessService } from './page-access/page-access.service';
 import { AgentAccessService } from './page-access/agent-access.service';
 import { AGENT_CAPABILITY } from '../../common/decorators/agent-callable.decorator';
 import { AgentCapability } from '../../common/auth/agent-capability';
+import { UserType } from '../../common/auth/user-type';
 import { PageController } from './page.controller';
 
 describe('PageController', () => {
@@ -267,6 +268,7 @@ describe('PageController page permissions', () => {
     const pageRepo = { findById: jest.fn() };
     const pagePermissionRepo = {
       hasRestrictedAncestor: jest.fn().mockResolvedValue(false),
+      canUserEditPage: jest.fn().mockResolvedValue({ hasAnyRestriction: false }),
       findRestrictedAncestor: jest.fn().mockResolvedValue(undefined),
       findPageAccessByPageId: jest.fn().mockResolvedValue({ id: 'access-1' }),
       getPagePermissionsPaginated: jest.fn().mockResolvedValue({ items: [] }),
@@ -285,10 +287,13 @@ describe('PageController page permissions', () => {
       })),
     };
     const spaceRepo = { findById: jest.fn().mockResolvedValue(space) };
+    const spaceAbility = { createForUser: jest.fn() };
+    const userRepo = { findById: jest.fn() };
     const pageAccessService = new PageAccessService(
       pagePermissionRepo as never,
-      {} as never,
+      spaceAbility as never,
       spaceRepo as never,
+      userRepo as never,
     );
     const controller = new PageController(
       {} as never,
@@ -305,7 +310,14 @@ describe('PageController page permissions', () => {
       new AgentAccessService({} as never, pageAccessService),
     );
 
-    return { controller, pageRepo, pagePermissionRepo, spaceRepo };
+    return {
+      controller,
+      pageRepo,
+      pagePermissionRepo,
+      spaceRepo,
+      spaceAbility,
+      userRepo,
+    };
   }
 
   const endpoints: Array<
@@ -368,6 +380,34 @@ describe('PageController page permissions', () => {
     isDefaultPersonal: true,
   };
   const privateSpace = { personalOwnerId: owner.id, isDefaultPersonal: false };
+
+  it('rejects a reader before looking up the user whose access is being checked', async () => {
+    const { controller, pageRepo, spaceAbility, userRepo } =
+      createSubject(publicSpace);
+    pageRepo.findById.mockResolvedValue(page);
+    spaceAbility.createForUser.mockResolvedValue({
+      cannot: jest.fn((action) => action === 'edit'),
+    });
+
+    await expect(
+      controller.checkPageAccess(
+        { ...dto, userId: 'target-1' },
+        { ...owner, role: UserRole.MEMBER },
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(userRepo.findById).not.toHaveBeenCalled();
+  });
+
+  it('checks access for a user in the page workspace when the caller can edit', async () => {
+    const { controller, pageRepo, userRepo } = createSubject(publicSpace);
+    pageRepo.findById.mockResolvedValue(page);
+    userRepo.findById.mockResolvedValue({ ...owner, userType: UserType.NORMAL });
+
+    await expect(
+      controller.checkPageAccess({ ...dto, userId: owner.id }, owner),
+    ).resolves.toEqual({ canAccess: true });
+    expect(userRepo.findById).toHaveBeenCalledWith(owner.id, workspace.id);
+  });
 
   it.each(endpoints)(
     '%s scopes page lookup before checking workspace owner permissions',

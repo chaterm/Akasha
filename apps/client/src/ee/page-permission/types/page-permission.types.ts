@@ -39,6 +39,15 @@ export type IPageRestrictionInfo = {
   };
 };
 
+export type IPageAccessCheckResult =
+  | { canAccess: true }
+  | { canAccess: false; reason: "user_disabled" | "space_access_required" }
+  | {
+      canAccess: false;
+      reason: "page_restrictions";
+      restrictedPages: { id: string; title: string | null; isAncestor: boolean }[];
+    };
+
 type IPagePermissionBase = {
   id: string;
   name: string;

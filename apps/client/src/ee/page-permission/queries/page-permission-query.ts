@@ -31,6 +31,7 @@ export function usePageRestrictionInfoQuery(
     queryKey: ["page-restriction-info", pageId],
     queryFn: () => getPageRestrictionInfo(pageId),
     enabled: !!pageId,
+    staleTime: 0,
   });
 }
 

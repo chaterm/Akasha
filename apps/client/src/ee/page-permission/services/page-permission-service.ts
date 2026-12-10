@@ -3,6 +3,7 @@ import { IPagination } from "@/lib/types";
 import {
   IAddPagePermission,
   IPagePermissionMember,
+  IPageAccessCheckResult,
   IPageRestrictionInfo,
   IRemovePagePermission,
   IUpdatePagePermissionRole,
@@ -51,5 +52,16 @@ export async function getPageRestrictionInfo(
   const req = await api.post<IPageRestrictionInfo>("/pages/permission-info", {
     pageId,
   });
+  return req.data;
+}
+
+export async function checkPageAccess(input: {
+  pageId: string;
+  userId: string;
+}): Promise<IPageAccessCheckResult> {
+  const req = await api.post<IPageAccessCheckResult>(
+    "/pages/check-access",
+    input,
+  );
   return req.data;
 }
