@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   ForbiddenException,
+  Header,
   HttpCode,
   HttpStatus,
   Inject,
@@ -60,13 +61,14 @@ export class ShareController {
   }
 
   @Public()
+  @Header('Cache-Control', 'no-store')
   @HttpCode(HttpStatus.OK)
   @Post('/page-info')
   async getSharedPageInfo(
     @Body() dto: ShareInfoDto,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    if (!dto.pageId && !dto.shareId) {
+    if (!dto.pageId) {
       throw new BadRequestException();
     }
 
@@ -90,11 +92,17 @@ export class ShareController {
   }
 
   @Public()
+  @Header('Cache-Control', 'no-store')
   @HttpCode(HttpStatus.OK)
   @Post('/info')
-  async getShare(@Body() dto: ShareIdDto) {
+  async getShare(
+    @Body() dto: ShareIdDto,
+    @AuthWorkspace() workspace: Workspace,
+  ) {
     const share = await this.shareRepo.findById(dto.shareId, {
+      workspaceId: workspace.id,
       includeSharedPage: true,
+      activeOnly: true,
     });
 
     if (!share) {
@@ -113,6 +121,7 @@ export class ShareController {
   }
 
   @Public()
+  @Header('Cache-Control', 'no-store')
   @HttpCode(HttpStatus.OK)
   @Post('/transclusion/lookup')
   async transclusionLookup(
@@ -267,6 +276,7 @@ export class ShareController {
   }
 
   @Public()
+  @Header('Cache-Control', 'no-store')
   @HttpCode(HttpStatus.OK)
   @Post('/tree')
   async getSharePageTree(

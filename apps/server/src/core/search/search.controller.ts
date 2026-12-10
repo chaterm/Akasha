@@ -134,6 +134,9 @@ export class SearchController {
     }
 
     if (this.environmentService.getSearchDriver() === 'typesense') {
+      if (!(await this.searchService.findActiveShare(searchDto.shareId, workspace.id))) {
+        return { items: [], total: 0 };
+      }
       return this.searchTypesense(searchDto, {
         workspaceId: workspace.id,
       });

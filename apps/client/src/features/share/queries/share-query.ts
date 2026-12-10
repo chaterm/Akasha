@@ -84,8 +84,8 @@ export function useCreateShareMutation() {
 
   return useMutation<any, Error, ICreateShare>({
     mutationFn: (data) => createShare(data),
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({
+    onSuccess: () => {
+      return queryClient.invalidateQueries({
         predicate: (item) =>
           ["share-for-page", "share-list"].includes(item.queryKey[0] as string),
       });

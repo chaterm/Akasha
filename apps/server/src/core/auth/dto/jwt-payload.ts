@@ -32,6 +32,7 @@ export type JwtAttachmentPayload = {
   attachmentId: string;
   pageId: string;
   workspaceId: string;
+  shareIds?: string[];
   type: 'attachment';
 };
 

@@ -49,6 +49,7 @@ import { ShareSearchSpotlight } from "@/features/search/components/share-search-
 import { shareSearchSpotlight } from "@/features/search/constants";
 import ShareBranding from "@/features/share/components/share-branding.tsx";
 import { MAIN_CONTENT_ID, SkipToMain } from "@/components/ui/skip-to-main.tsx";
+import { useShareExpired } from "@/features/share/hooks/use-share-expired";
 
 const MemoizedSharedTree = React.memo(SharedTree);
 
@@ -109,7 +110,9 @@ export default function ShareShell({
   }, [resize, stopResizing]);
 
   const { shareId } = useParams();
-  const { data } = useGetSharedPageTreeQuery(shareId);
+  const shareTree = useGetSharedPageTreeQuery(shareId);
+  const expired = useShareExpired(shareTree.data?.share.expiresAt);
+  const data = expired || shareTree.isError ? undefined : shareTree.data;
   const readOnlyEditor = useAtomValue(readOnlyEditorAtom);
 
   const setSharedPageTree = useSetAtom(sharedPageTreeAtom);

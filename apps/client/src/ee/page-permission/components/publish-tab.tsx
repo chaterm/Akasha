@@ -4,6 +4,7 @@ import {
   Anchor,
   Button,
   Group,
+  NativeSelect,
   Stack,
   Switch,
   Text,
@@ -23,6 +24,9 @@ import {
   useUpdateShareMutation,
 } from "@/features/share/queries/share-query";
 import useTrial from "@/ee/hooks/use-trial";
+import { useShareExpired } from "@/features/share/hooks/use-share-expired";
+import { formatLocalized, useDateFnsLocale } from "@/lib/date-locale";
+import type { ICreateShare } from "@/features/share/types/share.types";
 
 type PublishTabProps = {
   pageId: string;
@@ -46,7 +50,9 @@ export function PublishTab({
   const { pageSlug } = useParams();
   const { isTrial } = useTrial();
 
-  const { data: share } = useShareForPageQuery(pageId);
+  const { data: existingShare, isLoading } = useShareForPageQuery(pageId);
+  const expired = useShareExpired(existingShare?.expiresAt);
+  const share = expired ? undefined : existingShare;
   const createShareMutation = useCreateShareMutation();
   const updateShareMutation = useUpdateShareMutation();
   const deleteShareMutation = useDeleteShareMutation();
@@ -56,45 +62,54 @@ export function PublishTab({
 
   const publicLink = `${getAppUrl()}/share/${share?.key}/p/${pageSlug}`;
 
-  const [isPagePublic, setIsPagePublic] = useState<boolean>(false);
+  const [expiration, setExpiration] = useState("never");
+  const locale = useDateFnsLocale();
+  const isPagePublic = !!share;
+  const changingShare =
+    createShareMutation.isPending || deleteShareMutation.isPending;
+  const expirationLabel = share?.expiresAt
+    ? t("Expires {{date}}", {
+        date: formatLocalized(share.expiresAt, "PPp", "PPp", locale),
+      })
+    : t("Never expires");
 
   useEffect(() => {
-    setIsPagePublic(!!share);
-  }, [share, pageId]);
+    setExpiration("never");
+  }, [pageId]);
 
-  const handleChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const value = event.currentTarget.checked;
 
     if (value) {
-      createShareMutation.mutateAsync({
+      createShareMutation.mutate({
         pageId: pageId,
         includeSubPages: true,
         searchIndexing: false,
+        expiresInDays:
+          expiration === "never"
+            ? undefined
+            : (Number(expiration) as ICreateShare["expiresInDays"]),
       });
-      setIsPagePublic(value);
-    } else {
-      if (share && share.id) {
-        deleteShareMutation.mutateAsync(share.id);
-        setIsPagePublic(value);
-      }
+    } else if (share?.id) {
+      deleteShareMutation.mutate(share.id);
     }
   };
 
-  const handleSubPagesChange = async (
+  const handleSubPagesChange = (
     event: React.ChangeEvent<HTMLInputElement>,
   ) => {
     const value = event.currentTarget.checked;
-    updateShareMutation.mutateAsync({
+    updateShareMutation.mutate({
       shareId: share.id,
       includeSubPages: value,
     });
   };
 
-  const handleIndexSearchChange = async (
+  const handleIndexSearchChange = (
     event: React.ChangeEvent<HTMLInputElement>,
   ) => {
     const value = event.currentTarget.checked;
-    updateShareMutation.mutateAsync({
+    updateShareMutation.mutate({
       shareId: share.id,
       searchIndexing: value,
     });
@@ -199,12 +214,30 @@ export function PublishTab({
           </Group>
         </Anchor>
         {shareLink}
+        <Text size="xs" c="dimmed">
+          {expirationLabel}
+        </Text>
       </Stack>
     );
   }
 
   return (
     <Stack gap="sm">
+      {!isPagePublic && (
+        <NativeSelect
+          label={t("Link expiration")}
+          value={expiration}
+          onChange={(event) => setExpiration(event.currentTarget.value)}
+          disabled={readOnly || changingShare || isLoading || !pageId}
+          data={[
+            { value: "never", label: t("Never expires") },
+            { value: "1", label: t("1 day") },
+            { value: "7", label: t("7 days") },
+            { value: "15", label: t("15 days") },
+            { value: "30", label: t("30 days") },
+          ]}
+        />
+      )}
       <Group justify="space-between" wrap="nowrap" gap="xl">
         <div>
           <Text size="sm">
@@ -217,9 +250,10 @@ export function PublishTab({
           </Text>
         </div>
         <Switch
+          aria-label={t("Share to web")}
           onChange={handleChange}
           checked={isPagePublic}
-          disabled={readOnly}
+          disabled={readOnly || changingShare || isLoading || !pageId}
           size="xs"
         />
       </Group>
@@ -227,6 +261,9 @@ export function PublishTab({
       {pageIsShared && (
         <>
           {shareLink}
+          <Text size="xs" c="dimmed">
+            {expirationLabel}
+          </Text>
           <Group justify="space-between" wrap="nowrap" gap="xl">
             <div>
               <Text size="sm">{t("Include sub-pages")}</Text>
