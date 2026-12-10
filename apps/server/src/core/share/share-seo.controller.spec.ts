@@ -116,4 +116,19 @@ describe('ShareSeoController meta tags', () => {
       expect.stringContaining('og:title'),
     );
   });
+
+  it('checks the key in the requested URL before returning public metadata', async () => {
+    const { controller, res, shareService } = makeController(
+      new Error('Shared page not found'),
+    );
+
+    await controller.getShare(res as any, req, 'expired-key', SUBPAGE_SLUG);
+
+    expect(shareService.getSharedPage).toHaveBeenCalledWith(
+      { pageId: SUBPAGE_SLUG, shareId: 'expired-key' },
+      WORKSPACE_ID,
+      { includeContent: false },
+    );
+    expect(res.header).toHaveBeenCalledWith('Cache-Control', 'no-store');
+  });
 });

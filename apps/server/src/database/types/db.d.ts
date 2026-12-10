@@ -977,6 +977,7 @@ export interface Shares {
   createdAt: Generated<Timestamp>;
   creatorId: string | null;
   deletedAt: Timestamp | null;
+  expiresAt: Timestamp | null;
   id: Generated<string>;
   includeSubPages: Generated<boolean | null>;
   key: string;

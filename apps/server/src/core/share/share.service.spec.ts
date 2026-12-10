@@ -83,7 +83,10 @@ describe('ShareService.getSharedPage', () => {
       includeContent: true,
       includeCreator: true,
     });
-    expect(updatePublicAttachments).toHaveBeenCalled();
+    expect(updatePublicAttachments).toHaveBeenCalledWith(
+      expect.objectContaining({ id: SUBPAGE_ID }),
+      ['share-1'],
+    );
     expect(page.content).toEqual({ type: 'doc', tokenized: true });
   });
 });

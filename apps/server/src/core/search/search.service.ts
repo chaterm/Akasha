@@ -136,8 +136,8 @@ export class SearchService {
         .where('workspaceId', '=', opts.workspaceId);
     } else if (searchParams.shareId && !searchParams.spaceId && !opts.userId) {
       const shareId = searchParams.shareId;
-      const share = await this.shareRepo.findById(shareId);
-      if (!share || share.workspaceId !== opts.workspaceId) {
+      const share = await this.findActiveShare(shareId, opts.workspaceId);
+      if (!share) {
         return { items: [], total: 0 };
       }
 
@@ -247,6 +247,10 @@ export class SearchService {
       });
 
     return { items: searchResults, total };
+  }
+
+  async findActiveShare(shareId: string, workspaceId: string) {
+    return this.shareRepo.findById(shareId, { workspaceId, activeOnly: true });
   }
 
   async searchAttachments(

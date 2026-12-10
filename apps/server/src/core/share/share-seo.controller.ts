@@ -24,6 +24,7 @@ export class ShareSeoController {
     @Param('shareId') shareId: string,
     @Param('pageSlug') pageSlug: string,
   ) {
+    res.header('Cache-Control', 'no-store');
     let workspace: Workspace = null;
     if (this.environmentService.isSelfHosted()) {
       workspace = await this.workspaceRepo.findFirst();
@@ -55,7 +56,7 @@ export class ShareSeoController {
       let searchIndexing = false;
       try {
         const shared = await this.shareService.getSharedPage(
-          { pageId },
+          { pageId, ...(shareId && { shareId }) },
           workspace.id,
           { includeContent: false },
         );

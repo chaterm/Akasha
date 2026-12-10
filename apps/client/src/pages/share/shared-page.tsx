@@ -14,6 +14,7 @@ import {
   sharedTreeDataAtom,
 } from "@/features/share/atoms/shared-page-atom.ts";
 import { isPageInTree } from "@/features/share/utils.ts";
+import { useShareExpired } from "@/features/share/hooks/use-share-expired";
 
 export default function SharedPage() {
   const { t } = useTranslation();
@@ -23,13 +24,15 @@ export default function SharedPage() {
 
   const { data, isLoading, isError, error } = useSharePageQuery({
     pageId: extractPageSlugId(pageSlug),
+    shareId,
   });
+  const expired = useShareExpired(data?.share.expiresAt);
 
   const sharedTreeData = useAtomValue(sharedTreeDataAtom);
   const fullWidth = useAtomValue(sharedPageFullWidthAtom);
 
   useEffect(() => {
-    if (shareId && data) {
+    if (shareId && data && !expired) {
       if (data.share.key !== shareId) {
         const isPartOfTree =
           sharedTreeData && isPageInTree(sharedTreeData, data.page.slugId);
@@ -39,11 +42,13 @@ export default function SharedPage() {
         }
       }
     }
-  }, [shareId, data, sharedTreeData]);
+  }, [shareId, data, sharedTreeData, expired]);
 
   if (isLoading) {
     return <></>;
   }
+
+  if (expired) return <Error404 />;
 
   if (isError || !data) {
     if ([401, 403, 404].includes(error?.["status"])) {

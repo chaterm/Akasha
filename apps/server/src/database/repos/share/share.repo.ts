@@ -10,10 +10,15 @@ import {
 import { PaginationOptions } from '@akasha/db/pagination/pagination-options';
 import { executeWithCursorPagination } from '@akasha/db/pagination/cursor-pagination';
 import { validate as isValidUUID } from 'uuid';
-import { ExpressionBuilder, sql } from 'kysely';
+import { ExpressionBuilder, sql, SqlBool } from 'kysely';
 import { DB } from '@akasha/db/types/db';
 import { jsonObjectFrom } from 'kysely/helpers/postgres';
 import { SpaceMemberRepo } from '@akasha/db/repos/space/space-member.repo';
+
+export function activeShare(alias: 'shares' | 's' = 'shares') {
+  const expiresAt = sql.ref(`${alias}.expires_at`);
+  return sql<SqlBool>`${sql.ref(`${alias}.deleted_at`)} IS NULL AND (${expiresAt} IS NULL OR ${expiresAt} > statement_timestamp())`;
+}
 
 @Injectable()
 export class ShareRepo {
@@ -34,6 +39,7 @@ export class ShareRepo {
     'createdAt',
     'updatedAt',
     'deletedAt',
+    'expiresAt',
   ];
 
   async findById(
@@ -42,6 +48,7 @@ export class ShareRepo {
       workspaceId?: string;
       includeSharedPage?: boolean;
       includeCreator?: boolean;
+      activeOnly?: boolean;
       withLock?: boolean;
       trx?: KyselyTransaction;
     },
@@ -72,6 +79,10 @@ export class ShareRepo {
       query = query.where('workspaceId', '=', opts.workspaceId);
     }
 
+    if (opts?.activeOnly) {
+      query = query.where(activeShare());
+    }
+
     return query.executeTakeFirst();
   }
 
@@ -80,6 +91,7 @@ export class ShareRepo {
     opts?: {
       includeCreator?: boolean;
       withLock?: boolean;
+      activeOnly?: boolean;
       trx?: KyselyTransaction;
     },
   ): Promise<Share> {
@@ -90,6 +102,10 @@ export class ShareRepo {
       .select(this.baseFields)
       .where('pageId', '=', pageId);
 
+    if (opts?.activeOnly) {
+      query = query.where(activeShare());
+    }
+
     if (opts?.includeCreator) {
       query = query.select((eb) => this.withCreator(eb));
     }
@@ -98,6 +114,20 @@ export class ShareRepo {
       query = query.forUpdate();
     }
     return query.executeTakeFirst();
+  }
+
+  async areActive(shareIds: string[], workspaceId: string): Promise<boolean> {
+    const uniqueIds = [...new Set(shareIds)];
+    if (uniqueIds.length === 0) return false;
+
+    const shares = await this.db
+      .selectFrom('shares')
+      .select('id')
+      .where('id', 'in', uniqueIds)
+      .where('workspaceId', '=', workspaceId)
+      .where(activeShare())
+      .execute();
+    return shares.length === uniqueIds.length;
   }
 
   async updateShare(
@@ -170,6 +200,7 @@ export class ShareRepo {
       .select((eb) => this.withPage(eb))
       .select((eb) => this.withSpace(eb, userId))
       .select((eb) => this.withCreator(eb))
+      .where(activeShare())
       .where('spaceId', 'in', this.spaceMemberRepo.getUserSpaceIdsQuery(userId));
 
     return executeWithCursorPagination(query, {

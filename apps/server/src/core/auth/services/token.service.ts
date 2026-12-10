@@ -73,12 +73,14 @@ export class TokenService {
     attachmentId: string;
     pageId: string;
     workspaceId: string;
+    shareIds?: string[];
   }): Promise<string> {
-    const { attachmentId, pageId, workspaceId } = opts;
+    const { attachmentId, pageId, workspaceId, shareIds } = opts;
     const payload: JwtAttachmentPayload = {
       attachmentId: attachmentId,
       pageId: pageId,
       workspaceId: workspaceId,
+      ...(shareIds?.length && { shareIds }),
       type: JwtType.ATTACHMENT,
     };
     return this.jwtService.sign(payload, { expiresIn: '1h' });
