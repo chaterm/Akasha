@@ -88,13 +88,16 @@ export default function CopyPageModal({
           <SpaceSelect
             value={currentSpaceSlug}
             clearable={false}
+            canEditPages
             onChange={handleChange}
           />
           <Group justify="end" mt="md">
             <Button onClick={onClose} variant="default">
               {t("Cancel")}
             </Button>
-            <Button onClick={handleCopy}>{t("Copy")}</Button>
+            <Button onClick={handleCopy} disabled={!targetSpace}>
+              {t("Copy")}
+            </Button>
           </Group>
         </Modal.Body>
       </Modal.Content>

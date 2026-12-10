@@ -52,8 +52,8 @@
     "katex": "0.16.40",
     "lowlight": "3.3.0",
     "mantine-form-zod-resolver": "1.3.0",
-    "mermaid": "11.15.0",
     "mitt": "3.0.1",
+    "pele": "1.12.0",
     "posthog-js": "1.372.2",
     "react": "18.3.1",
     "react-clear-modal": "^2.0.18",
@@ -67,6 +67,7 @@
     "semver": "7.7.4",
     "sigma": "^3.0.3",
     "socket.io-client": "4.8.3",
+    "yet-another-react-lightbox": "3.32.2",
     "zod": "4.3.6"
   },
   "devDependencies": {

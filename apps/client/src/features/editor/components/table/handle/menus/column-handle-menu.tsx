@@ -18,7 +18,9 @@ import { useTranslation } from "react-i18next";
 import { useTableMoveRowColumn } from "../hooks/use-table-move-row-column";
 import { useTableClear } from "../hooks/use-table-clear";
 import { useTableSort } from "../hooks/use-table-sort";
+import { useTableDeleteActions } from "../../use-table-delete-actions";
 import { AlignmentSubmenu } from "./alignment-submenu";
+import { DeleteTableMenuItem } from "./delete-table-menu-item";
 
 interface ColumnHandleMenuProps {
   editor: Editor;
@@ -34,6 +36,7 @@ export const ColumnHandleMenu = React.memo(function ColumnHandleMenu({
   tablePos,
 }: ColumnHandleMenuProps) {
   const { t } = useTranslation();
+  const { available, run } = useTableDeleteActions(editor, tablePos);
 
   const moveLeft = useTableMoveRowColumn(editor, "col", index, "left", tableNode, tablePos);
   const moveRight = useTableMoveRowColumn(editor, "col", index, "right", tableNode, tablePos);
@@ -149,12 +152,14 @@ export const ColumnHandleMenu = React.memo(function ColumnHandleMenu({
       >
         {t("Clear cells")}
       </Menu.Item>
-      <Menu.Item
-        leftSection={<IconColumnRemove size={16} />}
-        onClick={() => editor.chain().focus().deleteColumn().run()}
-      >
-        {t("Delete column")}
-      </Menu.Item>
+      {available.deleteColumn && (
+        <Menu.Item
+          leftSection={<IconColumnRemove size={16} />}
+          onClick={() => run("deleteColumn")}
+        >
+          {t("Delete column")}
+        </Menu.Item>
+      )}
 
       <Menu.Divider />
 
@@ -172,6 +177,10 @@ export const ColumnHandleMenu = React.memo(function ColumnHandleMenu({
       >
         {t("Move column right")}
       </Menu.Item>
+      <DeleteTableMenuItem
+        disabled={!available.deleteTable}
+        onClick={() => run("deleteTable")}
+      />
     </>
   );
 });

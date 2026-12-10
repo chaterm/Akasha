@@ -17,7 +17,10 @@ import { executeTx } from '@akasha/db/utils';
 import { InjectKysely } from 'nestjs-kysely';
 import { Feature } from '../../../common/features';
 import { SpaceMemberService } from './space-member.service';
-import { SpaceRole } from '../../../common/helpers/types/permission';
+import {
+  isWorkspaceAdmin,
+  SpaceRole,
+} from '../../../common/helpers/types/permission';
 import { SpaceMemberRepo } from '@akasha/db/repos/space/space-member.repo';
 import { nanoIdGen } from '../../../common/helpers';
 import { QueueJob, QueueName } from 'src/integrations/queue/constants';
@@ -35,6 +38,8 @@ import {
   IAuditService,
 } from '../../../integrations/audit/audit.service';
 import { ErrorCode, errorBody } from '../../../common/errors/error-codes';
+
+export const MAX_SELF_CREATED_PERSONAL_SPACES = 20;
 
 @Injectable()
 export class SpaceService {
@@ -118,16 +123,45 @@ export class SpaceService {
       );
     }
 
+    if (createSpaceDto.type === 'personal') {
+      await this.assertPersonalSpaceQuota(userId, workspaceId, trx);
+    }
+
     return await this.spaceRepo.insertSpace(
       {
         name: createSpaceDto.name ?? 'untitled space',
         description: createSpaceDto.description ?? '',
         creatorId: userId,
+        personalOwnerId: createSpaceDto.type === 'personal' ? userId : null,
         workspaceId: workspaceId,
         slug: createSpaceDto.slug,
       },
       trx,
     );
+  }
+
+  // 默认用户空间不计入；同一用户的并发创建靠 advisory 锁串行
+  private async assertPersonalSpaceQuota(
+    userId: string,
+    workspaceId: string,
+    trx?: KyselyTransaction,
+  ): Promise<void> {
+    if (trx) {
+      await this.spaceRepo.lockPersonalSpacesForUser(userId, workspaceId, trx);
+    }
+    const count = await this.spaceRepo.countSelfCreatedPersonalSpaces({
+      userId,
+      workspaceId,
+      trx,
+    });
+    if (count >= MAX_SELF_CREATED_PERSONAL_SPACES) {
+      throw new BadRequestException(
+        errorBody(
+          ErrorCode.PERSONAL_SPACE_LIMIT_REACHED,
+          `You can create up to ${MAX_SELF_CREATED_PERSONAL_SPACES} private spaces`,
+        ),
+      );
+    }
   }
 
   async updateSpace(
@@ -301,35 +335,48 @@ export class SpaceService {
   async deleteSpace(
     spaceId: string,
     workspaceId: string,
-    actorId?: string,
+    actor: Pick<User, 'id' | 'role'>,
   ): Promise<void> {
     const space = await this.spaceRepo.findById(spaceId, workspaceId);
     if (!space) {
       throw new NotFoundException('Space not found');
     }
-    if (space.personalOwnerId) {
+    if (space.isDefaultPersonal) {
       throw new BadRequestException(
         errorBody(
           ErrorCode.PERSONAL_SPACE_PROTECTED,
-          'Personal spaces cannot be deleted',
+          'The default personal space cannot be deleted',
         ),
+      );
+    }
+    if (
+      space.personalOwnerId &&
+      space.creatorId !== actor.id &&
+      !isWorkspaceAdmin(actor.role)
+    ) {
+      throw new ForbiddenException(
+        'Only the creator or a workspace admin can delete this personal space',
       );
     }
 
     await this.spaceRepo.deleteSpace(spaceId, workspaceId);
     await this.attachmentQueue.add(QueueJob.DELETE_SPACE_ATTACHMENTS, space);
 
-    // Spaces are hard-deleted; this event lets analytics rebuild past counts.
     await this.analyticsEventRepo
       .insertSpaceDeleted({
         workspaceId,
-        userId: actorId,
+        userId: actor.id,
         spaceId,
         spaceCreatedAt: new Date(space.createdAt),
         name: space.name,
+        isPersonalSpace: space.personalOwnerId !== null,
+        isDefaultPersonal: space.isDefaultPersonal,
       })
       .catch((error) =>
-        this.logger.warn(`Failed to record space_deleted event: ${error}`),
+        this.logger.warn(
+          { err: error },
+          'Failed to record space_deleted event',
+        ),
       );
 
     this.auditService.log({
@@ -352,18 +399,23 @@ export class SpaceService {
     workspaceId: string,
     trx?: KyselyTransaction,
   ): Promise<Space> {
-    const existingSpace = await this.spaceRepo.findPersonalSpaceForUser({
-      userId: user.id,
-      workspaceId,
-      trx,
-    });
-    if (existingSpace) {
-      return existingSpace;
-    }
-
     return executeTx(
       this.db,
       async (activeTrx) => {
+        await this.spaceRepo.lockPersonalSpacesForUser(
+          user.id,
+          workspaceId,
+          activeTrx,
+        );
+        const existingSpace = await this.spaceRepo.findPersonalSpaceForUser({
+          userId: user.id,
+          workspaceId,
+          trx: activeTrx,
+        });
+        if (existingSpace) {
+          return existingSpace;
+        }
+
         const space = await this.spaceRepo.insertPersonalSpace(
           {
             name: user.name ? `${user.name}(${user.email})` : user.email,

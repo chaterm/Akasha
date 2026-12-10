@@ -23,6 +23,7 @@ import {
   IconList,
   IconMarkdown,
   IconMessage,
+  IconPaperclip,
   IconPrinter,
   IconRocket,
   IconStar,
@@ -74,6 +75,7 @@ import { applyTemplateToEditor } from "@/features/template/lib/apply-template";
 import { formattedDate } from "@/lib/time.ts";
 import { PageEditModeControls } from "@/features/editor/components/page-edit-mode-toggle.tsx";
 import MovePageModal from "@/features/page/components/move-page-modal.tsx";
+import PageAttachmentsModal from "@/features/attachments/components/page-attachments-modal.tsx";
 import { useTimeAgo } from "@/hooks/use-time-ago.tsx";
 import useUserRole from "@/hooks/use-user-role.tsx";
 import { PageShareModal } from "@/ee/page-permission";
@@ -97,6 +99,12 @@ import { formatBytes } from "@/lib/utils.tsx";
 import { IPage } from "@/features/page/types/page.types.ts";
 import { PageSplitWarning } from "@/features/page-split/components/page-split-warning.tsx";
 import { usePageContentStats } from "@/features/page-split/hooks/use-page-content-stats.ts";
+import { useGetSpaceBySlugQuery } from "@/features/space/queries/space-query.ts";
+import { useSpaceAbility } from "@/features/space/permissions/use-space-ability";
+import {
+  SpaceCaslAction,
+  SpaceCaslSubject,
+} from "@/features/space/permissions/permissions.type";
 import {
   PAGE_IMAGE_LIMIT,
   PAGE_SIZE_LIMIT_BYTES,
@@ -204,6 +212,10 @@ function PageActionMenu({ readOnly }: PageActionMenuProps) {
   const { data: page, isLoading } = usePageQuery({
     pageId: extractPageSlugId(pageSlug),
   });
+  const { data: space } = useGetSpaceBySlugQuery(spaceSlug);
+  const spaceAbility = useSpaceAbility(space?.membership?.permissions);
+  const canMove =
+    !readOnly && spaceAbility.can(SpaceCaslAction.Edit, SpaceCaslSubject.Page);
   const { openDeleteModal } = useDeletePageModal();
   const { handleDelete } = useTreeMutation(page?.spaceId ?? "");
   const [exportOpened, { open: openExportModal, close: closeExportModal }] =
@@ -215,6 +227,10 @@ function PageActionMenu({ readOnly }: PageActionMenuProps) {
   const [
     verificationOpened,
     { open: openVerificationModal, close: closeVerificationModal },
+  ] = useDisclosure(false);
+  const [
+    attachmentsOpened,
+    { open: openAttachmentsModal, close: closeAttachmentsModal },
   ] = useDisclosure(false);
   const [pageEditor] = useAtom(pageEditorAtom);
   const titleEditor = useAtomValue(titleEditorAtom);
@@ -242,7 +258,7 @@ function PageActionMenu({ readOnly }: PageActionMenuProps) {
   const { data: serverCooldown, refetch: refetchCooldown } =
     usePagePublishCooldownQuery(page?.id);
   const { data: compileStatus, refetch: refetchCompileStatus } =
-    usePageCompileStatusQuery(page?.id);
+    usePageCompileStatusQuery(page?.deletedAt ? undefined : page?.id);
   const [publishCooldown, setPublishCooldown] = useState<{
     expiresAt: number;
     step: number;
@@ -267,8 +283,6 @@ function PageActionMenu({ readOnly }: PageActionMenuProps) {
   useEffect(() => {
     setIndexMode(compileStatus?.pageIndexMode ?? "inherit");
   }, [page?.id, compileStatus?.pageIndexMode]);
-  // A space set to a specific mode locks every page; "default" lets the page
-  // choose and falls back to smart compilation.
   const spaceIndexMode = compileStatus?.spaceIndexMode ?? "default";
   const spaceLocksIndexMode = spaceIndexMode !== "default";
   const effectiveIndexMode = spaceLocksIndexMode
@@ -391,7 +405,6 @@ function PageActionMenu({ readOnly }: PageActionMenuProps) {
     );
   };
 
-  // Saved immediately; independent of publishing and its cooldown.
   const handleIndexModeChange = (value: string) => {
     if (!page?.id || (value !== "compiled" && value !== "original")) return;
     const previous = indexMode;
@@ -443,9 +456,7 @@ function PageActionMenu({ readOnly }: PageActionMenuProps) {
     };
     return (
       <Tooltip
-        label={
-          status === "failed" ? t("Publish failed") : config.label
-        }
+        label={status === "failed" ? t("Publish failed") : config.label}
         withArrow
       >
         <Badge
@@ -655,6 +666,13 @@ function PageActionMenu({ readOnly }: PageActionMenuProps) {
             {t("Page history")}
           </Menu.Item>
 
+          <Menu.Item
+            leftSection={<IconPaperclip size={16} />}
+            onClick={openAttachmentsModal}
+          >
+            {t("Attachments")}
+          </Menu.Item>
+
           {!readOnly && (
             <PageVerificationMenuItem
               pageId={page?.id}
@@ -686,7 +704,7 @@ function PageActionMenu({ readOnly }: PageActionMenuProps) {
 
           <Menu.Divider />
 
-          {!readOnly && (
+          {canMove && (
             <Menu.Item
               leftSection={<IconArrowRight size={16} />}
               onClick={openMovePageModal}
@@ -747,6 +765,13 @@ function PageActionMenu({ readOnly }: PageActionMenuProps) {
         pageId={page.id}
         opened={verificationOpened}
         onClose={closeVerificationModal}
+      />
+
+      <PageAttachmentsModal
+        pageId={page.id}
+        readOnly={readOnly}
+        open={attachmentsOpened}
+        onClose={closeAttachmentsModal}
       />
 
       {hasTemplates && insertTemplateOpened && (
@@ -855,7 +880,6 @@ function ConnectionWarning() {
     }
   }, [yjsConnectionStatus]);
 
-  // Cleanup only on unmount
   useEffect(() => {
     return () => {
       if (timeoutRef.current) {

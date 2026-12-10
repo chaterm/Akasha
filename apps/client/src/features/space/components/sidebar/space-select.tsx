@@ -14,6 +14,8 @@ interface SpaceSelectProps {
   width?: number;
   opened?: boolean;
   clearable?: boolean;
+  onClear?: () => void;
+  canEditPages?: boolean;
 }
 
 const renderSelectOption: SelectProps["renderOption"] = ({ option }) => (
@@ -41,6 +43,8 @@ export function SpaceSelect({
   width,
   opened,
   clearable,
+  onClear,
+  canEditPages,
 }: SpaceSelectProps) {
   const { t } = useTranslation();
   const [searchValue, setSearchValue] = useState("");
@@ -48,6 +52,7 @@ export function SpaceSelect({
   const { data: spaces, isLoading } = useGetSpacesQuery({
     query: debouncedQuery,
     limit: 50,
+    canEditPages,
   });
 
   const options = useMemo(
@@ -68,7 +73,6 @@ export function SpaceSelect({
       data={options}
       renderOption={renderSelectOption}
       maxDropdownHeight={300}
-      //label={label || 'Select space'}
       placeholder={t("Search for spaces")}
       searchable
       searchValue={searchValue}
@@ -76,6 +80,10 @@ export function SpaceSelect({
       clearable={clearable}
       variant="filled"
       onChange={(slug) => {
+        if (!slug) {
+          onClear?.();
+          return;
+        }
         const space = options.find((option) => option.value === slug)?.space;
         if (space) onChange(space);
       }}
@@ -83,7 +91,13 @@ export function SpaceSelect({
       nothingFoundMessage={t("No space found")}
       limit={50}
       checkIconPosition="right"
-      comboboxProps={{ width, withinPortal: true, position: "bottom", keepMounted: false, dropdownPadding: 0 }}
+      comboboxProps={{
+        width,
+        withinPortal: true,
+        position: "bottom",
+        keepMounted: false,
+        dropdownPadding: 0,
+      }}
       dropdownOpened={opened}
     />
   );

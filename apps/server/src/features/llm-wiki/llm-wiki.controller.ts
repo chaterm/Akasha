@@ -1,3 +1,4 @@
+import { KnowledgeQueryService } from './services/knowledge-query.service';
 import {
   Body,
   BadRequestException,
@@ -5,11 +6,9 @@ import {
   Controller,
   ForbiddenException,
   Get,
-  Headers,
   HttpCode,
   HttpStatus,
   Inject,
-  Logger,
   NotFoundException,
   Optional,
   Param,
@@ -17,17 +16,14 @@ import {
   Post,
   Put,
   Query,
-  UnauthorizedException,
   HttpException,
   UseGuards,
 } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { InjectQueue } from '@nestjs/bullmq';
-import { createHash } from 'crypto';
 import { Queue } from 'bullmq';
 import { User, Workspace } from '@akasha/db/types/entity.types';
-import { KnowledgeQueryAuditRepo } from '@akasha/db/repos/llm-wiki/knowledge-query-audit.repo';
 import { PageRepo } from '@akasha/db/repos/page/page.repo';
 import { PageAccessService } from '../../core/page/page-access/page-access.service';
 import { AuthUser } from '../../common/decorators/auth-user.decorator';
@@ -58,15 +54,8 @@ import { AdminKnowledgeRetryPagesDto } from './dto/admin-retry-pages.dto';
 import { KnowledgeGraphDto } from './dto/knowledge-graph.dto';
 import { KnowledgeSpaceOperationDto } from './dto/knowledge-space-operation.dto';
 import { QueryKnowledgeDto } from './dto/query-knowledge.dto';
-import { KnowledgeQueryType } from './dto/query-knowledge.dto';
 import { CitationPageDto } from './dto/citation-page.dto';
-import {
-  AiKnowledgeChatService,
-  AiKnowledgeChatResult,
-  isGeneralKnowledgeEnabledForUser,
-} from './services/ai-knowledge-chat.service';
-import { KnowledgeCitationImageResolverService } from './services/knowledge-citation-image-resolver.service';
-import { KnowledgeQueryCitation } from './services/knowledge-context-pack.service';
+import { AiKnowledgeChatService } from './services/ai-knowledge-chat.service';
 import { KnowledgeDiagnosticsService } from './services/knowledge-diagnostics.service';
 import { KnowledgeGraphService } from './services/knowledge-graph.service';
 import { KnowledgeSourceExporterService } from './services/knowledge-source-exporter.service';
@@ -75,7 +64,6 @@ import { KnowledgeSpaceResetService } from './services/knowledge-space-reset.ser
 import { AiModelConfigService } from './services/ai-model-config.service';
 import { AiModelConfigTestService } from './services/ai-model-config-test.service';
 import { AiModelConfigFeature } from '../../database/repos/llm-wiki/ai-model-config.repo';
-import { buildKnowledgeQueryAuditMetadata } from './services/knowledge-query-audit-metadata';
 import {
   TestAiModelConfigDto,
   UpdateAiModelConfigDto,
@@ -87,8 +75,6 @@ import {
 import { KnowledgeAdminSpaceAction } from './types/knowledge-queue.types';
 import { getPageTitle } from '../../common/helpers';
 import { jsonToMarkdown } from '../../collaboration/collaboration.util';
-import { ApiKeyService } from '../api-key/api-key.service';
-import { getApiKeyAccess } from '../../common/auth/api-key-access';
 import { EnvironmentService } from '../../integrations/environment/environment.service';
 import { AgentCallable } from '../../common/decorators/agent-callable.decorator';
 import { AgentCapability } from '../../common/auth/agent-capability';
@@ -113,7 +99,6 @@ import { ErrorCode, errorBody } from '../../common/errors/error-codes';
 @UseGuards(JwtAuthGuard)
 @Controller('llm-wiki')
 export class LlmWikiController {
-  private readonly logger = new Logger(LlmWikiController.name);
   private static readonly PUBLISH_COOLDOWN_MS = [
     10 * 60_000,
     30 * 60_000,
@@ -123,11 +108,10 @@ export class LlmWikiController {
 
   constructor(
     private readonly chatService: AiKnowledgeChatService,
-    private readonly citationImageResolver: KnowledgeCitationImageResolverService,
+    private readonly queries: KnowledgeQueryService,
     @Inject(AUDIT_SERVICE) private readonly auditService: IAuditService,
     private readonly diagnosticsService: KnowledgeDiagnosticsService,
     private readonly graphService: KnowledgeGraphService,
-    private readonly queryAuditRepo: KnowledgeQueryAuditRepo,
     @InjectQueue(QueueName.KNOWLEDGE_TEXT_QUEUE)
     private readonly knowledgeQueue: Queue,
     private readonly pageRepo: PageRepo,
@@ -138,7 +122,6 @@ export class LlmWikiController {
     private readonly pageAccessService: PageAccessService,
     private readonly aiModelConfigService: AiModelConfigService,
     private readonly aiModelConfigTestService: AiModelConfigTestService,
-    private readonly apiKeyService: ApiKeyService,
     @Optional() private readonly environmentService?: EnvironmentService,
     @Optional() private readonly agentAccessService?: AgentAccessService,
     @Inject(CACHE_MANAGER) private readonly cacheManager?: Cache,
@@ -171,216 +154,20 @@ export class LlmWikiController {
 
   @HttpCode(HttpStatus.OK)
   @Post('query')
+  @AgentCallable(AgentCapability.KNOWLEDGE_QUERY)
   async queryKnowledge(
     @Body() dto: QueryKnowledgeDto,
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
-    @Headers('x-akasha-public-key') publicApiKey?: string,
+    @AgentAccess() agentAccess?: AgentAccessContext,
   ) {
-    if (!this.chatService.isEnabledForWorkspace(workspace)) {
-      throw new ForbiddenException(
-        errorBody(
-          ErrorCode.AI_KNOWLEDGE_DISABLED,
-          'AI knowledge chat is disabled',
-        ),
-      );
-    }
-
-    const queryType = dto.type ?? KnowledgeQueryType.USER;
-    let publicApiKeyId: string | undefined;
-    if (queryType === KnowledgeQueryType.ROBOT) {
-      const personalApiKeyAccess = getApiKeyAccess(user);
-      if (!personalApiKeyAccess) {
-        throw new UnauthorizedException(
-          'Robot queries require a personal API key',
-        );
-      }
-      // Robot queries can authenticate with a single personal API key. A
-      // Public API key remains supported when supplied, in which case its
-      // Space scope is enforced as an additional restriction.
-      if (publicApiKey) {
-        const publicAccess = await this.apiKeyService.validatePublicApiKey(
-          publicApiKey,
-          workspace.id,
-        );
-        const allowedSpaceIds = new Set(publicAccess.spaceIds);
-        if (dto.spaceIds.some((spaceId) => !allowedSpaceIds.has(spaceId))) {
-          throw new ForbiddenException(
-            'Requested Spaces are outside the Public API key scope',
-          );
-        }
-        publicApiKeyId = publicAccess.apiKeyId;
-      }
-    } else if (publicApiKey !== undefined) {
-      throw new BadRequestException(
-        'Public API keys are only valid for robot queries',
-      );
-    }
-
-    const personalApiKeyId = getApiKeyAccess(user)?.apiKeyId;
-    const result = await this.chatService.chat({
-      workspaceId: workspace.id,
-      userId: user.id,
-      query: dto.query,
-      spaceIds: dto.spaceIds,
-      ...(dto.labels?.length ? { labelNames: dto.labels } : {}),
-      chatContext: dto.chatContext,
+    return this.queries.query(
+      dto,
+      user,
       workspace,
-      ...(isGeneralKnowledgeEnabledForUser(user)
-        ? {}
-        : { generalKnowledgeEnabled: false }),
-      collectTimings: true,
-      ...(dto.scoreThreshold !== undefined
-        ? { scoreThreshold: dto.scoreThreshold }
-        : {}),
-      ...(dto.rawResultsOnly === true ? { rawResultsOnly: true } : {}),
-      ...(dto.queryRewriteEnabled !== undefined
-        ? { queryRewriteEnabled: dto.queryRewriteEnabled }
-        : {}),
-    });
-    const queryHash = hashQuery(dto.query);
-    // attachmentHitContext is an internal retrieval detail (§7.1): the regular
-    // query API never resolves top-level attachments, so strip it here too so it
-    // can never leak through `...response` as a public field. `timings`,
-    // `queryObservation`, `retrieval`, and `context` are likewise internal:
-    // they go to the query audit, not to the API response.
-    const {
-      retrievalDiagnostics,
-      retrievalScope,
-      attachmentHitContext,
-      timings,
-      queryObservation,
-      retrieval,
-      context,
-      ...response
-    } = result;
-    void attachmentHitContext;
-    // The knowledge path always returns a scope. Keep audit recording
-    // defensive for the legacy pure-general path and older service mocks.
-    const requestedSpaceIds = retrievalScope?.requestedSpaceIds ?? dto.spaceIds;
-    const effectiveSpaceIds =
-      retrievalScope?.effectiveSpaceIds ?? requestedSpaceIds;
-    const publicScopeValidated = Boolean(publicApiKeyId);
-
-    this.auditService.log({
-      event: AuditEvent.KNOWLEDGE_QUERY,
-      resourceType: AuditResource.KNOWLEDGE,
-      resourceId: workspace.id,
-      metadata: {
-        queryHash,
-        ...(queryType === KnowledgeQueryType.ROBOT ? { type: queryType } : {}),
-        spaceIds: dto.spaceIds,
-        ...(dto.labels?.length ? { labelCount: dto.labels.length } : {}),
-        requestedSpaceIds,
-        effectiveSpaceIds,
-        publicScopeValidated,
-        ...(personalApiKeyId ? { personalApiKeyId } : {}),
-        ...(publicApiKeyId ? { publicApiKeyId } : {}),
-        citationCount: response.citations.length,
-      },
-    });
-
-    await this.queryAuditRepo.recordQuery({
-      workspaceId: workspace.id,
-      userId: user.id,
-      queryHash,
-      retrievalMode: retrievalDiagnostics?.mode ?? 'general',
-      authorizedCapsuleCount: retrievalDiagnostics?.authorizedChunkCount ?? 0,
-      metadata: {
-        origin: 'knowledge_query',
-        ...(queryType === KnowledgeQueryType.ROBOT ? { type: queryType } : {}),
-        answerMode: response.answerMode,
-        spaceIds: dto.spaceIds,
-        ...(dto.labels?.length ? { labelCount: dto.labels.length } : {}),
-        requestedSpaceIds,
-        effectiveSpaceIds,
-        publicScopeValidated,
-        ...(personalApiKeyId ? { personalApiKeyId } : {}),
-        ...(publicApiKeyId ? { publicApiKeyId } : {}),
-        ...buildKnowledgeQueryAuditMetadata({
-          answerMode: response.answerMode,
-          queryObservation,
-          retrievalDiagnostics,
-          retrieval,
-          context,
-        }),
-        ...(timings ? { timings } : {}),
-      },
-    });
-
-    // Image enrichment is a non-critical add-on: it must never change the
-    // availability of the answer text or the base citations. On any resolver
-    // failure we degrade every citation to `images: []` and still return the
-    // original response (§4.3 整体 fail-open 边界).
-    const citationsWithImages = await this.resolveCitationImages({
-      workspaceId: workspace.id,
-      answer: response.answer,
-      citations: response.citations,
-      citationEvidence: response.citationEvidence,
-    });
-    const appUrl = this.environmentService?.getAppUrl();
-
-    return {
-      ...response,
-      citations: mapCitationUrls(citationsWithImages, appUrl),
-      ...(Array.isArray(response.citationEvidence)
-        ? {
-            citationEvidence: mapCitationUrls(
-              response.citationEvidence,
-              appUrl,
-            ),
-          }
-        : {}),
-      ...(Array.isArray(response.retrievedSources)
-        ? {
-            retrievedSources: mapCitationUrls(
-              response.retrievedSources,
-              appUrl,
-            ),
-          }
-        : {}),
-      ...(Array.isArray(response.snippets)
-        ? {
-            snippets: response.snippets.map((snippet) => ({
-              ...snippet,
-              ...(Array.isArray(snippet.sourceWindows)
-                ? {
-                    sourceWindows: mapCitationUrls(
-                      snippet.sourceWindows,
-                      appUrl,
-                    ),
-                  }
-                : {}),
-            })),
-          }
-        : {}),
-    };
-  }
-
-  private async resolveCitationImages(input: {
-    workspaceId: string;
-    answer: string;
-    citations: AiKnowledgeChatResult['citations'];
-    citationEvidence: AiKnowledgeChatResult['citationEvidence'];
-  }): Promise<KnowledgeQueryCitation[]> {
-    const emptyImages = (): KnowledgeQueryCitation[] =>
-      input.citations.map((citation) => ({ ...citation, images: [] }));
-
-    try {
-      return await this.citationImageResolver.resolveImagesForCitations({
-        workspaceId: input.workspaceId,
-        citations: input.citations,
-        citationEvidence: input.citationEvidence,
-        answerText: input.answer,
-      });
-    } catch (err) {
-      this.logger.error(
-        `Citation image resolution failed for workspace ${input.workspaceId}; ` +
-          `degrading ${input.citations.length} citation(s) to images: []`,
-        err instanceof Error ? err.stack : undefined,
-      );
-      return emptyImages();
-    }
+      agentAccess,
+      'knowledge_query',
+    );
   }
 
   @HttpCode(HttpStatus.OK)
@@ -409,7 +196,7 @@ export class LlmWikiController {
       if (!this.agentAccessService) {
         throw new ForbiddenException('Agent page authorization unavailable');
       }
-      await this.agentAccessService.assertPageReadable(agentAccess, page);
+      await this.agentAccessService.assertPageReadable(agentAccess, page, user);
     } else {
       await this.pageAccessService.validateCanReadCitationSourceWithPermissions(
         page,
@@ -460,7 +247,6 @@ export class LlmWikiController {
       workspaceId: workspace.id,
       userId: user.id,
       spaceId: dto.spaceId,
-      limit: dto.limit,
     });
   }
 
@@ -470,9 +256,6 @@ export class LlmWikiController {
     @Param('pageId', ParseUUIDPipe) pageId: string,
     @AuthUser() user: User,
   ) {
-    if (user.role === UserRole.OWNER) {
-      return { expiresAt: null, step: 0 };
-    }
     const state = await this.cacheManager?.get<{
       step: number;
       expiresAt: number;
@@ -493,15 +276,31 @@ export class LlmWikiController {
 
   @HttpCode(HttpStatus.OK)
   @Get('pages/:pageId/compile-status')
+  @AgentCallable(AgentCapability.PAGE_READ)
   async getPageCompileStatus(
     @Param('pageId', ParseUUIDPipe) pageId: string,
     @AuthWorkspace() workspace: Workspace,
+    @AuthUser() user: User,
+    @AgentAccess() agentAccess?: AgentAccessContext,
   ) {
     const page = await this.pageRepo.findById(pageId);
     if (!page || page.workspaceId !== workspace.id || page.deletedAt !== null) {
       throw new NotFoundException('Page not found');
     }
+    await this.assertAgentPageScope(agentAccess, page);
+    await this.pageAccessService.validateCanView(page, user);
     return this.buildPageCompileStatus(page);
+  }
+
+  private async assertAgentPageScope(
+    agentAccess: AgentAccessContext | undefined,
+    page: { workspaceId: string; spaceId: string },
+  ): Promise<void> {
+    if (!agentAccess) return;
+    if (!this.agentAccessService) {
+      throw new ForbiddenException('Agent page authorization unavailable');
+    }
+    await this.agentAccessService.assertPageInScope(agentAccess, page);
   }
 
   private async buildPageCompileStatus(page: {
@@ -534,14 +333,15 @@ export class LlmWikiController {
     };
   }
 
-  /** Saves the page publish mode without publishing the page. */
   @HttpCode(HttpStatus.OK)
   @Post('pages/:pageId/index-mode')
+  @AgentCallable(AgentCapability.PAGE_PUBLISH)
   async setPageIndexMode(
     @Param('pageId', ParseUUIDPipe) pageId: string,
     @Body() dto: PageIndexModeDto,
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
+    @AgentAccess() agentAccess?: AgentAccessContext,
   ) {
     if (!this.chatService.isEnabledForWorkspace(workspace)) {
       throw new ForbiddenException(
@@ -559,6 +359,7 @@ export class LlmWikiController {
     if (!page || page.workspaceId !== workspace.id || page.deletedAt !== null) {
       throw new NotFoundException('Page not found');
     }
+    await this.assertAgentPageScope(agentAccess, page);
 
     await this.pageAccessService.validateCanEdit(page, user);
 
@@ -583,11 +384,13 @@ export class LlmWikiController {
 
   @HttpCode(HttpStatus.OK)
   @Post('pages/:pageId/publish')
+  @AgentCallable(AgentCapability.PAGE_PUBLISH)
   async publishPageKnowledge(
     @Param('pageId', ParseUUIDPipe) pageId: string,
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
     @Body() dto: PagePublishDto = {},
+    @AgentAccess() agentAccess?: AgentAccessContext,
   ) {
     if (!this.chatService.isEnabledForWorkspace(workspace)) {
       throw new ForbiddenException(
@@ -602,11 +405,10 @@ export class LlmWikiController {
     if (!page || page.workspaceId !== workspace.id || page.deletedAt !== null) {
       throw new NotFoundException('Page not found');
     }
+    await this.assertAgentPageScope(agentAccess, page);
 
     await this.pageAccessService.validateCanEdit(page, user);
 
-    // A locked Space mode ignores the requested page mode and leaves the
-    // stored page setting untouched; `inherit` clears the page setting.
     const resolved = await this.resolvePageIndexMode(page);
     const spaceLocked = isKnowledgeIndexMode(resolved.spaceIndexMode);
     const requestedMode = dto.indexMode ?? KNOWLEDGE_PAGE_INDEX_MODE_INHERIT;
@@ -620,14 +422,11 @@ export class LlmWikiController {
       spaceIndexMode: resolved.spaceIndexMode,
     });
 
-    const bypassCooldown = user.role === UserRole.OWNER;
     const cooldownKey = this.publishCooldownKey(page.id);
-    const cooldown = bypassCooldown
-      ? undefined
-      : await this.cacheManager?.get<{
-          step: number;
-          expiresAt: number;
-        }>(cooldownKey);
+    const cooldown = await this.cacheManager?.get<{
+      step: number;
+      expiresAt: number;
+    }>(cooldownKey);
     if (cooldown && cooldown.expiresAt > Date.now()) {
       throw new HttpException(
         {
@@ -649,19 +448,17 @@ export class LlmWikiController {
       updatedBy: user.id,
     });
     const run = request.run!;
-    if (!bypassCooldown) {
-      const step = Math.min(
-        (cooldown?.step ?? 0) + 1,
-        LlmWikiController.PUBLISH_COOLDOWN_MS.length,
-      );
-      const expiresAt =
-        Date.now() + LlmWikiController.PUBLISH_COOLDOWN_MS[step - 1];
-      await this.cacheManager?.set(
-        cooldownKey,
-        { step, expiresAt },
-        LlmWikiController.PUBLISH_COOLDOWN_TTL,
-      );
-    }
+    const step = Math.min(
+      (cooldown?.step ?? 0) + 1,
+      LlmWikiController.PUBLISH_COOLDOWN_MS.length,
+    );
+    const expiresAt =
+      Date.now() + LlmWikiController.PUBLISH_COOLDOWN_MS[step - 1];
+    await this.cacheManager?.set(
+      cooldownKey,
+      { step, expiresAt },
+      LlmWikiController.PUBLISH_COOLDOWN_TTL,
+    );
     const result = {
       pageId: page.id,
       spaceId: page.spaceId,
@@ -912,7 +709,7 @@ export class LlmWikiController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    this.assertDiagnosticsEnabled(workspace);
+    this.assertDiagnosticsAccess(user, workspace);
     const spaceIds = await this.findAuthorizedDiagnosticSpaceIds(
       dto.spaceIds,
       user,
@@ -922,7 +719,7 @@ export class LlmWikiController {
       workspaceId: workspace.id,
       spaceIds,
       enforceSpaceScope: true,
-      canViewGlobalQueues: user.role === UserRole.OWNER,
+      canViewGlobalQueues: true,
     });
   }
 
@@ -933,7 +730,7 @@ export class LlmWikiController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    this.assertDiagnosticsEnabled(workspace);
+    this.assertDiagnosticsAccess(user, workspace);
     const spaceIds = await this.findAuthorizedDiagnosticSpaceIds(
       dto.spaceIds,
       user,
@@ -958,7 +755,7 @@ export class LlmWikiController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    this.assertDiagnosticsEnabled(workspace);
+    this.assertDiagnosticsAccess(user, workspace);
     const spaceIds = await this.findAuthorizedDiagnosticSpaceIds(
       dto.spaceIds,
       user,
@@ -1069,7 +866,7 @@ export class LlmWikiController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    this.assertDiagnosticsEnabled(workspace);
+    this.assertDiagnosticsAccess(user, workspace);
     const spaceIds = await this.findAuthorizedDiagnosticSpaceIds(
       dto.spaceIds,
       user,
@@ -1098,7 +895,7 @@ export class LlmWikiController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    this.assertDiagnosticsEnabled(workspace);
+    this.assertDiagnosticsAccess(user, workspace);
     const spaceIds = await this.findAuthorizedDiagnosticSpaceIds(
       dto.spaceIds,
       user,
@@ -1117,7 +914,7 @@ export class LlmWikiController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    this.assertDiagnosticsEnabled(workspace);
+    this.assertDiagnosticsAccess(user, workspace);
     if (user.role !== UserRole.OWNER) {
       throw new ForbiddenException(
         'Knowledge quarantine diagnostics are restricted to workspace owners',
@@ -1141,7 +938,7 @@ export class LlmWikiController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    this.assertDiagnosticsEnabled(workspace);
+    this.assertDiagnosticsAccess(user, workspace);
     if (user.role !== UserRole.OWNER) {
       throw new ForbiddenException(
         'Knowledge retrieval diagnostics are restricted to workspace owners',
@@ -1159,7 +956,7 @@ export class LlmWikiController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    this.assertDiagnosticsEnabled(workspace);
+    this.assertDiagnosticsAccess(user, workspace);
     const spaceId = await this.diagnosticsService.findRunDiagnosticSpaceId({
       workspaceId: workspace.id,
       runId,
@@ -1192,7 +989,7 @@ export class LlmWikiController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
-    this.assertDiagnosticsEnabled(workspace);
+    this.assertDiagnosticsAccess(user, workspace);
     if (user.role !== UserRole.OWNER) {
       throw new ForbiddenException(
         'Knowledge worker diagnostics are restricted to workspace owners',
@@ -1298,10 +1095,6 @@ export class LlmWikiController {
       );
     }
 
-    // Refuse to retry while any involved Space still has a Run in flight. A
-    // retry mid-Run would coalesce into (or re-request) the live Run, and the
-    // cache reset below would null the still-published Run's extraction links.
-    // Ask the admin to wait for the current compilation to finish, then retry.
     const spacesWithActiveRun =
       await this.spaceCompilation.findSpaceIdsWithActiveRun({
         workspaceId: workspace.id,
@@ -1316,9 +1109,6 @@ export class LlmWikiController {
       );
     }
 
-    // Drop the durable image-understanding cache for these pages too. Without
-    // this, a retried Run would claim the prior `ready` extractions and skip
-    // the VLM, so images that failed or need refreshing are never recompiled.
     await this.spaceCompilation.clearImageExtractionCache({
       workspaceId: workspace.id,
       sourcePageIds: pageIds,
@@ -1328,7 +1118,6 @@ export class LlmWikiController {
         workspaceId: workspace.id,
         spaceId,
         trigger: 'page_retry',
-        // Compile only the selected failed pages, not the whole Space.
         targetSourcePageIds: spacePages.map((page) => page.id),
       })),
     );
@@ -1405,7 +1194,11 @@ export class LlmWikiController {
     }
   }
 
-  private assertDiagnosticsEnabled(workspace: Workspace): void {
+  private assertDiagnosticsAccess(user: User, workspace: Workspace): void {
+    this.assertAdmin(
+      user,
+      'Knowledge diagnostics are restricted to workspace admins',
+    );
     if (!this.chatService.isEnabledForWorkspace(workspace)) {
       throw new ForbiddenException(
         errorBody(
@@ -1547,10 +1340,6 @@ export class LlmWikiController {
   }
 }
 
-function hashQuery(query: string): string {
-  return `sha256:${createHash('sha256').update(query).digest('hex')}`;
-}
-
 function isModelConfigFeature(value: string): value is AiModelConfigFeature {
   return (
     value === 'compiler' ||
@@ -1558,22 +1347,6 @@ function isModelConfigFeature(value: string): value is AiModelConfigFeature {
     value === 'image' ||
     value === 'embedding'
   );
-}
-
-/**
- * Citation records are also consumed by external Skills. Keep internal
- * citation construction path-relative, but expose links using the configured
- * browser-facing APP_URL at the HTTP boundary. This avoids callers resolving
- * `/p/...` against the API listener (which may be a private backend port).
- */
-function mapCitationUrls<T extends { url: string }>(
-  citations: readonly T[],
-  appUrl?: string,
-): T[] {
-  return citations.map((citation) => ({
-    ...citation,
-    url: toAppCitationUrl(citation.url, appUrl),
-  }));
 }
 
 function toAppCitationUrl(url: string, appUrl?: string): string {

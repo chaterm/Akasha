@@ -1,0 +1,294 @@
+api:
+  name: iself 知识检索接口
+  description: >-
+    为 iself 智能体检索 Akasha 知识。请求须提供真实用户凭证和 agent API Key。
+    检索范围为用户可读空间与密钥绑定空间的并集，受限页面按该用户的页面授权过滤。
+  method: POST
+  path: /api/iself/llm-wiki/query
+  contentType: application/json
+
+authentication:
+  identity: 提供 x-token、个人 API Key（Authorization Bearer）或登录会话 Cookie 中的一种。
+  headers:
+    x-token:
+      required: false
+      type: string
+      description: >-
+        原始 SSO 访问 Token，不要添加 Bearer 前缀。系统会通过 HOIDC 校验 Token，
+        并将其映射为本次请求的身份主体，检索授权以该用户为准。
+    x-akasha-public-key:
+      required: true
+      type: string
+      description: >-
+        agent API Key。不构成身份，只把它绑定的空间追加到该用户的可检索范围上；
+        绑定空间内的受限页面仍需该用户自己有授权。
+
+request:
+  body:
+    required: true
+    type: object
+    requiredFields:
+      - query
+      - spaceIds
+    properties:
+      query:
+        type: string
+        required: true
+        minLength: 1
+        maxLength: 4000
+        description: 自然语言知识问题。
+      spaceIds:
+        type: array
+        required: true
+        uniqueItems: true
+        minItems: 1
+        items:
+          type: string
+          format: uuid
+        description: >-
+          要检索的知识空间。可以是 agent API Key 绑定的空间，也可以是该用户自己
+          有权限的空间；两者都不满足的空间不会返回结果。
+      labels:
+        type: array
+        required: false
+        uniqueItems: true
+        minItems: 1
+        maxItems: 25
+        items:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description: >-
+          可选的页面标签过滤条件。支持中文；多个标签按 OR 匹配，即页面命中任一标签
+          即可。标签会自动去除首尾空格、将内部空格转换为连字符，并将英文字母转为小写。
+          为避免混合编译内容越过过滤范围，知识块的所有源页面都必须命中至少一个指定标签。
+      chatContext:
+        type: array
+        required: false
+        maxItems: 30
+        items:
+          type: string
+          maxLength: 4000
+        description: 可选的历史对话内容，用于辅助理解当前问题。
+      attachments:
+        type: boolean
+        required: false
+        default: false
+        description: >-
+          传入 true 时，在响应顶层返回 attachments 列表，仅包含本次最终直接命中块内
+          关联的有效非图片附件及签名下载地址，最多 5 个。未传入或传入 false 时，
+          不返回 attachments 字段。该字段不受 includeCitations 影响。
+      includeCitations:
+        type: boolean
+        required: false
+        default: false
+        description: >-
+          是否附带引用资料，只控制 citations 相关内容。不会开启顶层 attachments 列表。
+      generalKnowledgeEnabled:
+        type: boolean
+        required: false
+        default: false
+        description: >-
+          传入 true 时，当授权范围内没有检索结果或结果不足时，允许回答模型使用
+          通用知识兜底。iself 不会自动使用用户界面中的通用知识偏好配置。
+      scoreThreshold:
+        type: number
+        required: false
+        default: 0.45
+        minimum: 0
+        maximum: 2
+        description: >-
+          语义召回允许的最大 cosine distance。值越小，召回越严格；值越大，召回
+          越宽松。该参数只影响语义候选，词法匹配和标题精确匹配仍使用原有规则。
+      rawResultsOnly:
+        type: boolean
+        required: false
+        default: false
+        description: >-
+          传入 true 时，跳过答案生成大模型，直接返回检索与打包后的原始结果
+          （citations / retrievedSources / snippets / citationEvidence 等字段照常填充），
+          此时 answer 恒为空字符串，answerMode 仅为 knowledge（有命中）或 no_match
+          （无命中），且不会触发通用知识兜底（即使 generalKnowledgeEnabled 为 true）。
+          适用于希望自行处理检索证据、对响应延迟敏感的调用方。查询改写仍会执行，
+          除非通过 queryRewriteEnabled 显式关闭。
+      queryRewriteEnabled:
+        type: boolean
+        required: false
+        default: true
+        description: >-
+          是否执行大模型查询改写（将 chatContext 合并为独立的检索查询）。默认开启。
+          传入 false 时跳过改写，直接使用原始 query 检索，此时响应不返回 retrievalQuery。
+
+examples:
+  request:
+    headers:
+      x-token: <sso 或 iself token>
+      x-akasha-public-key: <公共检索 API key>
+    body:
+      query: 如何配置 Kafka？
+      spaceIds:
+        - 00000000-0000-4000-8000-000000000001
+      labels:
+        - 项目计划
+        - kafka
+      includeCitations: true
+      generalKnowledgeEnabled: false
+      scoreThreshold: 0.6
+
+response:
+  status: 200
+  body:
+    type: object
+    properties:
+      answer:
+        type: string
+        description: >-
+          答案正文。当请求参数 rawResultsOnly 为 true 时，此字段恒为空字符串。
+      answerMode:
+        type: string
+        enum:
+          - knowledge
+          - no_match
+          - general
+        description: >-
+          答案来源模式。rawResultsOnly 为 true 时只可能是 knowledge（有检索证据）
+          或 no_match（无检索证据），不会出现 general。
+      retrievalQuery:
+        type: string
+        required: false
+        description: >-
+          如果发生查询改写，返回实际用于检索的查询文本。当 queryRewriteEnabled 为
+          false 或未发生改写时不返回该字段。
+      citations:
+        type: array
+        items:
+          $ref: "#/definitions/citation"
+      citationEvidence:
+        type: array
+        items:
+          $ref: "#/definitions/citationEvidence"
+      retrievedSources:
+        type: array
+        description: >-
+          本次实际检索并打包的来源。即使回答模型最终选择 general，该字段仍保留；
+          citations 仍为空，表示通用知识回答没有引用这些来源。显式请求 general 且未执行
+          检索时为空。
+        items:
+          $ref: "#/definitions/citation"
+      snippets:
+        type: array
+        description: >-
+          本次实际检索并打包的文本片段。即使回答模型最终选择 general，该字段仍保留，
+          便于评测和诊断模型为何未采用已检索证据。显式请求 general 且未执行检索时为空。
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            title:
+              type: string
+            text:
+              type: string
+            retrievalReasons:
+              type: array
+              items:
+                type: string
+            sourceWindows:
+              type: array
+              items:
+                $ref: "#/definitions/sourceWindow"
+      warnings:
+        type: array
+        items:
+          type: string
+      retrievalReasons:
+        type: array
+        items:
+          type: string
+      budget:
+        type: object
+        properties:
+          maxContextLength: { type: number }
+          usedContextLength: { type: number }
+          remainingContextLength: { type: number }
+          includedItemCount: { type: number }
+          omittedItemCount: { type: number }
+          responseReserve: { type: number }
+          perItemMaxLength: { type: number }
+      completenessNotice:
+        type: string
+      attachments:
+        required: false
+        description: >-
+          仅当请求参数 attachments 为 true 时返回。包含本次最终直接命中块内关联的
+          有效非图片附件，最多 5 个；不包含同页其他位置、同步块归属附件或扩展上下文
+          中的附件。sourcePageId 未必出现在模型最终选择的 citations 中。
+        type: array
+        maxItems: 5
+        items:
+          $ref: "#/definitions/attachment"
+
+definitions:
+  citation:
+    type: object
+    properties:
+      sourcePageId: { type: string, format: uuid }
+      title: { type: string }
+      url: { type: string }
+      images:
+        type: array
+        description: 引用页面关联的图片列表，可能为空。
+        items:
+          type: object
+          properties:
+            attachmentId: { type: string, format: uuid }
+            fileName: { type: string }
+            mimeType: { type: string }
+            url: { type: string }
+            description: { type: string }
+  citationEvidence:
+    type: object
+    properties:
+      sourcePageId: { type: string, format: uuid }
+      title: { type: string }
+      url: { type: string }
+      excerpts:
+        type: array
+        items:
+          type: object
+          properties:
+            text: { type: string }
+            sourceRange: { type: object }
+            quoteHash: { type: string }
+  sourceWindow:
+    type: object
+    properties:
+      sourcePageId: { type: string, format: uuid }
+      title: { type: string }
+      url: { type: string }
+      text: { type: string }
+      sourceRange: { type: object }
+      quoteHash: { type: string }
+  attachment:
+    type: object
+    properties:
+      attachmentId: { type: string, format: uuid }
+      sourcePageId: { type: string, format: uuid }
+      fileName: { type: string }
+      mimeType: { type: string, nullable: true }
+      fileSize: { type: number, nullable: true }
+      url:
+        type: string
+        description: 附件的签名公开下载地址。
+
+errors:
+  400:
+    description: >-
+      请求参数校验失败，例如 UUID、布尔值格式错误，或 scoreThreshold 超出范围。
+  401:
+    description: >-
+      用户凭证缺失或无效、用户不是当前工作区成员，或 agent API Key 缺失/无效/
+      已轮换。agent API Key 必须随人类凭据一同提供，单独提供不构成身份。
+  403:
+    description: >-
+      工作区未启用 AI 知识问答。

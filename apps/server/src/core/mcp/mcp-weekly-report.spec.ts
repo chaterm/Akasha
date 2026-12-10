@@ -41,9 +41,9 @@ function subject() {
     save: jest.fn().mockResolvedValue({ status: 'created' }),
   };
   const spaceRepo = {
-    findPersonalSpaceForUser: jest
+    findPersonalSpacesForUser: jest
       .fn()
-      .mockResolvedValue({ id: 'actual-space' }),
+      .mockResolvedValue([{ id: 'actual-space', isDefaultPersonal: true }]),
   };
   Object.assign(service, {
     templateService,
@@ -138,7 +138,7 @@ describe('Weekly report MCP integration', () => {
     }
   });
   it.each([
-    ['SSO', user, undefined],
+    ['SSO', user],
     [
       'Agent',
       withApiKeyAccess(user, {
@@ -146,22 +146,19 @@ describe('Weekly report MCP integration', () => {
         keyType: ApiKeyType.AGENT,
         personalSpaceId: null,
       }),
-      { delegatedUserId: 'user-1' },
     ],
     [
       'legacy untyped key',
       withApiKeyAccess(user, { apiKeyId: 'old', personalSpaceId: 'cached' }),
-      undefined,
     ],
   ])(
     'registers all four tools but rejects %s before domain access',
-    async (_name, currentUser, agentAccess) => {
+    async (_name, currentUser) => {
       const { service, templateService, weeklyReportService, spaceRepo } =
         subject();
       const { handlers, server } = registered(service, {
         user: currentUser,
         workspace,
-        agentAccess,
       });
       for (const name of [
         'list_templates',
@@ -241,7 +238,7 @@ describe('Weekly report MCP integration', () => {
       user: personalUser(),
       workspace,
     });
-    expect(spaceRepo.findPersonalSpaceForUser).toHaveBeenCalledWith({
+    expect(spaceRepo.findPersonalSpacesForUser).toHaveBeenCalledWith({
       userId: user.id,
       workspaceId: workspace.id,
     });
@@ -251,7 +248,7 @@ describe('Weekly report MCP integration', () => {
       personalSpaceId: 'actual-space',
     });
     expect(JSON.stringify(result)).not.toContain('never-output-key');
-    spaceRepo.findPersonalSpaceForUser.mockResolvedValue(undefined);
+    spaceRepo.findPersonalSpacesForUser.mockResolvedValue([]);
     expect(
       (await service.getCurrentUser({ user: personalUser(), workspace }))
         .personalSpaceId,
@@ -282,7 +279,7 @@ describe('Weekly report MCP integration', () => {
         personalSpaceId: null,
       });
       expect(result.isError).toBeUndefined();
-      expect(spaceRepo.findPersonalSpaceForUser).not.toHaveBeenCalled();
+      expect(spaceRepo.findPersonalSpacesForUser).not.toHaveBeenCalled();
       await server.close();
     },
   );

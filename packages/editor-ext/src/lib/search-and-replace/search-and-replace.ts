@@ -20,57 +20,31 @@
  SOFTWARE.
  ***/
 
-import { Extension, Range, type Dispatch } from "@tiptap/core";
-import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { Extension, Range, type Dispatch } from '@tiptap/core';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import {
   Plugin,
   PluginKey,
   type EditorState,
   type Transaction,
-} from "@tiptap/pm/state";
-import { Node as PMNode, Mark } from "@tiptap/pm/model";
+} from '@tiptap/pm/state';
+import { Node as PMNode, Mark } from '@tiptap/pm/model';
 
-declare module "@tiptap/core" {
+declare module '@tiptap/core' {
   interface Storage {
     searchAndReplace: SearchAndReplaceStorage;
   }
   interface Commands<ReturnType> {
     search: {
-      /**
-       * @description Set search term in extension.
-       */
-      setSearchTerm: (searchTerm: string) => ReturnType;
-      /**
-       * @description Set replace term in extension.
-       */
+      setSearchTerms: (searchTerms: string[]) => ReturnType;
+      setWholeWord: (wholeWord: boolean) => ReturnType;
       setReplaceTerm: (replaceTerm: string) => ReturnType;
-      /**
-       * @description Set case sensitivity in extension.
-       */
       setCaseSensitive: (caseSensitive: boolean) => ReturnType;
-      /**
-       * @description Reset current search result to first instance.
-       */
       resetIndex: () => ReturnType;
-      /**
-       * @description Find next instance of search result.
-       */
       nextSearchResult: () => ReturnType;
-      /**
-       * @description Find previous instance of search result.
-       */
       previousSearchResult: () => ReturnType;
-      /**
-       * @description Replace first instance of search result with given replace term.
-       */
       replace: () => ReturnType;
-      /**
-       * @description Replace all instances of search result with given replace term.
-       */
       replaceAll: () => ReturnType;
-      /**
-       * @description Find selected instance of search result.
-       */
       selectCurrentItem: () => ReturnType;
     };
   }
@@ -82,14 +56,24 @@ interface TextNodesWithPosition {
 }
 
 const getRegex = (
-  s: string,
+  searchTerms: string[],
   disableRegex: boolean,
   caseSensitive: boolean,
+  wholeWord: boolean,
 ): RegExp => {
-  return RegExp(
-    disableRegex ? s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : s,
-    caseSensitive ? "gu" : "gui",
-  );
+  const terms = searchTerms.filter(Boolean).sort((a, b) => b.length - a.length);
+
+  const pattern = terms
+    .map((term) =>
+      disableRegex ? term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : term,
+    )
+    .join('|');
+
+  const finalPattern = wholeWord
+    ? `(?<![\\p{L}\\p{N}_])(?:${pattern})(?![\\p{L}\\p{N}_])`
+    : pattern;
+
+  return new RegExp(finalPattern, caseSensitive ? 'gu' : 'giu');
 };
 
 interface ProcessedSearches {
@@ -143,7 +127,7 @@ function processSearches(
     );
 
     for (const m of matches) {
-      if (m[0] === "") break;
+      if (m[0] === '') break;
 
       if (m.index !== undefined) {
         results.push({
@@ -188,7 +172,6 @@ const replace = (
   if (dispatch) {
     const tr = state.tr;
 
-    // Get all marks that span the text being replaced
     const marksSet = new Set<Mark>();
     state.doc.nodesBetween(from, to, (node) => {
       if (node.isText && node.marks) {
@@ -197,15 +180,13 @@ const replace = (
     });
 
     const marks = Array.from(marksSet);
-    
-    // Delete the old text
+
     tr.delete(from, to);
 
-    // Only insert new text if replaceTerm is not empty (allows for deletion when replaceTerm is empty)
     if (replaceTerm) {
       tr.insert(from, state.schema.text(replaceTerm, marks));
     }
-    
+
     dispatch(tr);
   }
 };
@@ -219,11 +200,9 @@ const replaceAll = (
 
   if (!resultsCopy.length) return;
 
-  // Process replacements in reverse order to avoid position shifting issues
   for (let i = resultsCopy.length - 1; i >= 0; i -= 1) {
     const { from, to } = resultsCopy[i];
 
-    // Get all marks that span the text being replaced
     const marksSet = new Set<Mark>();
     tr.doc.nodesBetween(from, to, (node) => {
       if (node.isText && node.marks) {
@@ -232,11 +211,9 @@ const replaceAll = (
     });
 
     const marks = Array.from(marksSet);
-    
-    // Delete the old text
+
     tr.delete(from, to);
 
-    // Only insert new text if replaceTerm is not empty (allows for deletion when replaceTerm is empty)
     if (replaceTerm) {
       tr.insert(from, tr.doc.type.schema.text(replaceTerm, marks));
     }
@@ -246,7 +223,7 @@ const replaceAll = (
 };
 
 export const searchAndReplacePluginKey = new PluginKey(
-  "searchAndReplacePlugin",
+  'searchAndReplacePlugin',
 );
 
 export interface SearchAndReplaceOptions {
@@ -255,12 +232,14 @@ export interface SearchAndReplaceOptions {
 }
 
 export interface SearchAndReplaceStorage {
-  searchTerm: string;
+  searchTerms: string[];
   replaceTerm: string;
   results: Range[];
-  lastSearchTerm: string;
+  lastSearchTerms: string[];
   caseSensitive: boolean;
   lastCaseSensitive: boolean;
+  wholeWord: boolean;
+  lastWholeWord: boolean;
   resultIndex: number;
   lastResultIndex: number;
 }
@@ -269,22 +248,24 @@ export const SearchAndReplace = Extension.create<
   SearchAndReplaceOptions,
   SearchAndReplaceStorage
 >({
-  name: "searchAndReplace",
+  name: 'searchAndReplace',
 
   addOptions() {
     return {
-      searchResultClass: "search-result",
+      searchResultClass: 'search-result',
       disableRegex: true,
     };
   },
 
   addStorage() {
     return {
-      searchTerm: "",
-      replaceTerm: "",
+      searchTerms: [],
+      replaceTerm: '',
       results: [],
-      lastSearchTerm: "",
+      lastSearchTerms: [],
       caseSensitive: false,
+      wholeWord: false,
+      lastWholeWord: false,
       lastCaseSensitive: false,
       resultIndex: 0,
       lastResultIndex: 0,
@@ -293,10 +274,20 @@ export const SearchAndReplace = Extension.create<
 
   addCommands() {
     return {
-      setSearchTerm:
-        (searchTerm: string) =>
+      setSearchTerms:
+        (searchTerms: string[]) =>
         ({ editor }) => {
-          editor.storage.searchAndReplace.searchTerm = searchTerm;
+          editor.storage.searchAndReplace.searchTerms =
+            searchTerms.filter(Boolean);
+
+          editor.storage.searchAndReplace.wholeWord = false;
+
+          return false;
+        },
+      setWholeWord:
+        (wholeWord: boolean) =>
+        ({ editor }) => {
+          editor.storage.searchAndReplace.wholeWord = wholeWord;
 
           return false;
         },
@@ -359,9 +350,6 @@ export const SearchAndReplace = Extension.create<
 
           replace(replaceTerm, results, resultIndex, { state, dispatch });
 
-          // After replace, adjust index if needed
-          // The results will be recalculated by the plugin, but we need to ensure
-          // the index doesn't exceed the new bounds
           setTimeout(() => {
             const newResultsLength =
               editor.storage.searchAndReplace.results.length;
@@ -369,7 +357,6 @@ export const SearchAndReplace = Extension.create<
               newResultsLength > 0 &&
               editor.storage.searchAndReplace.resultIndex >= newResultsLength
             ) {
-              // Keep the same position if possible, otherwise go to the last result
               editor.storage.searchAndReplace.resultIndex = Math.min(
                 resultIndex,
                 newResultsLength - 1,
@@ -409,8 +396,10 @@ export const SearchAndReplace = Extension.create<
     const editor = this.editor;
     const { searchResultClass, disableRegex } = this.options;
 
-    const setLastSearchTerm = (t: string) =>
-      (editor.storage.searchAndReplace.lastSearchTerm = t);
+    const setLastSearchTerms = (terms: string[]) =>
+      (editor.storage.searchAndReplace.lastSearchTerms = [...terms]);
+    const setLastWholeWord = (t: boolean) =>
+      (editor.storage.searchAndReplace.lastWholeWord = t);
     const setLastCaseSensitive = (t: boolean) =>
       (editor.storage.searchAndReplace.lastCaseSensitive = t);
     const setLastResultIndex = (t: number) =>
@@ -423,34 +412,41 @@ export const SearchAndReplace = Extension.create<
           init: () => DecorationSet.empty,
           apply({ doc, docChanged }, oldState) {
             const {
-              searchTerm,
-              lastSearchTerm,
-              caseSensitive,
+              searchTerms,
               lastCaseSensitive,
+              lastSearchTerms,
+              caseSensitive,
+              wholeWord,
+              lastWholeWord,
               resultIndex,
               lastResultIndex,
             } = editor.storage.searchAndReplace;
 
             if (
               !docChanged &&
-              lastSearchTerm === searchTerm &&
+              searchTerms.length === lastSearchTerms.length &&
+              searchTerms.every(
+                (term, index) => term === lastSearchTerms[index],
+              ) &&
               lastCaseSensitive === caseSensitive &&
+              lastWholeWord === wholeWord &&
               lastResultIndex === resultIndex
             )
               return oldState;
 
-            setLastSearchTerm(searchTerm);
+            setLastSearchTerms(searchTerms);
             setLastCaseSensitive(caseSensitive);
+            setLastWholeWord(wholeWord);
             setLastResultIndex(resultIndex);
 
-            if (!searchTerm) {
+            if (searchTerms.length === 0) {
               editor.storage.searchAndReplace.results = [];
               return DecorationSet.empty;
             }
 
             const { decorationsToReturn, results } = processSearches(
               doc,
-              getRegex(searchTerm, disableRegex, caseSensitive),
+              getRegex(searchTerms, disableRegex, caseSensitive, wholeWord),
               searchResultClass,
               resultIndex,
             );

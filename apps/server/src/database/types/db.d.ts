@@ -110,6 +110,7 @@ export interface Attachments {
   filePath: string;
   fileSize: Int8 | null;
   id: Generated<string>;
+  indexedAt: Timestamp | null;
   mimeType: string | null;
   pageId: string | null;
   spaceId: string | null;
@@ -315,6 +316,7 @@ export interface KnowledgeChunks {
   createdAt: Generated<Timestamp>;
   embedding: string | null;
   embeddingDimensions: number | null;
+  embeddingInputHash: string | null;
   embeddingModel: string | null;
   embeddingProfile: string | null;
   endOffset: number | null;
@@ -1004,6 +1006,7 @@ export interface Spaces {
   deletedAt: Timestamp | null;
   description: string | null;
   id: Generated<string>;
+  isDefaultPersonal: Generated<boolean>;
   knowledgeGeneration: Generated<number>;
   logo: string | null;
   name: string | null;
@@ -1011,7 +1014,6 @@ export interface Spaces {
   settings: Json | null;
   slug: string;
   updatedAt: Generated<Timestamp>;
-  visibility: Generated<string>;
   workspaceId: string;
 }
 

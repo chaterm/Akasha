@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { createHash } from 'crypto';
 import { toSql as vectorToSql } from 'pgvector';
 import { InjectKysely } from 'nestjs-kysely';
 import { executeTx } from '@akasha/db/utils';
@@ -32,18 +31,18 @@ import {
   KnowledgeOperationBudget,
   mapKnowledgeOperations,
 } from './knowledge-operation-budget';
-import { stableKnowledgeUuid } from './knowledge-stable-id';
+import {
+  hashKnowledgeContent,
+  stableKnowledgeUuid,
+} from './knowledge-stable-id';
+import { runKnowledgeCompilationOperation } from '../../../common/helpers/knowledge-compilation-error';
 
-// This slices every content type, not only table rows. Batching does not alter
-// individual embedding inputs, so prose/attachment vector quality is unchanged.
-// The constant is the Bailian text-embedding-v4 per-request item limit.
 const KNOWLEDGE_EMBEDDING_BATCH_SIZE =
   BAILIAN_TEXT_EMBEDDING_V4_MAX_INPUTS_PER_REQUEST;
 
 export interface KnowledgeEmbeddingReuseStats {
   reusedCount: number;
   generatedCount: number;
-  /** Stored candidates re-embedded because their profile did not match. */
   profileMismatchCount: number;
 }
 
@@ -53,7 +52,6 @@ export interface KnowledgeImportResult {
   degradedRetrievalProfiles?: string[];
   skippedReason?: 'run_superseded';
   embedding?: KnowledgeEmbeddingReuseStats;
-  /** Largest merged shared artifact in this publication, for sizing the cap. */
   largestSharedArtifact?: {
     artifactId: string;
     canonicalKey: string | null;
@@ -68,9 +66,15 @@ export type KnowledgeImportStage =
   | 'import';
 
 type ArtifactChunk = NonNullable<CompiledKnowledgeArtifact['chunks']>[number];
-type ChunkIdentity = { id: string; stableKey: string };
+type ChunkIdentity = {
+  id: string;
+  stableKey: string;
+  embeddingText: string;
+  inputHash: string;
+};
+type ChunkEmbedding = KnowledgeEmbedding & { inputHash: string | null };
 type EmbeddedArtifactChunk = Omit<ArtifactChunk, 'embedding'> & {
-  embedding: KnowledgeEmbedding;
+  embedding: ChunkEmbedding;
 };
 
 export class KnowledgeCompilationValidationError extends Error {
@@ -130,20 +134,24 @@ export class KnowledgeImportService {
       quarantineInputs.length > 0
     ) {
       let quarantinePublicationRejected = false;
-      await executeTx(this.db, async (trx) => {
-        if (input.publicationGuard && !(await input.publicationGuard(trx))) {
-          quarantinePublicationRejected = true;
-          return;
-        }
-        await this.quarantineRepo.recordQuarantinedArtifacts(
-          {
-            workspaceId: input.input.workspaceId,
-            spaceId: input.input.spaceId,
-            artifacts: quarantineInputs,
-          },
-          trx,
-        );
-      });
+      await runKnowledgeCompilationOperation('import.transaction', () =>
+        executeTx(this.db, async (trx) => {
+          if (input.publicationGuard && !(await input.publicationGuard(trx))) {
+            quarantinePublicationRejected = true;
+            return;
+          }
+          await runKnowledgeCompilationOperation('import.quarantine', () =>
+            this.quarantineRepo.recordQuarantinedArtifacts(
+              {
+                workspaceId: input.input.workspaceId,
+                spaceId: input.input.spaceId,
+                artifacts: quarantineInputs,
+              },
+              trx,
+            ),
+          );
+        }),
+      );
       if (quarantinePublicationRejected) {
         return {
           importedArtifactCount: 0,
@@ -199,10 +207,6 @@ export class KnowledgeImportService {
       artifactsToPublish = isOriginalPagePublication
         ? [...materialized.artifacts, ...validation.accepted]
         : materialized.artifacts;
-      // Materialized artifacts union chunks from every source contribution, so
-      // they are checked one artifact at a time against the shared limit. The
-      // source-page budget above already covered this page's own output; the
-      // history of other sources must not be charged to this page.
       largestSharedArtifact = assertSharedArtifactChunkBudgets(
         operationBudget,
         materialized.artifacts,
@@ -272,7 +276,7 @@ export class KnowledgeImportService {
         stableKey: parent.stableKey,
         headingPath: parent.headingPath,
         text: parent.text,
-        contentHash: parent.contentHash ?? hashContent(parent.text),
+        contentHash: parent.contentHash ?? hashKnowledgeContent(parent.text),
         startOffset: parent.startOffset ?? null,
         endOffset: parent.endOffset ?? null,
         staleAt: null,
@@ -304,8 +308,9 @@ export class KnowledgeImportService {
         spaceId: artifact.spaceId,
         knowledgePageId: artifact.artifactId,
         text: chunk.text,
-        contentHash: chunk.contentHash ?? hashContent(chunk.text),
+        contentHash: chunk.contentHash ?? hashKnowledgeContent(chunk.text),
         embedding: chunk.embedding ? vectorToSql(chunk.embedding.vector) : null,
+        embeddingInputHash: chunk.embedding.inputHash,
         embeddingProfile: chunk.embedding?.profile ?? null,
         embeddingModel: chunk.embedding?.model ?? null,
         embeddingDimensions: chunk.embedding?.dimensions ?? null,
@@ -340,9 +345,6 @@ export class KnowledgeImportService {
           provenanceKind: 'synthesis_lineage',
         })),
       );
-      // Chunk id reuses the same deterministic key as the chunk row so the
-      // relation rows publish in the same transaction; occurrence_order keeps
-      // the in-block order for repeated attachments (§6.1 / §6.2).
       const chunkAttachments = chunks.flatMap((chunk, index) =>
         (artifact.chunks?.[index]?.attachmentOccurrences ?? []).map(
           (occurrence, occurrenceOrder) => ({
@@ -480,134 +482,170 @@ export class KnowledgeImportService {
       input.retireSources === true
     ) {
       operationBudget.throwIfAborted();
-      await executeTx(this.db, async (trx) => {
-        if (input.publicationGuard && !(await input.publicationGuard(trx))) {
-          publicationRejected = true;
-          return;
-        }
+      await runKnowledgeCompilationOperation('import.transaction', () =>
+        executeTx(this.db, async (trx) => {
+          if (input.publicationGuard && !(await input.publicationGuard(trx))) {
+            publicationRejected = true;
+            return;
+          }
 
-        if (input.retireSources) {
-          await this.sourceRepo.markSpaceSourcesStale(
-            {
-              workspaceId: input.input.workspaceId,
-              spaceId: input.input.spaceId,
-              sourcePageIds: uniqueSourcePageIds(input.input),
-            },
-            trx,
-          );
-        }
-
-        if (persistSources) {
-          for (const source of input.input.sources) {
-            const sourceRow = await this.sourceRepo.upsertPageSource(
-              {
-                workspaceId: source.workspaceId,
-                sourcePageId: source.sourcePageId,
-                sourceSpaceId: source.spaceId,
-                sourceType: 'docmost_page',
-                sourceVersion: source.sourceVersion,
-                contentHash: source.contentHash,
-                extractedText: source.text,
-                mimeType: 'text/plain',
-              },
-              trx,
-            );
-            const sourceChunks = chunkKnowledgeSource({
-              pageTitle: source.title,
-              text: source.text,
-            }).flatMap((parent) =>
-              parent.children.map((child) => ({
-                id: stableKnowledgeUuid(
-                  `${sourceRow.id}:${child.startOffset}:${child.endOffset}:${child.quoteHash}`,
+          if (input.retireSources) {
+            await runKnowledgeCompilationOperation(
+              'import.retire_sources',
+              () =>
+                this.sourceRepo.markSpaceSourcesStale(
+                  {
+                    workspaceId: input.input.workspaceId,
+                    spaceId: input.input.spaceId,
+                    sourcePageIds: uniqueSourcePageIds(input.input),
+                  },
+                  trx,
                 ),
-                text: child.text,
-                contentHash: child.quoteHash,
-                sourceRange: {
-                  startOffset: child.startOffset,
-                  endOffset: child.endOffset,
-                },
-                quoteHash: child.quoteHash,
-              })),
-            );
-            await this.sourceRepo.replaceSourceChunks(
-              {
-                workspaceId: source.workspaceId,
-                sourceId: sourceRow.id,
-                sourcePageId: source.sourcePageId,
-                chunks: sourceChunks,
-              },
-              trx,
             );
           }
-        }
 
-        if (contributionPublication) {
-          // Semantic artifacts use canonical IDs, so rollout from the older
-          // deterministic compiler can otherwise leave two active summaries
-          // for one source. Stale source-owned summaries and publish the new
-          // canonical summary in the same transaction.
-          await this.capsuleRepo.markSourceArtifactsStaleBySourcePageIds(
-            {
-              workspaceId: input.input.workspaceId,
-              spaceId: input.input.spaceId,
-              sourcePageIds: [contributionPublication.sourcePageId],
-            },
-            trx,
-          );
-          await this.contributionRepo.replaceSourceContributions(
-            {
-              workspaceId: input.input.workspaceId,
-              spaceId: input.input.spaceId,
-              sourcePageId: contributionPublication.sourcePageId,
-              contributions: contributionPublication.contributions,
-            },
-            trx,
-          );
-          await this.capsuleRepo.markArtifactsStaleByIds(
-            {
-              workspaceId: input.input.workspaceId,
-              artifactIds: contributionPublication.removedArtifactIds,
-            },
-            trx,
-          );
-        } else if (input.retireSources) {
-          await this.capsuleRepo.markSourceArtifactsStaleBySourcePageIds(
-            {
-              workspaceId: input.input.workspaceId,
-              spaceId: input.input.spaceId,
-              sourcePageIds: uniqueSourcePageIds(input.input),
-            },
-            trx,
-          );
-        } else if (artifactInputs.length > 0) {
-          await this.capsuleRepo.markSourceArtifactsStaleBySourcePageIds(
-            {
-              workspaceId: input.input.workspaceId,
-              spaceId: input.input.spaceId,
-              sourcePageIds: uniqueSourcePageIds(input.input),
-            },
-            trx,
-          );
-        }
+          if (persistSources) {
+            for (const source of input.input.sources) {
+              const sourceRow = await runKnowledgeCompilationOperation(
+                'import.upsert_source',
+                () =>
+                  this.sourceRepo.upsertPageSource(
+                    {
+                      workspaceId: source.workspaceId,
+                      sourcePageId: source.sourcePageId,
+                      sourceSpaceId: source.spaceId,
+                      sourceType: 'docmost_page',
+                      sourceVersion: source.sourceVersion,
+                      contentHash: source.contentHash,
+                      extractedText: source.text,
+                      mimeType: 'text/plain',
+                    },
+                    trx,
+                  ),
+              );
+              const sourceChunks = chunkKnowledgeSource({
+                pageTitle: source.title,
+                text: source.text,
+              }).flatMap((parent) =>
+                parent.children.map((child) => ({
+                  id: stableKnowledgeUuid(
+                    `${sourceRow.id}:${child.startOffset}:${child.endOffset}:${child.quoteHash}`,
+                  ),
+                  text: child.text,
+                  contentHash: child.quoteHash,
+                  sourceRange: {
+                    startOffset: child.startOffset,
+                    endOffset: child.endOffset,
+                  },
+                  quoteHash: child.quoteHash,
+                })),
+              );
+              await runKnowledgeCompilationOperation(
+                'import.replace_source_chunks',
+                () =>
+                  this.sourceRepo.replaceSourceChunks(
+                    {
+                      workspaceId: source.workspaceId,
+                      sourceId: sourceRow.id,
+                      sourcePageId: source.sourcePageId,
+                      chunks: sourceChunks,
+                    },
+                    trx,
+                  ),
+              );
+            }
+          }
 
-        if (quarantineInputs.length > 0) {
-          await this.quarantineRepo.recordQuarantinedArtifacts(
-            {
-              workspaceId: input.input.workspaceId,
-              spaceId: input.input.spaceId,
-              artifacts: quarantineInputs,
-            },
-            trx,
-          );
-        }
+          if (contributionPublication) {
+            await runKnowledgeCompilationOperation(
+              'import.retire_source_artifacts',
+              () =>
+                this.capsuleRepo.markSourceArtifactsStaleBySourcePageIds(
+                  {
+                    workspaceId: input.input.workspaceId,
+                    spaceId: input.input.spaceId,
+                    sourcePageIds: [contributionPublication.sourcePageId],
+                  },
+                  trx,
+                ),
+            );
+            await runKnowledgeCompilationOperation(
+              'import.replace_contributions',
+              () =>
+                this.contributionRepo.replaceSourceContributions(
+                  {
+                    workspaceId: input.input.workspaceId,
+                    spaceId: input.input.spaceId,
+                    sourcePageId: contributionPublication.sourcePageId,
+                    contributions: contributionPublication.contributions,
+                  },
+                  trx,
+                ),
+            );
+            await runKnowledgeCompilationOperation(
+              'import.retire_artifacts',
+              () =>
+                this.capsuleRepo.markArtifactsStaleByIds(
+                  {
+                    workspaceId: input.input.workspaceId,
+                    artifactIds: contributionPublication.removedArtifactIds,
+                  },
+                  trx,
+                ),
+            );
+          } else if (input.retireSources) {
+            await runKnowledgeCompilationOperation(
+              'import.retire_source_artifacts',
+              () =>
+                this.capsuleRepo.markSourceArtifactsStaleBySourcePageIds(
+                  {
+                    workspaceId: input.input.workspaceId,
+                    spaceId: input.input.spaceId,
+                    sourcePageIds: uniqueSourcePageIds(input.input),
+                  },
+                  trx,
+                ),
+            );
+          } else if (artifactInputs.length > 0) {
+            await runKnowledgeCompilationOperation(
+              'import.retire_source_artifacts',
+              () =>
+                this.capsuleRepo.markSourceArtifactsStaleBySourcePageIds(
+                  {
+                    workspaceId: input.input.workspaceId,
+                    spaceId: input.input.spaceId,
+                    sourcePageIds: uniqueSourcePageIds(input.input),
+                  },
+                  trx,
+                ),
+            );
+          }
 
-        if (artifactInputs.length > 0) {
-          await this.capsuleRepo.upsertCompiledArtifacts(artifactInputs, trx);
-        }
+          if (quarantineInputs.length > 0) {
+            await runKnowledgeCompilationOperation('import.quarantine', () =>
+              this.quarantineRepo.recordQuarantinedArtifacts(
+                {
+                  workspaceId: input.input.workspaceId,
+                  spaceId: input.input.spaceId,
+                  artifacts: quarantineInputs,
+                },
+                trx,
+              ),
+            );
+          }
 
-        operationBudget.throwIfAborted();
-        await input.publicationComplete?.(trx);
-      });
+          if (artifactInputs.length > 0) {
+            await runKnowledgeCompilationOperation(
+              'import.upsert_artifacts',
+              () =>
+                this.capsuleRepo.upsertCompiledArtifacts(artifactInputs, trx),
+            );
+          }
+
+          operationBudget.throwIfAborted();
+          await input.publicationComplete?.(trx);
+        }),
+      );
     }
 
     if (publicationRejected) {
@@ -633,19 +671,6 @@ export class KnowledgeImportService {
     };
   }
 
-  /**
-   * Embeds the chunks about to be published, reusing stored vectors whose
-   * chunk id (which hashes the exact embedding input) is unchanged.
-   *
-   * The current embedding profile includes the output dimensions, which only a
-   * real provider response reveals, so it is never derived from configuration.
-   * Chunks without a stored candidate are embedded first; when every chunk has
-   * a candidate, the first one is re-embedded to learn the profile and its
-   * vector is used as its result. Only candidates whose profile equals that
-   * response profile are reused; the rest are embedded in a second pass. All
-   * responses in one publication must share a profile, otherwise the whole
-   * publication fails retryably instead of storing mixed profiles.
-   */
   private async embedArtifactChunks(
     artifacts: CompiledKnowledgeArtifact[],
     identitiesByArtifactId: Map<string, ChunkIdentity[]>,
@@ -660,7 +685,7 @@ export class KnowledgeImportService {
         compilerVersion: artifact.compilerVersion,
         chunk,
         index,
-        chunkId: identitiesByArtifactId.get(artifact.artifactId)![index].id,
+        identity: identitiesByArtifactId.get(artifact.artifactId)![index],
       })),
     );
     const stats: KnowledgeEmbeddingReuseStats = {
@@ -668,7 +693,7 @@ export class KnowledgeImportService {
       generatedCount: 0,
       profileMismatchCount: 0,
     };
-    const resolved = new Map<number, KnowledgeEmbedding>();
+    const resolved = new Map<number, ChunkEmbedding>();
     const pendingIndexes: number[] = [];
 
     for (let index = 0; index < entries.length; index += 1) {
@@ -678,7 +703,7 @@ export class KnowledgeImportService {
         entry.compilerVersion,
       );
       if (supplied) {
-        resolved.set(index, supplied);
+        resolved.set(index, { ...supplied, inputHash: null });
         continue;
       }
       pendingIndexes.push(index);
@@ -690,17 +715,23 @@ export class KnowledgeImportService {
         ? (
             await this.capsuleRepo.findChunkEmbeddingsByIds({
               workspaceId: artifacts[0].workspaceId,
-              chunkIds: pendingIndexes.map((index) => entries[index].chunkId),
+              chunkIds: pendingIndexes.map(
+                (index) => entries[index].identity.id,
+              ),
             })
           ).map((row) => [row.id, row])
         : [],
     );
-    const withCandidate = pendingIndexes.filter((index) =>
-      storedById.has(entries[index].chunkId),
-    );
-    const firstPass = pendingIndexes.filter(
-      (index) => !storedById.has(entries[index].chunkId),
-    );
+    const withCandidate: number[] = [];
+    const firstPass: number[] = [];
+    for (const index of pendingIndexes) {
+      const { id, inputHash } = entries[index].identity;
+      if (storedById.get(id)?.embeddingInputHash === inputHash) {
+        withCandidate.push(index);
+      } else {
+        firstPass.push(index);
+      }
+    }
     if (firstPass.length === 0 && withCandidate.length > 0) {
       firstPass.push(withCandidate.shift()!);
     }
@@ -723,7 +754,10 @@ export class KnowledgeImportService {
             true,
           );
         }
-        resolved.set(entryIndex, embedding);
+        resolved.set(entryIndex, {
+          ...embedding,
+          inputHash: entries[entryIndex].identity.inputHash,
+        });
       });
       stats.generatedCount += indexes.length;
     };
@@ -732,7 +766,8 @@ export class KnowledgeImportService {
 
     const secondPass: number[] = [];
     for (const index of withCandidate) {
-      const stored = storedById.get(entries[index].chunkId)!;
+      const { id, inputHash } = entries[index].identity;
+      const stored = storedById.get(id)!;
       if (
         currentProfile !== null &&
         stored.embeddingProfile === currentProfile &&
@@ -743,6 +778,7 @@ export class KnowledgeImportService {
           profile: stored.embeddingProfile,
           model: stored.embeddingModel ?? '',
           dimensions: stored.embeddingDimensions,
+          inputHash,
           ...(stored.embeddingTotalTokens !== null
             ? { totalTokens: stored.embeddingTotalTokens }
             : {}),
@@ -777,7 +813,7 @@ export class KnowledgeImportService {
   }
 
   private async embedIndexes(
-    entries: Array<{ chunk: ArtifactChunk }>,
+    entries: Array<{ identity: ChunkIdentity }>,
     indexes: number[],
     operationBudget: KnowledgeOperationBudget,
   ): Promise<KnowledgeEmbedding[]> {
@@ -793,10 +829,7 @@ export class KnowledgeImportService {
       batches,
       (batch) =>
         this.embedManyRequired(
-          batch.map(
-            (index) =>
-              entries[index].chunk.embeddingText ?? entries[index].chunk.text,
-          ),
+          batch.map((index) => entries[index].identity.embeddingText),
           operationBudget.signal,
         ),
       { batchSize: 20, concurrency: 2 },
@@ -822,8 +855,6 @@ export class KnowledgeImportService {
         : this.embeddingProvider.embedManyRequired(texts);
     }
 
-    // Compatibility for tests/custom providers during rollout. Production has
-    // embedManyRequired and therefore sends a real multi-value provider call.
     return mapKnowledgeOperations(
       texts,
       (text) => this.embedRequired(text, abortSignal),
@@ -841,8 +872,6 @@ export class KnowledgeImportService {
         : this.embeddingProvider.embedRequired(text);
     }
 
-    // Compatibility for injected test/dummy providers that implement the
-    // original best-effort interface. Production always uses embedRequired.
     const result = abortSignal
       ? await this.embeddingProvider.embedQuery(text, { abortSignal })
       : await this.embeddingProvider.embedQuery(text);
@@ -871,24 +900,10 @@ function assertPublicationChunkBudgets(
     }
   }
 
-  // Row-level table chunks are intentional: whole-table embeddings had poor
-  // recall. They receive a larger but still hard budget instead of allowing a
-  // table node to disable the ordinary 200-chunk guard for the entire page.
   budget.assertChunkCount(regularChunkCount);
   budget.assertTableRowCount(tableRowCount);
 }
 
-/**
- * Content identity for each chunk row. The id hashes the stable key together
- * with the exact embedding input, so reordering chunks keeps their ids, while
- * any change to text, table-row values, title or heading breadcrumb yields a
- * new id. Because the id pins the embedding input, a stored row with the same
- * id is a valid vector-reuse candidate (subject to a profile match).
- *
- * Legacy chunks without a stable key get one from their source lineage and
- * text instead of their array position; repeated identical legacy chunks are
- * told apart by occurrence order.
- */
 function buildChunkIdentities(
   artifact: CompiledKnowledgeArtifact,
 ): ChunkIdentity[] {
@@ -896,7 +911,7 @@ function buildChunkIdentities(
   return (artifact.chunks ?? []).map((chunk) => {
     let stableKey = chunk.stableKey;
     if (!stableKey) {
-      const identity = hashContent(
+      const identity = hashKnowledgeContent(
         `${JSON.stringify(
           (chunk.inputSourceRefs ?? []).map(sourceRefIdentity),
         )}|${chunk.text}`,
@@ -905,12 +920,14 @@ function buildChunkIdentities(
       legacyOccurrences.set(identity, occurrence);
       stableKey = `legacy:${identity.replace('sha256:', '').slice(0, 40)}:${occurrence}`;
     }
+    const embeddingText = chunk.embeddingText ?? chunk.text;
+    const inputHash = hashKnowledgeContent(embeddingText);
     return {
       stableKey,
+      embeddingText,
+      inputHash,
       id: stableKnowledgeUuid(
-        `${artifact.artifactId}:chunk:${stableKey}:${hashContent(
-          chunk.embeddingText ?? chunk.text,
-        )}`,
+        `${artifact.artifactId}:chunk:${stableKey}:${inputHash}`,
       ),
     };
   });
@@ -986,10 +1003,6 @@ function compilerEmbedding(
     model: compilerVersion,
     dimensions: vector.length,
   };
-}
-
-function hashContent(content: string): string {
-  return `sha256:${createHash('sha256').update(content).digest('hex')}`;
 }
 
 function toStoredSourceRange(source: KnowledgeSourceRef) {

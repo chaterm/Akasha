@@ -1,3 +1,4 @@
+import { KnowledgeQueryService } from './services/knowledge-query.service';
 import {
   BadRequestException,
   ConflictException,
@@ -25,10 +26,14 @@ import { AiModelConfigService } from './services/ai-model-config.service';
 import { AiModelConfigTestService } from './services/ai-model-config-test.service';
 import { SpaceAuthorizationService } from '../../core/space/services/space-authorization.service';
 import { PageAccessService } from '../../core/page/page-access/page-access.service';
-import { ApiKeyService } from '../api-key/api-key.service';
+import { AgentAccessService } from '../../core/page/page-access/agent-access.service';
+import type { AgentAccessContext } from '../../common/auth/agent-access-context';
 import { withApiKeyAccess } from '../../common/auth/api-key-access';
+import { ApiKeyType } from '../../common/auth/api-key-type';
 import { KnowledgeQueryType } from './dto/query-knowledge.dto';
 import { EnvironmentService } from '../../integrations/environment/environment.service';
+import { AGENT_CAPABILITY } from '../../common/decorators/agent-callable.decorator';
+import { AgentCapability } from '../../common/auth/agent-capability';
 
 describe('LlmWikiController', () => {
   it('rejects queries when workspace AI knowledge chat is disabled', async () => {
@@ -76,12 +81,7 @@ describe('LlmWikiController', () => {
           requestedSpaceIds: ['space-1'],
           effectiveSpaceIds: ['space-1'],
         },
-        // Internal retrieval detail the shared chat service attaches on every
-        // branch; the regular query API must strip it, never expose it (§7.1).
         attachmentHitContext: { directHitChunkIds: ['chunk-1'] },
-        // Phase timings are audit-only: stripped from the response below, and
-        // recorded under metadata.timings. ttftMs is measured from the
-        // generation request, so it is not bounded by the phases before it.
         timings: {
           rewriteMs: 310.2,
           retrievalMs: 412.3,
@@ -145,8 +145,6 @@ describe('LlmWikiController', () => {
       queryAuditRepo,
     });
 
-    // Exact match: proves attachmentHitContext/retrievalDiagnostics/retrievalScope
-    // are all stripped, not just absent from the mock.
     await expect(
       controller.queryKnowledge(
         { query: 'How do we use Kafka?', spaceIds: ['space-1'] },
@@ -173,8 +171,6 @@ describe('LlmWikiController', () => {
       query: 'How do we use Kafka?',
       spaceIds: ['space-1'],
       workspace: workspace(),
-      // Opt-in: without this the service does not return `timings`, so the
-      // audit row below would silently lose its phase breakdown.
       collectTimings: true,
     });
     expect(auditService.log).toHaveBeenCalledWith({
@@ -182,6 +178,7 @@ describe('LlmWikiController', () => {
       resourceType: AuditResource.KNOWLEDGE,
       resourceId: 'workspace-1',
       metadata: {
+        origin: 'knowledge_query',
         queryHash: expect.stringMatching(/^sha256:/),
         spaceIds: ['space-1'],
         requestedSpaceIds: ['space-1'],
@@ -201,8 +198,6 @@ describe('LlmWikiController', () => {
       authorizedCapsuleCount: 1,
       metadata: {
         origin: 'knowledge_query',
-        // Recorded so the knowledge/general split is queryable from the audit
-        // alone, matching what ai-chat and the MCP tool already store.
         answerMode: 'knowledge',
         spaceIds: ['space-1'],
         requestedSpaceIds: ['space-1'],
@@ -427,18 +422,15 @@ describe('LlmWikiController', () => {
         },
       }),
     };
-    const apiKeyService = {
-      validatePublicApiKey: jest.fn().mockResolvedValue({
-        apiKeyId: 'public-1',
-        spaceIds: ['space-1'],
-      }),
+    const agentAccessService = {
+      getBoundSpaceIds: jest.fn().mockResolvedValue(['space-1']),
     };
     const queryAuditRepo = {
       recordQuery: jest.fn().mockResolvedValue(undefined),
     };
     const controller = createController({
       chatService,
-      apiKeyService,
+      agentAccessService,
       queryAuditRepo,
     });
     const personalUser = withApiKeyAccess(user(), {
@@ -455,13 +447,12 @@ describe('LlmWikiController', () => {
         },
         personalUser,
         workspace(),
-        'public-token',
+        agentAccess(),
       ),
     ).resolves.toEqual(expect.objectContaining({ answer: 'Scoped answer' }));
 
-    expect(apiKeyService.validatePublicApiKey).toHaveBeenCalledWith(
-      'public-token',
-      'workspace-1',
+    expect(agentAccessService.getBoundSpaceIds).toHaveBeenCalledWith(
+      agentAccess(),
     );
     expect(chatService.chat).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -480,43 +471,78 @@ describe('LlmWikiController', () => {
     );
   });
 
-  it('rejects robot queries when a requested Space is outside the public key', async () => {
-    const apiKeyService = {
-      validatePublicApiKey: jest.fn().mockResolvedValue({
-        apiKeyId: 'public-1',
-        spaceIds: ['space-1'],
-      }),
+  it('uses a scoped session or SSO identity for robot queries', async () => {
+    const agentAccessService = {
+      getBoundSpaceIds: jest.fn().mockResolvedValue(['space-1', 'space-2']),
     };
     const chatService = {
       isEnabledForWorkspace: jest.fn().mockReturnValue(true),
-      chat: jest.fn(),
+      chat: jest.fn().mockResolvedValue({
+        answer: 'Scoped answer',
+        citations: [],
+        retrievalScope: {
+          requestedSpaceIds: ['space-2'],
+          effectiveSpaceIds: ['space-2'],
+        },
+      }),
     };
-    const controller = createController({ chatService, apiKeyService });
+    const controller = createController({ chatService, agentAccessService });
+
+    await controller.queryKnowledge(
+      {
+        type: KnowledgeQueryType.ROBOT,
+        query: 'Space the caller is not a member of',
+        spaceIds: ['space-2'],
+      },
+      user(),
+      workspace(),
+      agentAccess(),
+    );
+
+    expect(chatService.chat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'user-1',
+        spaceIds: ['space-2'],
+        supplementalSpaceIds: ['space-1', 'space-2'],
+      }),
+    );
+  });
+
+  it('allows a robot query with a personal API key and no Agent key', async () => {
+    const chatService = {
+      isEnabledForWorkspace: jest.fn().mockReturnValue(true),
+      chat: jest.fn().mockResolvedValue({
+        answer: 'Personal-key answer',
+        citations: [],
+      }),
+    };
+    const controller = createController({ chatService });
+    const personalUser = withApiKeyAccess(user(), {
+      apiKeyId: 'personal-1',
+      personalSpaceId: null,
+      keyType: ApiKeyType.PERSONAL,
+    });
 
     await expect(
       controller.queryKnowledge(
         {
           type: KnowledgeQueryType.ROBOT,
-          query: 'Out of scope',
-          spaceIds: ['space-2'],
+          query: 'Personal key only',
+          spaceIds: ['space-1'],
         },
-        withApiKeyAccess(user(), {
-          apiKeyId: 'personal-1',
-          personalSpaceId: null,
-        }),
+        personalUser,
         workspace(),
-        'public-token',
       ),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-    expect(chatService.chat).not.toHaveBeenCalled();
+    ).resolves.toEqual(
+      expect.objectContaining({ answer: 'Personal-key answer' }),
+    );
+    expect(chatService.chat).toHaveBeenCalledWith(
+      expect.objectContaining({ supplementalSpaceIds: undefined }),
+    );
   });
 
-  it('rejects robot queries authenticated only by a session', async () => {
-    const controller = createController({
-      apiKeyService: {
-        validatePublicApiKey: jest.fn(),
-      },
-    });
+  it('rejects a session-only robot query', async () => {
+    const controller = createController();
 
     await expect(
       controller.queryKnowledge(
@@ -527,12 +553,12 @@ describe('LlmWikiController', () => {
         },
         user(),
         workspace(),
-        'public-token',
+        undefined,
       ),
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
-  it('rejects an empty Public API key header for user queries', async () => {
+  it('rejects an Agent API key on user queries', async () => {
     const chatService = {
       isEnabledForWorkspace: jest.fn().mockReturnValue(true),
       chat: jest.fn(),
@@ -548,7 +574,7 @@ describe('LlmWikiController', () => {
         },
         user(),
         workspace(),
-        '',
+        agentAccess(),
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(chatService.chat).not.toHaveBeenCalled();
@@ -716,11 +742,7 @@ describe('LlmWikiController', () => {
     const controller = createController({ graphService });
 
     await expect(
-      controller.getGraph(
-        { spaceId: 'space-1', limit: 200 },
-        user(),
-        workspace(),
-      ),
+      controller.getGraph({ spaceId: 'space-1' }, user(), workspace()),
     ).resolves.toEqual({
       nodes: [{ id: 'kp-1', title: 'Kafka', spaceId: 'space-1', degree: 1 }],
       edges: [],
@@ -730,7 +752,6 @@ describe('LlmWikiController', () => {
       workspaceId: 'workspace-1',
       userId: 'user-1',
       spaceId: 'space-1',
-      limit: 200,
     });
   });
 
@@ -877,7 +898,6 @@ describe('LlmWikiController', () => {
       }),
       user(),
     );
-    // No explicit mode: clear the page override and follow the Space.
     expect(spaceCompilation.requestImmediatePagePublish).toHaveBeenCalledWith({
       workspaceId: 'workspace-1',
       spaceId: 'space-1',
@@ -902,10 +922,8 @@ describe('LlmWikiController', () => {
   });
 
   it.each([
-    // [requested, Space mode, stored page setting, saved, effective, reported]
     ['inherit', 'default', 'original', null, 'compiled', null],
     ['original', 'default', null, 'original', 'original', 'original'],
-    // A locked Space ignores the request and leaves the page setting alone.
     ['compiled', 'original', 'compiled', undefined, 'original', 'compiled'],
     ['inherit', 'compiled', null, undefined, 'compiled', null],
   ] as const)(
@@ -993,7 +1011,6 @@ describe('LlmWikiController', () => {
         pageIndexSettingsRepo,
       });
 
-      // Returns the full compile status so the client skips a refetch.
       await expect(
         controller.setPageIndexMode(
           page.id,
@@ -1052,7 +1069,9 @@ describe('LlmWikiController', () => {
   });
 
   it('reports Space-inherited modes in page compile status', async () => {
+    const validateCanView = jest.fn();
     const controller = createController({
+      pageAccessService: { validateCanView },
       pageRepo: {
         findById: jest.fn().mockResolvedValue({
           id: '11111111-1111-4111-8111-111111111111',
@@ -1080,17 +1099,128 @@ describe('LlmWikiController', () => {
       controller.getPageCompileStatus(
         '11111111-1111-4111-8111-111111111111',
         workspace(),
+        user(),
       ),
     ).resolves.toEqual(
       expect.objectContaining({
-        // The Space mode changed after publishing, so the page is stale.
         status: 'outdated',
         configuredIndexMode: 'original',
         pageIndexMode: null,
         spaceIndexMode: 'original',
       }),
     );
+    expect(validateCanView).toHaveBeenCalledWith(
+      expect.objectContaining({ spaceId: 'space-1' }),
+      user(),
+    );
   });
+
+  it('requires read access before loading page compile status', async () => {
+    const page = {
+      id: '11111111-1111-4111-8111-111111111111',
+      workspaceId: 'workspace-1',
+      spaceId: 'space-1',
+      deletedAt: null,
+    };
+    const getPageCompileStatus = jest.fn();
+    const controller = createController({
+      pageRepo: { findById: jest.fn().mockResolvedValue(page) },
+      pageAccessService: {
+        validateCanView: jest.fn().mockRejectedValue(new ForbiddenException()),
+      },
+      spaceCompilation: { getPageCompileStatus },
+    });
+
+    await expect(
+      controller.getPageCompileStatus(page.id, workspace(), user()),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(getPageCompileStatus).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['getPageCompileStatus', AgentCapability.PAGE_READ],
+    ['setPageIndexMode', AgentCapability.PAGE_PUBLISH],
+    ['publishPageKnowledge', AgentCapability.PAGE_PUBLISH],
+  ])('%s declares its Agent capability', (handler, capability) => {
+    expect(
+      Reflect.getMetadata(
+        AGENT_CAPABILITY,
+        (LlmWikiController.prototype as any)[handler],
+      ),
+    ).toBe(capability);
+  });
+
+  it.each([
+    [
+      'compile-status',
+      (controller: LlmWikiController, pageId: string) =>
+        controller.getPageCompileStatus(
+          pageId,
+          workspace(),
+          user(),
+          agentAccess(),
+        ),
+    ],
+    [
+      'index-mode',
+      (controller: LlmWikiController, pageId: string) =>
+        controller.setPageIndexMode(
+          pageId,
+          { indexMode: 'inherit' } as never,
+          user(),
+          workspace(),
+          agentAccess(),
+        ),
+    ],
+    [
+      'publish',
+      (controller: LlmWikiController, pageId: string) =>
+        controller.publishPageKnowledge(
+          pageId,
+          user(),
+          workspace(),
+          {},
+          agentAccess(),
+        ),
+    ],
+  ])(
+    '%s rejects pages outside the Agent key spaces before user checks',
+    async (_, call) => {
+      const page = {
+        id: '11111111-1111-4111-8111-111111111111',
+        workspaceId: 'workspace-1',
+        spaceId: 'space-2',
+        deletedAt: null,
+      };
+      const assertPageInScope = jest
+        .fn()
+        .mockRejectedValue(new ForbiddenException());
+      const validateCanView = jest.fn();
+      const validateCanEdit = jest.fn();
+      const requestImmediatePagePublish = jest.fn();
+      const controller = createController({
+        pageRepo: { findById: jest.fn().mockResolvedValue(page) },
+        pageAccessService: { validateCanView, validateCanEdit },
+        agentAccessService: { assertPageInScope },
+        spaceCompilation: { requestImmediatePagePublish },
+        pageIndexSettingsRepo: {
+          resolveMode: jest.fn().mockResolvedValue(null),
+          setMode: jest.fn(),
+        },
+      });
+
+      await expect(call(controller, page.id)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+      expect(assertPageInScope).toHaveBeenCalledWith(
+        expect.objectContaining({ apiKeyId: 'public-1' }),
+        page,
+      );
+      expect(validateCanView).not.toHaveBeenCalled();
+      expect(validateCanEdit).not.toHaveBeenCalled();
+      expect(requestImmediatePagePublish).not.toHaveBeenCalled();
+    },
+  );
 
   it('rejects immediate publish while the page cooldown is active', async () => {
     const cacheManager = {
@@ -1145,7 +1275,7 @@ describe('LlmWikiController', () => {
     expect(cacheManager.del).toHaveBeenCalled();
   });
 
-  it('lets owners publish immediately without starting a cooldown', async () => {
+  it('applies the publish cooldown to owners as well', async () => {
     const cacheManager = {
       get: jest
         .fn()
@@ -1153,10 +1283,7 @@ describe('LlmWikiController', () => {
       set: jest.fn(),
       del: jest.fn(),
     };
-    const requestImmediatePagePublish = jest.fn().mockResolvedValue({
-      disposition: 'created',
-      run: { id: 'run-1', spaceId: 'space-1', knowledgeGeneration: 7 },
-    });
+    const requestImmediatePagePublish = jest.fn();
     const controller = createController({
       cacheManager,
       pageAccessService: { validateCanEdit: jest.fn() },
@@ -1178,15 +1305,20 @@ describe('LlmWikiController', () => {
         owner,
         workspace(),
       ),
-    ).resolves.toEqual(expect.objectContaining({ runId: 'run-1' }));
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({
+        message: 'Page publish is cooling down',
+      }),
+      status: 429,
+    });
     await expect(
       controller.getPagePublishCooldown(
         '11111111-1111-4111-8111-111111111111',
         owner,
       ),
-    ).resolves.toEqual({ expiresAt: null, step: 0 });
-    expect(requestImmediatePagePublish).toHaveBeenCalled();
-    expect(cacheManager.get).not.toHaveBeenCalled();
+    ).resolves.toEqual(expect.objectContaining({ step: 1 }));
+    expect(requestImmediatePagePublish).not.toHaveBeenCalled();
+    expect(cacheManager.get).toHaveBeenCalled();
     expect(cacheManager.set).not.toHaveBeenCalled();
   });
 
@@ -1298,7 +1430,38 @@ describe('LlmWikiController', () => {
     expect(knowledgeQueue.add).not.toHaveBeenCalled();
   });
 
-  it('scopes the scalable Run summary to readable Spaces and hides global queues from admins', async () => {
+  it('rejects workspace members before reading diagnostics', async () => {
+    const diagnosticsService = {
+      findWorkspaceSpaceIds: jest.fn(),
+      findRunDiagnosticSpaceId: jest.fn(),
+    };
+    const controller = createController({ diagnosticsService });
+    const member = user();
+    const currentWorkspace = workspace();
+
+    const requests = [
+      controller.getRunDiagnosticsSummary({}, member, currentWorkspace),
+      controller.getRunDiagnostics({}, member, currentWorkspace),
+      controller.getDelayedPageDiagnostics({}, member, currentWorkspace),
+      controller.getPageCompilationLog({}, member, currentWorkspace),
+      controller.getQualityDiagnostics({}, member, currentWorkspace),
+      controller.getRunPageDiagnostics(
+        '11111111-1111-4111-8111-111111111111',
+        {},
+        member,
+        currentWorkspace,
+      ),
+    ];
+    await Promise.all(
+      requests.map((request) =>
+        expect(request).rejects.toBeInstanceOf(ForbiddenException),
+      ),
+    );
+    expect(diagnosticsService.findWorkspaceSpaceIds).not.toHaveBeenCalled();
+    expect(diagnosticsService.findRunDiagnosticSpaceId).not.toHaveBeenCalled();
+  });
+
+  it('scopes the scalable Run summary to readable Spaces and includes global queues for admins', async () => {
     const diagnosticsService = {
       findWorkspaceSpaceIds: jest
         .fn()
@@ -1322,7 +1485,7 @@ describe('LlmWikiController', () => {
       workspaceId: 'workspace-1',
       spaceIds: ['space-readable'],
       enforceSpaceScope: true,
-      canViewGlobalQueues: false,
+      canViewGlobalQueues: true,
     });
   });
 
@@ -1346,7 +1509,7 @@ describe('LlmWikiController', () => {
     await expect(
       controller.getDelayedPageDiagnostics(
         { statuses: ['waiting'], page: 1, limit: 50 },
-        user(),
+        adminUser(),
         workspace(),
       ),
     ).resolves.toEqual({ items: [], total: 0 });
@@ -1496,7 +1659,7 @@ describe('LlmWikiController', () => {
       controller.getRunPageDiagnostics(
         '11111111-1111-4111-8111-111111111111',
         { page: 1, limit: 50 },
-        user(),
+        adminUser(),
         workspace(),
       ),
     ).rejects.toBeInstanceOf(NotFoundException);
@@ -1529,7 +1692,7 @@ describe('LlmWikiController', () => {
       },
     });
 
-    await controller.getQualityDiagnostics({}, user(), workspace());
+    await controller.getQualityDiagnostics({}, adminUser(), workspace());
 
     expect(diagnosticsService.getQualityDiagnostics).toHaveBeenCalledWith({
       workspaceId: 'workspace-1',
@@ -1704,7 +1867,6 @@ describe('LlmWikiController', () => {
     const spaceCompilation = {
       requestRuns: jest.fn(),
       clearImageExtractionCache: jest.fn(),
-      // space-2 still has a live Run; the whole retry must be refused.
       findSpaceIdsWithActiveRun: jest.fn().mockResolvedValue(['space-2']),
     };
     const controller = createController({
@@ -1726,7 +1888,6 @@ describe('LlmWikiController', () => {
       workspaceId: 'workspace-1',
       spaceIds: ['space-1', 'space-2'],
     });
-    // No mutation may run once the guard trips.
     expect(spaceCompilation.clearImageExtractionCache).not.toHaveBeenCalled();
     expect(spaceCompilation.requestRuns).not.toHaveBeenCalled();
     expect(sourceExporter.exportPageSources).not.toHaveBeenCalled();
@@ -2108,29 +2269,49 @@ function createController(
     pageAccessService?: Partial<PageAccessService>;
     aiModelConfigService?: Partial<AiModelConfigService>;
     aiModelConfigTestService?: Partial<AiModelConfigTestService>;
-    apiKeyService?: Partial<ApiKeyService>;
+    agentAccessService?: Partial<AgentAccessService>;
     environmentService?: Partial<EnvironmentService>;
     cacheManager?: { get: jest.Mock; set?: jest.Mock; del?: jest.Mock };
     pageIndexSettingsRepo?: { resolveMode: jest.Mock; setMode?: jest.Mock };
   } = {},
 ) {
+  const chatService = {
+    isEnabledForWorkspace: jest.fn().mockReturnValue(true),
+    chat: jest.fn(),
+    ...overrides.chatService,
+  } as unknown as AiKnowledgeChatService;
+  const images = {
+    resolveImagesForCitations: jest.fn(
+      async ({ citations }: { citations: Array<Record<string, unknown>> }) =>
+        citations.map((citation) => ({ ...citation, images: [] })),
+    ),
+    ...overrides.citationImageResolver,
+  } as unknown as KnowledgeCitationImageResolverService;
+  const audit = {
+    log: jest.fn(),
+    ...overrides.auditService,
+  } as unknown as IAuditService;
+  const queryAudit = {
+    recordQuery: jest.fn(),
+    ...overrides.queryAuditRepo,
+  } as unknown as KnowledgeQueryAuditRepo;
+  const agentAccess = {
+    getBoundSpaceIds: jest.fn().mockResolvedValue([]),
+    assertSpaceBound: jest.fn(),
+    assertPageReadable: jest.fn(),
+    ...overrides.agentAccessService,
+  } as unknown as AgentAccessService;
   return new LlmWikiController(
-    {
-      isEnabledForWorkspace: jest.fn().mockReturnValue(true),
-      chat: jest.fn(),
-      ...overrides.chatService,
-    } as unknown as AiKnowledgeChatService,
-    {
-      resolveImagesForCitations: jest.fn(
-        async ({ citations }: { citations: Array<Record<string, unknown>> }) =>
-          citations.map((citation) => ({ ...citation, images: [] })),
-      ),
-      ...overrides.citationImageResolver,
-    } as unknown as KnowledgeCitationImageResolverService,
-    {
-      log: jest.fn(),
-      ...overrides.auditService,
-    } as unknown as IAuditService,
+    chatService,
+    new KnowledgeQueryService(
+      chatService,
+      images,
+      queryAudit,
+      agentAccess,
+      audit,
+      overrides.environmentService as EnvironmentService,
+    ),
+    audit,
     {
       findWorkspaceSpaceIds: jest.fn().mockResolvedValue([]),
       getRunDiagnosticsSummary: jest.fn(),
@@ -2151,10 +2332,6 @@ function createController(
       getSpaceGraph: jest.fn(),
       ...overrides.graphService,
     } as unknown as KnowledgeGraphService,
-    {
-      recordQuery: jest.fn(),
-      ...overrides.queryAuditRepo,
-    } as unknown as KnowledgeQueryAuditRepo,
     {
       add: jest.fn(),
       ...overrides.knowledgeQueue,
@@ -2202,15 +2379,20 @@ function createController(
       testConfig: jest.fn().mockResolvedValue({ ok: true, latencyMs: 1 }),
       ...overrides.aiModelConfigTestService,
     } as unknown as AiModelConfigTestService,
-    {
-      validatePublicApiKey: jest.fn(),
-      ...overrides.apiKeyService,
-    } as unknown as ApiKeyService,
     overrides.environmentService as EnvironmentService | undefined,
-    undefined,
+    agentAccess,
     overrides.cacheManager as never,
     overrides.pageIndexSettingsRepo as never,
   );
+}
+
+function agentAccess(): AgentAccessContext {
+  return {
+    apiKeyId: 'public-1',
+    credentialVersion: 1,
+    agentUser: { id: 'agent-1' },
+    workspace: { id: 'workspace-1' },
+  } as unknown as AgentAccessContext;
 }
 
 function user(overrides: Partial<User> = {}): User {

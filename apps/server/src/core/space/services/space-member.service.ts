@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -47,9 +48,6 @@ export class SpaceMemberService {
     workspaceId: string,
     trx?: KyselyTransaction,
   ): Promise<void> {
-    //if (existingSpaceUser) {
-    //           throw new BadRequestException('User already added to this space');
-    //         }
     await this.spaceMemberRepo.insertSpaceMember(
       {
         userId: userId,
@@ -89,10 +87,6 @@ export class SpaceMemberService {
     );
   }
 
-  /*
-   * get members of a space.
-   * can be a group or user
-   */
   async getSpaceMembers(
     spaceId: string,
     workspaceId: string,
@@ -118,8 +112,12 @@ export class SpaceMemberService {
     if (!space) {
       throw new NotFoundException('Space not found');
     }
+    if (space.personalOwnerId && !space.isDefaultPersonal) {
+      throw new ForbiddenException(
+        'Members cannot be invited to a self-created personal space',
+      );
+    }
 
-    // make sure we have valid workspace users
     const validUsersQuery = this.db
       .selectFrom('users')
       .select(['id', 'name'])
@@ -188,7 +186,6 @@ export class SpaceMemberService {
     if (membersToAdd.length > 0) {
       await this.spaceMemberRepo.insertSpaceMember(membersToAdd);
 
-      // Audit log for each member added
       for (const user of validUsers) {
         this.auditService.log({
           event: AuditEvent.SPACE_MEMBER_ADDED,

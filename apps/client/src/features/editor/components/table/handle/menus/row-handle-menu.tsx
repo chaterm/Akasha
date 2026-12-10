@@ -15,7 +15,9 @@ import {
 import { useTranslation } from "react-i18next";
 import { useTableMoveRowColumn } from "../hooks/use-table-move-row-column";
 import { useTableClear } from "../hooks/use-table-clear";
+import { useTableDeleteActions } from "../../use-table-delete-actions";
 import { AlignmentSubmenu } from "./alignment-submenu";
+import { DeleteTableMenuItem } from "./delete-table-menu-item";
 
 interface RowHandleMenuProps {
   editor: Editor;
@@ -31,6 +33,7 @@ export const RowHandleMenu = React.memo(function RowHandleMenu({
   tablePos,
 }: RowHandleMenuProps) {
   const { t } = useTranslation();
+  const { available, run } = useTableDeleteActions(editor, tablePos);
 
   const setBackground = (color: string, name: string) => {
     editor
@@ -110,12 +113,14 @@ export const RowHandleMenu = React.memo(function RowHandleMenu({
       <Menu.Item leftSection={<IconEraser size={16} />} onClick={clearRow}>
         {t("Clear cells")}
       </Menu.Item>
-      <Menu.Item
-        leftSection={<IconRowRemove size={16} />}
-        onClick={() => editor.chain().focus().deleteRow().run()}
-      >
-        {t("Delete row")}
-      </Menu.Item>
+      {available.deleteRow && (
+        <Menu.Item
+          leftSection={<IconRowRemove size={16} />}
+          onClick={() => run("deleteRow")}
+        >
+          {t("Delete row")}
+        </Menu.Item>
+      )}
 
       <Menu.Divider />
 
@@ -133,6 +138,10 @@ export const RowHandleMenu = React.memo(function RowHandleMenu({
       >
         {t("Move row down")}
       </Menu.Item>
+      <DeleteTableMenuItem
+        disabled={!available.deleteTable}
+        onClick={() => run("deleteTable")}
+      />
     </>
   );
 });

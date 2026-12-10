@@ -15,8 +15,12 @@ import { AuthWorkspace } from '../../common/decorators/auth-workspace.decorator'
 import { User, Workspace } from '@akasha/db/types/entity.types';
 import { WorkspaceRepo } from '@akasha/db/repos/workspace/workspace.repo';
 import { SpaceRepo } from '@akasha/db/repos/space/space.repo';
+import { AgentCallable } from '../../common/decorators/agent-callable.decorator';
+import { AgentCapability } from '../../common/auth/agent-capability';
 import { getApiKeyAccess } from '../../common/auth/api-key-access';
 import { UserRole } from '../../common/helpers/types/permission';
+import { AuthCredentials } from '../../common/decorators/auth-credentials.decorator';
+import { AuthCredentialPolicy } from '../../common/auth/auth-credential-policy';
 
 type StableVersion = [major: string, minor: string, patch: string];
 
@@ -61,6 +65,7 @@ export class UserController {
 
   @HttpCode(HttpStatus.OK)
   @Post('me')
+  @AgentCallable(AgentCapability.IDENTITY_READ)
   async getUserInfo(
     @AuthUser() authUser: User,
     @AuthWorkspace() workspace: Workspace,
@@ -77,10 +82,12 @@ export class UserController {
       memberCount,
     };
 
-    const personalSpace = await this.spaceRepo.findPersonalSpaceForUser({
+    const personalSpaceOptions = {
       userId: authUser.id,
       workspaceId: workspace.id,
-    });
+    };
+    const personalSpaces =
+      await this.spaceRepo.findPersonalSpacesForUser(personalSpaceOptions);
     const apiKeyAccess = getApiKeyAccess(authUser);
     const workspaceSettings = (workspace.settings ?? {}) as Record<string, any>;
     const latestSkillVersion = workspaceSettings?.ai?.skill?.latestVersion;
@@ -102,7 +109,9 @@ export class UserController {
     return {
       user: authUser,
       workspace: workspaceInfo,
-      personalSpaceId: personalSpace?.id ?? null,
+      personalSpaceId:
+        personalSpaces.find((space) => space.isDefaultPersonal)?.id ?? null,
+      personalSpaceIds: personalSpaces.filter(Boolean).map((space) => space.id),
       ...(apiKeyAccess
         ? {
             apiAccess: {
@@ -119,6 +128,7 @@ export class UserController {
   }
 
   @HttpCode(HttpStatus.OK)
+  @AuthCredentials(AuthCredentialPolicy.PERSONAL_API_KEY_FORBIDDEN)
   @Post('update')
   async updateUser(
     @Body() updateUserDto: UpdateUserDto,

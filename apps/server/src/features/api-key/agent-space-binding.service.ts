@@ -10,7 +10,7 @@ import { ApiKeyRepo } from '@akasha/db/repos/api-key/api-key.repo';
 import { SpaceMemberRepo } from '@akasha/db/repos/space/space-member.repo';
 import type { AgentAccessContext } from '../../common/auth/agent-access-context';
 import { ApiKeyType } from '../../common/auth/api-key-type';
-import { SpaceRole, UserRole } from '../../common/helpers/types/permission';
+import { isWorkspaceAdmin, SpaceRole } from '../../common/helpers/types/permission';
 import { AuditEvent, AuditResource } from '../../common/events/audit-events';
 import {
   AUDIT_SERVICE,
@@ -44,24 +44,30 @@ export class AgentSpaceBindingService {
     ]);
 
     return {
-      user: manageableSpaces ? { manageableSpaces } : null,
+      user: manageableSpaces
+        ? {
+            manageableSpaces: manageableSpaces
+              .filter((space) => space.personalOwnerId === null)
+              .map(({ id, name }) => ({ id, name })),
+            manageablePrivateSpaces: manageableSpaces
+              .filter((space) => space.personalOwnerId != null)
+              .map(({ id, name }) => ({ id, name })),
+          }
+        : null,
       agent: boundSpaces ? { boundSpaces } : null,
     };
   }
 
   async replaceBindings(input: {
     workspace: Workspace;
+    user: User;
     agentAccess: AgentAccessContext;
     spaceIds: string[];
   }) {
-    const delegatedUser = input.agentAccess.delegatedUser;
-    if (!delegatedUser) {
-      throw new UnauthorizedException('SSO credential is required');
-    }
     const spaceIds = [...new Set(input.spaceIds)];
 
     const manageableSpaces = await this.getManageableSpaces(
-      delegatedUser,
+      input.user,
       input.workspace.id,
     );
     const manageableIds = new Set(manageableSpaces.map((space) => space.id));
@@ -129,8 +135,8 @@ export class AgentSpaceBindingService {
   }
 
   private async getManageableSpaces(user: User, workspaceId: string) {
-    const spaces = await this.apiKeyRepo.findBindableSpaces(workspaceId);
-    if (user.role === UserRole.OWNER) return spaces;
+    const spaces = await this.apiKeyRepo.findBindableSpaces(workspaceId, true);
+    if (isWorkspaceAdmin(user.role)) return spaces;
 
     const roles = await this.spaceMemberRepo.findUserSpaceRolesForSpaces({
       userId: user.id,

@@ -1,4 +1,5 @@
 import { KnowledgeCapsuleRepo } from './knowledge-capsule.repo';
+import { Logger } from '@nestjs/common';
 import {
   CamelCasePlugin,
   CompiledQuery,
@@ -11,6 +12,7 @@ import {
   QueryResult,
 } from 'kysely';
 import { DbInterface } from '@akasha/db/types/db.interface';
+import { describeKnowledgeCompilationError } from '../../../common/helpers/knowledge-compilation-error';
 
 type QueryCall = {
   method: string;
@@ -116,6 +118,11 @@ class FakeKyselyQuery {
     return this;
   }
 
+  forKeyShare() {
+    this.calls.push({ method: 'forKeyShare', args: [] });
+    return this;
+  }
+
   limit(...args: unknown[]) {
     this.calls.push({ method: 'limit', args });
     return this;
@@ -175,6 +182,21 @@ function basePageSource(knowledgePageId: string, sourcePageId: string) {
 }
 
 describe('KnowledgeCapsuleRepo', () => {
+  it('retains the attempted artifact id when a knowledge-page upsert fails', async () => {
+    const query = new FakeKyselyQuery();
+    const error = new Error('unique constraint violation');
+    jest.spyOn(query, 'executeTakeFirstOrThrow').mockRejectedValue(error);
+    await expect(
+      createRepo(query).upsertCompiledArtifacts([
+        { page: basePage('incoming-artifact-id') },
+      ]),
+    ).rejects.toBe(error);
+    expect(describeKnowledgeCompilationError(error)).toMatchObject({
+      operation: 'import.upsert_knowledge_page',
+      artifactId: 'incoming-artifact-id',
+    });
+  });
+
   it('discovers active source artifacts without requiring semantic contributions', async () => {
     const { repo, queries } = createSqlRepo();
 
@@ -389,8 +411,6 @@ describe('KnowledgeCapsuleRepo', () => {
       limit: 10,
     });
 
-    // Term statistics: segmented once, document frequency bounded by the
-    // common-term threshold within the same scope.
     const stats = queries[0];
     const statsSql = stats.sql.toLowerCase().replace(/\s+/g, ' ');
     expect(statsSql).toContain('unnest(knowledge_zh_query_terms($');
@@ -445,11 +465,9 @@ describe('KnowledgeCapsuleRepo', () => {
     });
 
     const candidate = lexicalCandidateQuery(queries);
-    // Filter and coverage use rare terms; three rare terms -> floor(3*0.75)=2.
     expect(candidate.parameters).toContain("'失败' | '排查' | '连接'");
     expect(candidate.parameters).toContainEqual(["'失败'", "'排查'", "'连接'"]);
     expect(candidate.parameters).toContain(2);
-    // Ranking still sees the common term.
     expect(candidate.parameters).toContain(
       "'数据库' | '失败' | '排查' | '连接'",
     );
@@ -715,6 +733,58 @@ describe('KnowledgeCapsuleRepo', () => {
 
     expect(pageInsertIndexes).toHaveLength(2);
     expect(linkInsertIndex).toBeGreaterThan(Math.max(...pageInsertIndexes));
+    const lockIndex = query.calls.findIndex(
+      (call) => call.method === 'forKeyShare',
+    );
+    expect(lockIndex).toBeGreaterThan(Math.max(...pageInsertIndexes));
+    expect(lockIndex).toBeLessThan(linkInsertIndex);
+  });
+
+  it('publishes missing historical targets as dangling without mutating the contribution', async () => {
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    try {
+      const query = new FakeKyselyQuery({
+        knowledgePages: [{ id: 'owner' }, { id: 'existing-target' }],
+      });
+      const links = ['purged-target', 'existing-target', null].map(
+        (target, index) => ({
+          id: `link-${index}`,
+          workspaceId: 'workspace-1',
+          spaceId: 'space-1',
+          fromKnowledgePageId: 'owner',
+          toKnowledgePageId: target,
+          targetArtifactKind: 'concept',
+          targetCanonicalKey: `concept-${index}`,
+          linkText: 'Concept',
+          linkType: 'mentions',
+          isDangling: target === null,
+        }),
+      );
+      await createRepo(query).upsertCompiledArtifacts([
+        { page: basePage('owner'), links },
+      ]);
+      const insertIndex = query.calls.findIndex(
+        (call) =>
+          call.method === 'insertInto' && call.args[0] === 'knowledgeLinks',
+      );
+      const values = query.calls
+        .slice(insertIndex + 1)
+        .find((call) => call.method === 'values')!.args[0];
+      expect(values).toEqual([
+        { ...links[0], toKnowledgePageId: null, isDangling: true },
+        links[1],
+        links[2],
+      ]);
+      expect(links[0].toKnowledgePageId).toBe('purged-target');
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'knowledge_links_missing_targets',
+          affectedLinkCount: 1,
+        }),
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   it('splits large child collections into bounded inserts', async () => {
@@ -1093,8 +1163,6 @@ describe('KnowledgeCapsuleRepo', () => {
       result.map((entry) => [entry.chunk.id, entry.parentSection?.id ?? null]),
     ).toEqual([
       ['child-b-own-parent', 'parent-b'],
-      // Same knowledge page, but parent A carries lineage child B does not:
-      // the authorized child is returned without A's parent text.
       ['child-b-foreign-parent', null],
       ['child-no-parent-lineage', null],
     ]);
@@ -1223,8 +1291,6 @@ type LexicalTermRow = {
   threshold: number;
 };
 
-// Default term statistics: one rare term, so lexical recall reaches the main
-// candidate query. Tests that exercise term classification pass their own.
 const DEFAULT_LEXICAL_TERMS: LexicalTermRow[] = [
   { term: "'akasha'", document_frequency: 3, threshold: 20 },
 ];
@@ -1267,7 +1333,6 @@ function createSqlRepo(
   return { repo: new KnowledgeCapsuleRepo(db), queries };
 }
 
-/** The lexical candidate query, i.e. not the term-statistics query. */
 function lexicalCandidateQuery(queries: CompiledQuery[]): CompiledQuery {
   const query = queries.find(
     (item) => !item.sql.includes('knowledge_zh_query_terms('),

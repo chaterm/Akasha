@@ -4,6 +4,7 @@ import classes from "./comment.module.css";
 import { useAtom, useAtomValue } from "jotai";
 import { useTimeAgo } from "@/hooks/use-time-ago";
 import CommentEditor from "@/features/comment/components/comment-editor";
+import LazyCommentContent from "@/features/comment/components/lazy-comment-content";
 import { pageEditorAtom } from "@/features/editor/atoms/editor-atoms";
 import CommentActions from "@/features/comment/components/comment-actions";
 import CommentMenu from "@/features/comment/components/comment-menu";
@@ -46,6 +47,7 @@ function CommentListItem({
   const resolveCommentMutation = useResolveCommentMutation();
   const [currentUser] = useAtom(currentUserAtom);
   const canResolve = useHasFeature(Feature.COMMENT_RESOLUTION);
+  const authorName = comment.creator?.name || t("Unknown user");
   const createdAtAgo = useTimeAgo(comment.createdAt);
 
   useEffect(() => {
@@ -83,10 +85,10 @@ function CommentListItem({
 
   async function handleResolveComment() {
     if (!canResolve) return;
-    
+
     try {
       const isResolved = comment.resolvedAt != null;
-      
+
       await resolveCommentMutation.mutateAsync({
         commentId: comment.id,
         pageId: comment.pageId,
@@ -127,14 +129,14 @@ function CommentListItem({
       <Group>
         <CustomAvatar
           size="sm"
-          avatarUrl={comment.creator.avatarUrl}
-          name={comment.creator.name}
+          avatarUrl={comment.creator?.avatarUrl}
+          name={authorName}
         />
 
         <div style={{ flex: 1 }}>
           <Group justify="space-between" wrap="nowrap">
             <Text size="sm" fw={500} lineClamp={1}>
-              {comment.creator.name}
+              {authorName}
             </Text>
 
             <div style={{ visibility: hovered ? "visible" : "hidden" }}>
@@ -147,16 +149,22 @@ function CommentListItem({
                 />
               )}
 
-              {(currentUser?.user?.id === comment.creatorId || userSpaceRole === 'admin') && (
-                <CommentMenu
-                  onEditComment={handleEditToggle}
-                  onDeleteComment={handleDeleteComment}
-                  onResolveComment={handleResolveComment}
-                  canEdit={currentUser?.user?.id === comment.creatorId}
-                  isResolved={comment.resolvedAt != null}
-                  isParentComment={!comment.parentCommentId}
-                />
-              )}
+              <CommentMenu
+                commentId={comment.id}
+                onEditComment={handleEditToggle}
+                onDeleteComment={handleDeleteComment}
+                onResolveComment={handleResolveComment}
+                canEdit={
+                  canComment && currentUser?.user?.id === comment.creatorId
+                }
+                canManage={
+                  canComment &&
+                  (currentUser?.user?.id === comment.creatorId ||
+                    userSpaceRole === "admin")
+                }
+                isResolved={comment.resolvedAt != null}
+                isParentComment={!comment.parentCommentId}
+              />
             </div>
           </Group>
 
@@ -188,7 +196,7 @@ function CommentListItem({
         )}
 
         {!isEditing ? (
-          <CommentEditor defaultContent={content} editable={false} />
+          <LazyCommentContent content={content} />
         ) : (
           <>
             <CommentEditor

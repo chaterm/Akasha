@@ -1,4 +1,8 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Page, User } from '@akasha/db/types/entity.types';
 import { PagePermissionRepo } from '@akasha/db/repos/page/page-permission.repo';
 import SpaceAbilityFactory from '../../casl/abilities/space-ability.factory';
@@ -7,6 +11,9 @@ import {
   SpaceCaslSubject,
 } from '../../casl/interfaces/space-ability.type';
 import { SpaceRepo } from '@akasha/db/repos/space/space.repo';
+import { UserRepo } from '@akasha/db/repos/user/user.repo';
+import { UserType } from '../../../common/auth/user-type';
+import { isUserDisabled } from '../../../common/helpers/utils';
 import { UserRole } from '../../../common/helpers/types/permission';
 
 @Injectable()
@@ -15,23 +22,29 @@ export class PageAccessService {
     private readonly pagePermissionRepo: PagePermissionRepo,
     private readonly spaceAbility: SpaceAbilityFactory,
     private readonly spaceRepo: SpaceRepo,
+    private readonly userRepo: UserRepo,
   ) {}
 
-  /**
-   * Validate user can view page, throws ForbiddenException if not.
-   * If page has restrictions: page-level permission determines access.
-   * If no restrictions: space-level permission determines access.
-   */
+  async assertPagePermissionsAvailable(page: Page): Promise<void> {
+    const space = await this.spaceRepo.findById(page.spaceId, page.workspaceId);
+    if (!space) {
+      throw new NotFoundException('Space not found');
+    }
+    if (space.personalOwnerId && space.isDefaultPersonal === false) {
+      throw new ForbiddenException(
+        'Page permissions are unavailable in self-created private spaces',
+      );
+    }
+  }
+
   async validateCanView(page: Page, user: User): Promise<void> {
-    // Workspace owner bypasses all page-level restrictions
+    this.assertSameWorkspace(page, user);
     if (user.role === UserRole.OWNER) {
       return;
     }
 
-    // TODO: cache by pageId and userId.
     const ability = await this.spaceAbility.createForUser(user, page.spaceId);
 
-    // User must be at least a space member
     if (ability.cannot(SpaceCaslAction.Read, SpaceCaslSubject.Page)) {
       throw new ForbiddenException();
     }
@@ -45,17 +58,15 @@ export class PageAccessService {
     }
   }
 
-  /**
-   * Validate user can view page AND return effective canEdit permission.
-   * Combines access check + edit permission in a single query pass.
-   */
   async validateCanViewWithPermissions(
     page: Page,
     user: User,
   ): Promise<{ canEdit: boolean; hasRestriction: boolean }> {
-    // Workspace owner has full edit access, bypassing page-level restrictions
+    this.assertSameWorkspace(page, user);
     if (user.role === UserRole.OWNER) {
-      return { canEdit: true, hasRestriction: false };
+      const hasRestriction =
+        await this.pagePermissionRepo.hasRestrictedAncestor(page.id);
+      return { canEdit: true, hasRestriction };
     }
 
     const ability = await this.spaceAbility.createForUser(user, page.spaceId);
@@ -79,11 +90,6 @@ export class PageAccessService {
     };
   }
 
-  /**
-   * Validate source reads through the same Page visibility policy used by the
-   * editor. API-key based Skills are allowed to read public/shared spaces when
-   * the key owner has ordinary Page access there.
-   */
   async validateCanReadSourceWithPermissions(
     page: Page,
     user: User,
@@ -91,11 +97,46 @@ export class PageAccessService {
     return this.validateCanViewWithPermissions(page, user);
   }
 
-  /**
-   * Shared Page reads are an explicit read-only exception for API keys.
-   * The caller must first validate the internal Page URL contract;
-   * ordinary space and Page ACLs still apply here.
-   */
+  async checkUserViewAccess(page: Page, userId: string) {
+    const user = await this.userRepo.findById(userId, page.workspaceId);
+    if (!user || user.deletedAt || user.userType !== UserType.NORMAL) {
+      throw new NotFoundException('User not found');
+    }
+    if (isUserDisabled(user)) {
+      return { canAccess: false, reason: 'user_disabled' } as const;
+    }
+    if (user.role === UserRole.OWNER) {
+      return { canAccess: true } as const;
+    }
+
+    const noSpaceAccess = {
+      canAccess: false,
+      reason: 'space_access_required',
+    } as const;
+    try {
+      const ability = await this.spaceAbility.createForUser(user, page.spaceId);
+      if (ability.cannot(SpaceCaslAction.Read, SpaceCaslSubject.Page)) {
+        return noSpaceAccess;
+      }
+    } catch (error) {
+      if (error instanceof NotFoundException) {
+        return noSpaceAccess;
+      }
+      throw error;
+    }
+
+    const restrictedPages =
+      await this.pagePermissionRepo.findPagesBlockingAccess(user.id, page.id);
+    if (restrictedPages.length > 0) {
+      return {
+        canAccess: false,
+        reason: 'page_restrictions',
+        restrictedPages,
+      } as const;
+    }
+    return { canAccess: true } as const;
+  }
+
   async validateCanReadCitationSourceWithPermissions(
     page: Page,
     user: User,
@@ -103,23 +144,19 @@ export class PageAccessService {
     return this.validateCanViewWithPermissions(page, user);
   }
 
-  /**
-   * Validate user can edit page, throws ForbiddenException if not.
-   * If page has restrictions: page-level writer permission determines access.
-   * If no restrictions: space-level edit permission determines access.
-   */
   async validateCanEdit(
-    page: Page,
+    page: Pick<Page, 'id' | 'spaceId' | 'workspaceId'>,
     user: User,
   ): Promise<{ hasRestriction: boolean }> {
-    // Workspace owner bypasses all page-level restrictions
+    this.assertSameWorkspace(page, user);
     if (user.role === UserRole.OWNER) {
-      return { hasRestriction: false };
+      const hasRestriction =
+        await this.pagePermissionRepo.hasRestrictedAncestor(page.id);
+      return { hasRestriction };
     }
 
     const ability = await this.spaceAbility.createForUser(user, page.spaceId);
 
-    // User must be at least a space member
     if (ability.cannot(SpaceCaslAction.Read, SpaceCaslSubject.Page)) {
       throw new ForbiddenException();
     }
@@ -128,12 +165,10 @@ export class PageAccessService {
       await this.pagePermissionRepo.canUserEditPage(user.id, page.id);
 
     if (hasAnyRestriction) {
-      // Page has restrictions - use page-level permission
       if (!canEdit) {
         throw new ForbiddenException();
       }
     } else {
-      // No restrictions - use space-level permission
       if (ability.cannot(SpaceCaslAction.Edit, SpaceCaslSubject.Page)) {
         throw new ForbiddenException();
       }
@@ -147,7 +182,7 @@ export class PageAccessService {
     user: User,
     workspaceId: string,
   ): Promise<void> {
-    // Workspace owner can always comment
+    this.assertSameWorkspace(page, user);
     if (user.role === UserRole.OWNER) {
       return;
     }
@@ -165,6 +200,15 @@ export class PageAccessService {
     const settings = space?.settings as Record<string, any> | null;
     if (!settings?.comments?.allowViewerComments) {
       throw new ForbiddenException();
+    }
+  }
+
+  private assertSameWorkspace(
+    page: Pick<Page, 'workspaceId'>,
+    user: User,
+  ): void {
+    if (page.workspaceId !== user.workspaceId) {
+      throw new NotFoundException('Page not found');
     }
   }
 }

@@ -26,16 +26,24 @@ import useTrial from "@/ee/hooks/use-trial";
 
 type PublishTabProps = {
   pageId: string;
+  spaceSlug?: string;
   readOnly?: boolean;
   isRestricted?: boolean;
   workspaceSharingDisabled?: boolean;
   spaceSharingDisabled?: boolean;
 };
 
-export function PublishTab({ pageId, readOnly, isRestricted, workspaceSharingDisabled, spaceSharingDisabled }: PublishTabProps) {
+export function PublishTab({
+  pageId,
+  spaceSlug,
+  readOnly,
+  isRestricted,
+  workspaceSharingDisabled,
+  spaceSharingDisabled,
+}: PublishTabProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { pageSlug, spaceSlug } = useParams();
+  const { pageSlug } = useParams();
   const { isTrial } = useTrial();
 
   const { data: share } = useShareForPageQuery(pageId);

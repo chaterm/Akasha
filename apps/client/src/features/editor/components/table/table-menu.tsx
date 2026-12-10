@@ -21,10 +21,12 @@ import { BubbleMenu } from "@tiptap/react/menus";
 import { isCellSelection, isEditorReady, isTextSelected } from "@docmost/editor-ext";
 import { useTranslation } from "react-i18next";
 import classes from "../common/toolbar-menu.module.css";
+import { useTableDeleteActions } from "./use-table-delete-actions";
 
 export const TableMenu = React.memo(
   ({ editor }: EditorMenuProps): JSX.Element => {
     const { t } = useTranslation();
+    const { available, run } = useTableDeleteActions(editor);
     const shouldShow = useCallback(
       ({ state }: ShouldShowProps) => {
         if (!state) {
@@ -75,24 +77,12 @@ export const TableMenu = React.memo(
       editor.chain().focus().addColumnAfter().run();
     }, [editor]);
 
-    const deleteColumn = useCallback(() => {
-      editor.chain().focus().deleteColumn().run();
-    }, [editor]);
-
     const addRowAbove = useCallback(() => {
       editor.chain().focus().addRowBefore().run();
     }, [editor]);
 
     const addRowBelow = useCallback(() => {
       editor.chain().focus().addRowAfter().run();
-    }, [editor]);
-
-    const deleteRow = useCallback(() => {
-      editor.chain().focus().deleteRow().run();
-    }, [editor]);
-
-    const deleteTable = useCallback(() => {
-      editor.chain().focus().deleteTable().run();
     }, [editor]);
 
     return (
@@ -152,20 +142,22 @@ export const TableMenu = React.memo(
             </ActionIcon>
           </Tooltip>
 
-          <Tooltip
-            position="top"
-            label={t("Delete column")}
-            withinPortal={false}
-          >
-            <ActionIcon
-              onClick={deleteColumn}
-              variant="subtle"
-              size="lg"
-              aria-label={t("Delete column")}
+          {available.deleteColumn && (
+            <Tooltip
+              position="top"
+              label={t("Delete column")}
+              withinPortal={false}
             >
-              <IconColumnRemove size={18} />
-            </ActionIcon>
-          </Tooltip>
+              <ActionIcon
+                onClick={() => run("deleteColumn")}
+                variant="subtle"
+                size="lg"
+                aria-label={t("Delete column")}
+              >
+                <IconColumnRemove size={18} />
+              </ActionIcon>
+            </Tooltip>
+          )}
 
           <div className={classes.divider} />
 
@@ -199,16 +191,18 @@ export const TableMenu = React.memo(
             </ActionIcon>
           </Tooltip>
 
-          <Tooltip position="top" label={t("Delete row")} withinPortal={false}>
-            <ActionIcon
-              onClick={deleteRow}
-              variant="subtle"
-              size="lg"
-              aria-label={t("Delete row")}
-            >
-              <IconRowRemove size={18} />
-            </ActionIcon>
-          </Tooltip>
+          {available.deleteRow && (
+            <Tooltip position="top" label={t("Delete row")} withinPortal={false}>
+              <ActionIcon
+                onClick={() => run("deleteRow")}
+                variant="subtle"
+                size="lg"
+                aria-label={t("Delete row")}
+              >
+                <IconRowRemove size={18} />
+              </ActionIcon>
+            </Tooltip>
+          )}
 
           <div className={classes.divider} />
 
@@ -250,7 +244,8 @@ export const TableMenu = React.memo(
             withinPortal={false}
           >
             <ActionIcon
-              onClick={deleteTable}
+              onClick={() => run("deleteTable")}
+              disabled={!available.deleteTable}
               variant="subtle"
               size="lg"
               aria-label={t("Delete table")}

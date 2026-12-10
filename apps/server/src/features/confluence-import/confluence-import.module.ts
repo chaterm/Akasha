@@ -1,11 +1,15 @@
 import { Module } from '@nestjs/common';
+import { BackfillCommentsController } from './backfill-comments.controller';
 import { ConfluenceImportService } from './confluence-import.service';
+import { LegacyLinkMigrationController } from './legacy-link-migration.controller';
+import { LegacyLinkMigrationService } from './legacy-link-migration.service';
 import { ImportModule } from '../../integrations/import/import.module';
 import { PageModule } from '../../core/page/page.module';
 
 @Module({
   imports: [ImportModule, PageModule],
-  providers: [ConfluenceImportService],
+  controllers: [BackfillCommentsController, LegacyLinkMigrationController],
+  providers: [ConfluenceImportService, LegacyLinkMigrationService],
   exports: [ConfluenceImportService],
 })
 export class ConfluenceImportModule {}

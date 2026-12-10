@@ -1,6 +1,13 @@
 import { Spotlight, useSpotlight } from "@mantine/spotlight";
-import { IconSearch } from "@tabler/icons-react";
-import { Center, Group, Loader, Text, VisuallyHidden } from "@mantine/core";
+import { IconFilter, IconSearch } from "@tabler/icons-react";
+import {
+  Button,
+  Center,
+  Group,
+  Loader,
+  Text,
+  VisuallyHidden,
+} from "@mantine/core";
 import React, { useState, useMemo, useEffect } from "react";
 import { useDebouncedValue } from "@mantine/hooks";
 import { useTranslation } from "react-i18next";
@@ -23,14 +30,15 @@ interface SearchSpotlightProps {
 export function SearchSpotlight({ spaceId }: SearchSpotlightProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
+  const [recentSpaceOnly, setRecentSpaceOnly] = useState(false);
   const { opened } = useSpotlight(searchSpotlightStore);
   const isRecentMode = query.trim().length === 0;
+  const recentSpaceId = recentSpaceOnly ? spaceId : undefined;
   const [debouncedSearchQuery] = useDebouncedValue(query, 300);
   const [filters, setFilters] = useState<SearchSpotlightFilterValues>({
     contentType: "page",
   });
 
-  // Build unified search params
   const searchParams = useMemo(() => {
     const params: any = {
       query: debouncedSearchQuery,
@@ -59,7 +67,6 @@ export function SearchSpotlight({ spaceId }: SearchSpotlightProps) {
     return params;
   }, [debouncedSearchQuery, filters]);
 
-  // Determine result type for rendering
   const isAttachmentSearch = filters.contentType === "attachment";
 
   const attachmentQuery = useUnifiedSearch(searchParams);
@@ -76,21 +83,31 @@ export function SearchSpotlight({ spaceId }: SearchSpotlightProps) {
     ? attachmentQuery.isLoading
     : pageQuery.isLoading;
 
-  // 滚动到列表底部时加载下一页
+  const {
+    data: recentVisitPages,
+    isLoading: isRecentLoading,
+    isError: isRecentError,
+    hasNextPage: hasMoreRecentVisits,
+    isFetchingNextPage: isFetchingMoreRecentVisits,
+    fetchNextPage: fetchMoreRecentVisits,
+  } = useRecentPageVisitsQuery(recentSpaceId, opened && isRecentMode);
+  const recentVisits =
+    recentVisitPages?.pages.flatMap((page) => page.items) ?? [];
+
   const handleBottomReached = () => {
-    if (!isAttachmentSearch && hasNextPage && !isFetchingNextPage) {
+    if (isRecentMode) {
+      if (hasMoreRecentVisits && !isFetchingMoreRecentVisits) {
+        fetchMoreRecentVisits();
+      }
+    } else if (!isAttachmentSearch && hasNextPage && !isFetchingNextPage) {
       fetchNextPage();
     }
   };
-  const {
-    data: recentVisits = [],
-    isLoading: isRecentLoading,
-    isError: isRecentError,
-  } = useRecentPageVisitsQuery(spaceId, opened && isRecentMode);
 
   useEffect(() => {
+    setRecentSpaceOnly(false);
     if (!opened) setQuery("");
-  }, [opened]);
+  }, [opened, spaceId]);
 
   const resultItems = (searchResults || []).map((result) => (
     <SearchResultItem
@@ -127,6 +144,21 @@ export function SearchSpotlight({ spaceId }: SearchSpotlightProps) {
           />
         </Group>
 
+        {isRecentMode && spaceId && (
+          <Group px="md" pb="xs">
+            <Button
+              size="xs"
+              variant={recentSpaceOnly ? "light" : "subtle"}
+              color={recentSpaceOnly ? undefined : "gray"}
+              leftSection={<IconFilter size={14} />}
+              aria-pressed={recentSpaceOnly}
+              onClick={() => setRecentSpaceOnly((value) => !value)}
+            >
+              {t("Only current space")}
+            </Button>
+          </Group>
+        )}
+
         {!isRecentMode && (
           <div style={{ padding: "4px 16px" }}>
             <SearchSpotlightFilters
@@ -154,16 +186,22 @@ export function SearchSpotlight({ spaceId }: SearchSpotlightProps) {
             列表底部会被外层 overflow:hidden 裁掉，导致滚不到底；改为占满剩余空间 */}
         <Spotlight.ActionsList
           style={{ maxHeight: "none", minHeight: 0 }}
-          // 运行时会透传给内部的 ScrollArea.Autosize，类型定义未声明
           {...({ onBottomReached: handleBottomReached } as object)}
         >
           {isRecentMode ? (
-            <RecentPageVisits
-              items={recentVisits}
-              isLoading={isRecentLoading}
-              isError={isRecentError}
-              showSpace={!spaceId}
-            />
+            <>
+              <RecentPageVisits
+                items={recentVisits}
+                isLoading={isRecentLoading}
+                isError={isRecentError && recentVisits.length === 0}
+                showSpace={!recentSpaceId}
+              />
+              {isFetchingMoreRecentVisits && (
+                <Center py="sm">
+                  <Loader size="sm" />
+                </Center>
+              )}
+            </>
           ) : (
             <>
               {!isLoading && resultItems.length === 0 && (

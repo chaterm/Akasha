@@ -24,6 +24,11 @@ import * as bytes from 'bytes';
 import { AuthUser } from '../../common/decorators/auth-user.decorator';
 import { AuthWorkspace } from '../../common/decorators/auth-workspace.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { AgentCallable } from '../../common/decorators/agent-callable.decorator';
+import { AgentCapability } from '../../common/auth/agent-capability';
+import { AgentAccess } from '../../common/decorators/agent-access.decorator';
+import type { AgentAccessContext } from '../../common/auth/agent-access-context';
+import { AgentAccessService } from '../page/page-access/agent-access.service';
 import { Attachment, User, Workspace } from '@akasha/db/types/entity.types';
 import { StorageService } from '../../integrations/storage/storage.service';
 import {
@@ -53,8 +58,15 @@ import { EnvironmentService } from '../../integrations/environment/environment.s
 import { TokenService } from '../auth/services/token.service';
 import { JwtAttachmentPayload, JwtType } from '../auth/dto/jwt-payload';
 import * as path from 'path';
-import { AttachmentInfoDto, RemoveIconDto } from './dto/attachment.dto';
+import {
+  AttachmentInfoDto,
+  DeleteAttachmentDto,
+  PageIdDto,
+  RemoveIconDto,
+} from './dto/attachment.dto';
+import { PaginationOptions } from '@akasha/db/pagination/pagination-options';
 import { PageAccessService } from '../page/page-access/page-access.service';
+import { DomainService } from '../../integrations/environment/domain.service';
 import { AuditEvent, AuditResource } from '../../common/events/audit-events';
 import {
   AUDIT_SERVICE,
@@ -76,18 +88,22 @@ export class AttachmentController {
     private readonly environmentService: EnvironmentService,
     private readonly tokenService: TokenService,
     private readonly pageAccessService: PageAccessService,
+    private readonly agentAccessService: AgentAccessService,
+    private readonly domainService: DomainService,
     @Inject(AUDIT_SERVICE) private readonly auditService: IAuditService,
   ) {}
 
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
   @Post('files/upload')
+  @AgentCallable(AgentCapability.ATTACHMENT_UPLOAD)
   @UseInterceptors(FileInterceptor)
   async uploadFile(
     @Req() req: any,
     @Res() res: FastifyReply,
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
+    @AgentAccess() agentAccess?: AgentAccessContext,
   ) {
     const maxFileSize = bytes(this.environmentService.getFileUploadSizeLimit());
 
@@ -121,11 +137,15 @@ export class AttachmentController {
 
     const page = await this.pageRepo.findById(pageId);
 
-    if (!page) {
+    if (!page || page.workspaceId !== workspace.id) {
       throw new NotFoundException('Page not found');
     }
 
-    await this.pageAccessService.validateCanEdit(page, user);
+    if (agentAccess) {
+      await this.agentAccessService.assertPageWritable(agentAccess, page, user);
+    } else {
+      await this.pageAccessService.validateCanEdit(page, user);
+    }
 
     const spaceId = page.spaceId;
 
@@ -156,7 +176,10 @@ export class AttachmentController {
         },
       });
 
-      return res.send(fileResponse);
+      return res.send({
+        ...fileResponse,
+        url: this.buildFileUrl(workspace, fileResponse),
+      });
     } catch (err: any) {
       if (err?.statusCode === 413) {
         const errMessage = `File too large. Exceeds the ${this.environmentService.getFileUploadSizeLimit()} limit`;
@@ -192,9 +215,6 @@ export class AttachmentController {
     }
 
     if (attachment.aiChatId) {
-      // Chat-owned attachment: only the user who uploaded (and therefore
-      // owns the chat, per AttachmentRepo.claimAttachmentsForChat) can
-      // read it back.
       if (attachment.creatorId !== user.id) {
         throw new NotFoundException();
       }
@@ -301,7 +321,7 @@ export class AttachmentController {
     }
 
     const attachmentType = file.fields?.type?.value;
-    const spaceId = file.fields?.spaceId?.value;
+    let spaceId = file.fields?.spaceId?.value;
 
     if (!attachmentType) {
       throw new BadRequestException('attachment type is required');
@@ -333,12 +353,7 @@ export class AttachmentController {
         throw new BadRequestException('spaceId is required');
       }
 
-      const spaceAbility = await this.spaceAbility.createForUser(user, spaceId);
-      if (
-        spaceAbility.cannot(SpaceCaslAction.Manage, SpaceCaslSubject.Settings)
-      ) {
-        throw new ForbiddenException();
-      }
+      spaceId = await this.spaceAbility.assertCanEditSpaceIcon(user, spaceId);
     }
 
     try {
@@ -398,7 +413,6 @@ export class AttachmentController {
       });
       return res.send(fileStream);
     } catch (err) {
-      // this.logger.error(err);
       throw new NotFoundException('File not found');
     }
   }
@@ -428,7 +442,89 @@ export class AttachmentController {
 
     await this.pageAccessService.validateCanView(page, user);
 
-    return attachment;
+    return { ...attachment, url: this.buildFileUrl(workspace, attachment) };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @Post('pages/attachments')
+  async getPageAttachments(
+    @Body() dto: PageIdDto,
+    @Body() pagination: PaginationOptions,
+    @AuthUser() user: User,
+    @AuthWorkspace() workspace: Workspace,
+  ) {
+    const page = await this.pageRepo.findById(dto.pageId);
+    if (!page || page.workspaceId !== workspace.id) {
+      throw new NotFoundException('Page not found');
+    }
+
+    await this.pageAccessService.validateCanView(page, user);
+
+    const result = await this.attachmentRepo.findPageAttachments(
+      page.id,
+      pagination,
+    );
+
+    return {
+      ...result,
+      items: result.items.map((attachment) => ({
+        ...attachment,
+        url: this.buildFileUrl(workspace, attachment),
+      })),
+    };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @Post('attachments/delete')
+  async deleteAttachment(
+    @Body() dto: DeleteAttachmentDto,
+    @AuthUser() user: User,
+    @AuthWorkspace() workspace: Workspace,
+  ) {
+    const attachment = await this.attachmentRepo.findById(dto.attachmentId);
+    if (
+      !attachment ||
+      !attachment.pageId ||
+      attachment.workspaceId !== workspace.id ||
+      attachment.type !== AttachmentType.File
+    ) {
+      throw new NotFoundException('File not found');
+    }
+
+    const page = await this.pageRepo.findById(attachment.pageId);
+    if (!page) {
+      throw new NotFoundException('File not found');
+    }
+
+    await this.pageAccessService.validateCanEdit(page, user);
+
+    const spaceAbility = await this.spaceAbility.createForUser(
+      user,
+      page.spaceId,
+    );
+    if (
+      spaceAbility.cannot(SpaceCaslAction.Manage, SpaceCaslSubject.Settings)
+    ) {
+      throw new ForbiddenException('Only space admins can delete files');
+    }
+
+    await this.attachmentService.deleteAttachment(attachment);
+
+    this.auditService.log({
+      event: AuditEvent.ATTACHMENT_DELETED,
+      resourceType: AuditResource.ATTACHMENT,
+      resourceId: attachment.id,
+      spaceId: page.spaceId,
+      changes: {
+        before: {
+          fileName: attachment.fileName,
+          pageId: page.id,
+          creatorId: attachment.creatorId,
+        },
+      },
+    });
   }
 
   @UseGuards(JwtAuthGuard)
@@ -441,13 +537,11 @@ export class AttachmentController {
   ) {
     const { type, spaceId } = dto;
 
-    // remove current user avatar
     if (type === AttachmentType.Avatar) {
       await this.attachmentService.removeUserAvatar(user);
       return;
     }
 
-    // remove space icon
     if (type === AttachmentType.SpaceIcon) {
       if (!spaceId) {
         throw new BadRequestException(
@@ -455,18 +549,14 @@ export class AttachmentController {
         );
       }
 
-      const spaceAbility = await this.spaceAbility.createForUser(user, spaceId);
-      if (
-        spaceAbility.cannot(SpaceCaslAction.Manage, SpaceCaslSubject.Settings)
-      ) {
-        throw new ForbiddenException();
-      }
-
-      await this.attachmentService.removeSpaceIcon(spaceId, workspace.id);
+      const authorizedSpaceId = await this.spaceAbility.assertCanEditSpaceIcon(
+        user,
+        spaceId,
+      );
+      await this.attachmentService.removeSpaceIcon(authorizedSpaceId, workspace.id);
       return;
     }
 
-    // remove workspace icon
     if (type === AttachmentType.WorkspaceIcon) {
       const ability = this.workspaceAbility.createForUser(user, workspace);
       if (
@@ -480,6 +570,10 @@ export class AttachmentController {
       await this.attachmentService.removeWorkspaceIcon(workspace);
       return;
     }
+  }
+
+  private buildFileUrl(workspace: Workspace, attachment: Attachment): string {
+    return `${this.domainService.getUrl(workspace.hostname)}/api/files/${attachment.id}/${encodeURIComponent(attachment.fileName)}`;
   }
 
   private async sendFileResponse(

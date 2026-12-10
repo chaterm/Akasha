@@ -1,8 +1,15 @@
 export enum AgentCapability {
+  IDENTITY_READ = 'identity.read',
   KNOWLEDGE_QUERY = 'knowledge.query',
   SPACE_READ = 'space.read',
+  SPACE_BINDING_UPDATE = 'space.binding.update',
   PAGE_READ = 'page.read',
   PAGE_TREE_READ = 'page.tree.read',
   PAGE_CREATE = 'page.create',
   PAGE_CONTENT_UPDATE = 'page.content.update',
+  PAGE_DELETE = 'page.delete',
+  PAGE_PUBLISH = 'page.publish',
+  PAGE_PERMISSION_READ = 'page.permission.read',
+  PAGE_PERMISSION_MANAGE = 'page.permission.manage',
+  ATTACHMENT_UPLOAD = 'attachment.upload',
 }

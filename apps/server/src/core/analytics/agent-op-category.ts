@@ -10,12 +10,19 @@ export const AGENT_OP_CATEGORIES = [
 export type AgentOpCategory = (typeof AGENT_OP_CATEGORIES)[number];
 
 const API_CATEGORIES: Record<string, AgentOpCategory> = {
+  'identity.read': 'read',
   'knowledge.query': 'query',
   'space.read': 'read',
+  'space.binding.update': 'write',
   'page.read': 'read',
   'page.tree.read': 'read',
   'page.create': 'write',
   'page.content.update': 'write',
+  'page.delete': 'delete',
+  'page.publish': 'write',
+  'page.permission.read': 'read',
+  'page.permission.manage': 'write',
+  'attachment.upload': 'write',
 };
 
 const MCP_EXACT: Record<string, AgentOpCategory> = {
@@ -23,7 +30,6 @@ const MCP_EXACT: Record<string, AgentOpCategory> = {
   get_citation_page: 'query',
 };
 
-// MCP tools follow verb_noun naming; the verb decides the category.
 const MCP_VERBS: [string, AgentOpCategory][] = [
   ['search_', 'search'],
   ['get_', 'read'],
@@ -39,7 +45,6 @@ const MCP_VERBS: [string, AgentOpCategory][] = [
   ['upload_', 'write'],
 ];
 
-/** Classifies an agent_op `route` ('page.read' or 'mcp:<tool>'). */
 export function categorizeAgentOp(op: string): AgentOpCategory {
   if (!op.startsWith('mcp:')) return API_CATEGORIES[op] ?? 'other';
 
@@ -49,7 +54,6 @@ export function categorizeAgentOp(op: string): AgentOpCategory {
   return match ? match[1] : 'other';
 }
 
-/** Sums op counts per category, keeping every category (zero-filled). */
 export function groupAgentOpsByCategory(
   byOp: { op: string; count: number }[],
 ): { category: AgentOpCategory; count: number }[] {
@@ -68,45 +72,28 @@ export function groupAgentOpsByCategory(
 
 export type AgentOpKeyType = 'agent' | 'personal' | 'sso';
 
-/** Minimal shape of an authenticated MCP request (see McpAuthContext). */
 type McpCaller = {
   user: { id: string };
   workspace: { id: string };
-  agentAccess?: {
-    apiKeyId: string;
-    agentUser: { id: string };
-    delegatedUser?: { id: string };
-  };
 };
 
-/**
- * One agent_op row per `tools/call`, whatever the credential: agent keys,
- * personal keys and SSO tokens all count as the MCP channel.
- */
 export function buildMcpAgentOps(
   caller: McpCaller,
   body: unknown,
   apiKeyId: string | null,
 ) {
-  const { agentAccess } = caller;
-  const keyType: AgentOpKeyType = agentAccess
-    ? 'agent'
-    : apiKeyId
-      ? 'personal'
-      : 'sso';
+  const keyType: AgentOpKeyType = apiKeyId ? 'personal' : 'sso';
   return extractMcpToolCalls(body).map((tool) => ({
     workspaceId: caller.workspace.id,
-    agentUserId: agentAccess?.agentUser.id ?? caller.user.id,
+    agentUserId: caller.user.id,
     op: `mcp:${tool}`,
     channel: 'mcp' as const,
-    apiKeyId: agentAccess?.apiKeyId ?? apiKeyId,
+    apiKeyId,
     keyType,
-    delegatedUserId: agentAccess?.delegatedUser?.id ?? null,
     outcome: 'called' as const,
   }));
 }
 
-/** Tool names from `tools/call` messages in a single or batched JSON-RPC body. */
 export function extractMcpToolCalls(body: unknown): string[] {
   const messages = Array.isArray(body) ? body : [body];
   return messages

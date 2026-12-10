@@ -17,9 +17,6 @@ export class ShareSeoController {
     private environmentService: EnvironmentService,
   ) {}
 
-  /*
-   * add meta tags to publicly shared pages
-   */
   @Get([':shareId/p/:pageSlug', 'p/:pageSlug'])
   async getShare(
     @Res({ passthrough: false }) res: FastifyReply,
@@ -27,12 +24,6 @@ export class ShareSeoController {
     @Param('shareId') shareId: string,
     @Param('pageSlug') pageSlug: string,
   ) {
-    // Nestjs does not to apply middlewares to paths excluded from the global /api prefix
-    // https://github.com/nestjs/nest/issues/9124
-    // https://github.com/nestjs/nest/issues/11572
-    // https://github.com/nestjs/nest/issues/13401
-    // we have to duplicate the DomainMiddleware code here as a workaround
-
     let workspace: Workspace = null;
     if (this.environmentService.isSelfHosted()) {
       workspace = await this.workspaceRepo.findFirst();
@@ -60,16 +51,21 @@ export class ShareSeoController {
 
       const pageId = this.extractPageSlugId(pageSlug);
 
-      const share = await this.shareService.getShareForPage(
-        pageId,
-        workspace.id,
-      );
-
-      if (!share) {
+      let title: string;
+      let searchIndexing = false;
+      try {
+        const shared = await this.shareService.getSharedPage(
+          { pageId },
+          workspace.id,
+          { includeContent: false },
+        );
+        title = shared.page.title;
+        searchIndexing = shared.share.searchIndexing;
+      } catch (err) {
         return this.sendIndex(indexFilePath, res);
       }
 
-      const rawTitle = htmlEscape(share?.sharedPage.title ?? 'untitled');
+      const rawTitle = htmlEscape(title ?? 'untitled');
       const metaTitle =
         rawTitle.length > 80 ? `${rawTitle.slice(0, 77)}…` : rawTitle;
 
@@ -78,7 +74,7 @@ export class ShareSeoController {
       const metaTags = [
         `<meta property="og:title" content="${metaTitle}" />`,
         `<meta property="twitter:title" content="${metaTitle}" />`,
-        !share.searchIndexing ? `<meta name="robots" content="noindex" />` : '',
+        !searchIndexing ? `<meta name="robots" content="noindex" />` : '',
       ]
         .filter(Boolean)
         .join('\n    ');

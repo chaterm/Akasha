@@ -10,8 +10,109 @@ import {
 import { TiptapTransformer } from '@hocuspocus/transformer';
 import * as Y from 'yjs';
 import { WEEKLY_REPORT_DRAFT_TEXT } from '../../weekly-report/weekly-report-draft';
+import { QueueJob } from '../../../integrations/queue/constants';
+import { EventName } from '../../../common/events/event.contants';
 
 describe('PageService', () => {
+  it.each(['commit', 'rollback'])(
+    'batches detached pages and publishes the move according to the transaction outcome (%s)',
+    async (outcome) => {
+      const root = { id: 'root', workspaceId: 'workspace', spaceId: 'source' };
+      const pages = [
+        { ...root, parentPageId: null },
+        { id: 'child', parentPageId: root.id },
+        { id: 'restricted-first', parentPageId: root.id },
+        { id: 'restricted-second', parentPageId: 'child' },
+        { id: 'nested', parentPageId: 'restricted-second' },
+      ];
+      const pageRepo = {
+        getPageAndDescendants: jest.fn().mockResolvedValue(pages),
+        detachPagesToSpaceRoot: jest
+          .fn()
+          .mockResolvedValue(['restricted-first', 'restricted-second']),
+        updatePage: jest.fn().mockResolvedValue({ numUpdatedRows: 1n }),
+        movePagesToSpace: jest.fn().mockResolvedValue(['child']),
+      };
+      const pagePermissionRepo = {
+        filterAccessiblePageIds: jest
+          .fn()
+          .mockResolvedValue([root.id, 'child', 'nested']),
+      };
+      const query = {
+        select: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        limit: jest.fn().mockReturnThis(),
+        executeTakeFirst: jest.fn().mockResolvedValue({ position: 'a0' }),
+        set: jest.fn().mockReturnThis(),
+        execute: jest.fn(),
+      };
+      const trx = {
+        selectFrom: jest.fn().mockReturnValue(query),
+        updateTable: jest.fn().mockReturnValue(query),
+        deleteFrom: jest.fn().mockReturnValue(query),
+      };
+      const eventEmitter = { emit: jest.fn() };
+      const db = {
+        transaction: () => ({
+          execute: async (callback) => {
+            const result = await callback(trx);
+            expect(eventEmitter.emit).not.toHaveBeenCalled();
+            if (outcome === 'rollback') throw new Error('commit failed');
+            return result;
+          },
+        }),
+      };
+      const service = new PageService(
+        pageRepo as never,
+        pagePermissionRepo as never,
+        { updateAttachmentsByPageId: jest.fn() } as never,
+        db as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        eventEmitter as never,
+        {} as never,
+        { movePageWatchersToSpace: jest.fn() } as never,
+        {} as never,
+        {} as never,
+        {} as never,
+      );
+
+      const move = service.movePageToSpace(root as never, 'target', 'actor');
+      if (outcome === 'rollback') {
+        await expect(move).rejects.toThrow('commit failed');
+        expect(eventEmitter.emit).not.toHaveBeenCalled();
+        return;
+      }
+
+      await expect(move).resolves.toEqual({ childPageIds: ['child'] });
+      expect(trx.selectFrom).toHaveBeenCalledTimes(2);
+      expect(pageRepo.detachPagesToSpaceRoot).toHaveBeenCalledTimes(1);
+      const [detachment, transaction] =
+        pageRepo.detachPagesToSpaceRoot.mock.calls[0];
+      expect(transaction).toBe(trx);
+      expect(detachment).toMatchObject({
+        spaceId: 'source',
+        pageIds: ['restricted-first', 'restricted-second'],
+      });
+      expect(detachment.positions).toHaveLength(2);
+      expect(detachment.positions[0] > 'a0').toBe(true);
+      expect(detachment.positions[1] > detachment.positions[0]).toBe(true);
+      expect(pageRepo.movePagesToSpace).toHaveBeenCalledWith(
+        ['child'],
+        'target',
+        trx,
+      );
+      expect(eventEmitter.emit).toHaveBeenCalledTimes(1);
+      expect(eventEmitter.emit).toHaveBeenCalledWith(EventName.PAGE_UPDATED, {
+        pageIds: ['restricted-first', 'restricted-second', 'root', 'child'],
+        workspaceId: 'workspace',
+        skipKnowledgeCompile: false,
+      });
+    },
+  );
+
   it('strictly validates the second-step JSON and leaves compilation to the content commit', async () => {
     const pending = {
       id: 'page-1',
@@ -47,6 +148,7 @@ describe('PageService', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any,
     );
     const dto = {
       pageId: pending.id,
@@ -63,12 +165,7 @@ describe('PageService', () => {
       },
     };
     await service.update(pending, dto, { id: 'writer' } as any);
-    expect(pageRepo.updatePage).toHaveBeenCalledWith(
-      expect.anything(),
-      pending.id,
-      undefined,
-      { skipKnowledgeCompile: true },
-    );
+    expect(pageRepo.updatePage).not.toHaveBeenCalled();
     expect(gateway.handleYjsEvent).toHaveBeenCalledWith(
       'updatePageContent',
       'page.page-1',
@@ -96,6 +193,13 @@ describe('PageService', () => {
       } as any),
     ).rejects.toMatchObject({ status: 403 });
     expect(pageRepo.updatePage).not.toHaveBeenCalled();
+    await expect(
+      service.update({ ...pending, deletedAt: new Date() }, dto, {
+        id: 'writer',
+      } as any),
+    ).rejects.toMatchObject({ status: 404 });
+    expect(pageRepo.updatePage).not.toHaveBeenCalled();
+    expect(gateway.handleYjsEvent).not.toHaveBeenCalled();
   });
   function createSubject() {
     const pageRepo = {
@@ -119,6 +223,7 @@ describe('PageService', () => {
       {} as any,
       {} as any,
       attachmentRehome as any,
+      {} as any,
     );
     jest.spyOn(service, 'nextPagePosition').mockResolvedValue('a0');
     return { service, pageRepo, generalQueue, attachmentRehome };
@@ -246,6 +351,248 @@ describe('PageService', () => {
     expect(generalQueue.add).not.toHaveBeenCalled();
   });
 
+  const createUpdateSubject = () => {
+    const pageRepo = {
+      updatePage: jest.fn().mockResolvedValue(undefined),
+      findById: jest.fn().mockResolvedValue({ id: 'page-1' }),
+    };
+    const generalQueue = { add: jest.fn().mockResolvedValue(undefined) };
+    const gateway = { handleYjsEvent: jest.fn().mockResolvedValue(undefined) };
+    const service = new PageService(
+      pageRepo as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      generalQueue as any,
+      {} as any,
+      gateway as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+
+    return { service, pageRepo, generalQueue, gateway };
+  };
+
+  it('相同标题的更新不写页面元数据', async () => {
+    const { service, pageRepo, generalQueue, gateway } = createUpdateSubject();
+    const page = {
+      id: 'page-1',
+      spaceId: 'space-1',
+      workspaceId: 'workspace-1',
+      title: 'Same title',
+      contributorIds: [],
+    } as any;
+
+    await service.update(page, { pageId: 'page-1', title: 'Same title' }, {
+      id: 'editing-user',
+    } as any);
+
+    expect(pageRepo.updatePage).not.toHaveBeenCalled();
+    expect(gateway.handleYjsEvent).not.toHaveBeenCalled();
+    expect(generalQueue.add).not.toHaveBeenCalled();
+  });
+
+  it('相同正文的 replace 更新不写页面元数据', async () => {
+    const { service, pageRepo, generalQueue, gateway } = createUpdateSubject();
+    const content = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          attrs: { id: 'abcdefghijkl' },
+          content: [{ type: 'text', text: 'same' }],
+        },
+      ],
+    };
+    const storedContent = jsonToNode(content).toJSON();
+    const page = {
+      id: 'page-1',
+      spaceId: 'space-1',
+      workspaceId: 'workspace-1',
+      title: 'Same title',
+      content: storedContent,
+      contributorIds: [],
+    } as any;
+
+    await service.update(
+      page,
+      {
+        pageId: 'page-1',
+        content,
+        operation: 'replace',
+        format: 'json',
+      },
+      { id: 'editing-user' } as any,
+    );
+
+    expect(pageRepo.updatePage).not.toHaveBeenCalled();
+    expect(gateway.handleYjsEvent).not.toHaveBeenCalled();
+    expect(generalQueue.add).not.toHaveBeenCalled();
+  });
+
+  it('存储正文包含 schema 默认属性时，相同正文 replace 不写页面元数据', async () => {
+    const { service, pageRepo, generalQueue, gateway } = createUpdateSubject();
+    const page = {
+      id: 'page-1',
+      spaceId: 'space-1',
+      workspaceId: 'workspace-1',
+      title: 'Same title',
+      content: {
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            attrs: {
+              id: 'abcdefghijkl',
+              indent: 0,
+              textAlign: null,
+            },
+            content: [{ type: 'text', text: 'same' }],
+          },
+        ],
+      },
+      contributorIds: [],
+    } as any;
+
+    await service.update(
+      page,
+      {
+        pageId: 'page-1',
+        content: {
+          type: 'doc',
+          content: [
+            {
+              type: 'paragraph',
+              attrs: { id: 'abcdefghijkl' },
+              content: [{ type: 'text', text: 'same' }],
+            },
+          ],
+        },
+        operation: 'replace',
+        format: 'json',
+      },
+      { id: 'editing-user' } as any,
+    );
+
+    expect(pageRepo.updatePage).not.toHaveBeenCalled();
+    expect(gateway.handleYjsEvent).not.toHaveBeenCalled();
+    expect(generalQueue.add).not.toHaveBeenCalled();
+  });
+
+  it('旧正文仅需要补齐 ID 时不触发内容更新', async () => {
+    const { service, pageRepo, generalQueue, gateway } = createUpdateSubject();
+    const content = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [{ type: 'text', text: 'same' }],
+        },
+      ],
+    };
+    const page = {
+      id: 'page-1',
+      spaceId: 'space-1',
+      workspaceId: 'workspace-1',
+      title: 'Same title',
+      content: jsonToNode(content).toJSON(),
+      contributorIds: [],
+    } as any;
+
+    await service.update(
+      page,
+      {
+        pageId: 'page-1',
+        content,
+        operation: 'replace',
+        format: 'json',
+      },
+      { id: 'editing-user' } as any,
+    );
+
+    expect(pageRepo.updatePage).not.toHaveBeenCalled();
+    expect(gateway.handleYjsEvent).not.toHaveBeenCalled();
+    expect(generalQueue.add).not.toHaveBeenCalled();
+  });
+
+  it('markdown 相同正文 replace 时不因重新生成 ID 而触发内容更新', async () => {
+    const { service, pageRepo, generalQueue, gateway } = createUpdateSubject();
+    const page = {
+      id: 'page-1',
+      spaceId: 'space-1',
+      workspaceId: 'workspace-1',
+      title: 'Same title',
+      content: {
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            attrs: { id: 'existing-id' },
+            content: [{ type: 'text', text: 'same' }],
+          },
+        ],
+      },
+      contributorIds: [],
+    } as any;
+
+    await service.update(
+      page,
+      {
+        pageId: 'page-1',
+        content: 'same',
+        operation: 'replace',
+        format: 'markdown',
+      },
+      { id: 'editing-user' } as any,
+    );
+
+    expect(pageRepo.updatePage).not.toHaveBeenCalled();
+    expect(gateway.handleYjsEvent).not.toHaveBeenCalled();
+    expect(generalQueue.add).not.toHaveBeenCalled();
+  });
+
+  it('实际正文更新交给协作持久化并添加 watcher', async () => {
+    const { service, pageRepo, generalQueue, gateway } = createUpdateSubject();
+    const page = {
+      id: 'page-1',
+      spaceId: 'space-1',
+      workspaceId: 'workspace-1',
+      title: 'Same title',
+      content: { type: 'doc', content: [] },
+      contributorIds: [],
+    } as any;
+    const content = {
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [] }],
+    };
+
+    await service.update(
+      page,
+      {
+        pageId: 'page-1',
+        content,
+        operation: 'replace',
+        format: 'json',
+      },
+      { id: 'editing-user' } as any,
+    );
+
+    expect(pageRepo.updatePage).not.toHaveBeenCalled();
+    expect(gateway.handleYjsEvent).toHaveBeenCalledWith(
+      'updatePageContent',
+      'page.page-1',
+      expect.objectContaining({ operation: 'replace' }),
+    );
+    expect(generalQueue.add).toHaveBeenCalledWith(
+      QueueJob.ADD_PAGE_WATCHERS,
+      expect.objectContaining({ userIds: ['editing-user'] }),
+    );
+  });
+
   it('正常更新页面时清除来源最后修改者并记录真实用户', async () => {
     const pageRepo = {
       updatePage: jest.fn().mockResolvedValue(undefined),
@@ -260,6 +607,7 @@ describe('PageService', () => {
       {} as any,
       {} as any,
       generalQueue as any,
+      {} as any,
       {} as any,
       {} as any,
       {} as any,
@@ -306,6 +654,7 @@ describe('PageService', () => {
       };
       const service = new PageService(
         pageRepo as any,
+        {} as any,
         {} as any,
         {} as any,
         {} as any,

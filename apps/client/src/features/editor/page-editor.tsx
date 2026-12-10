@@ -27,16 +27,19 @@ import {
   collabExtensions,
   mainExtensions,
 } from "@/features/editor/extensions/extensions";
-import { useAtom } from "jotai";
+import { useAtom, useSetAtom } from "jotai";
 import useCollaborationUrl from "@/features/editor/hooks/use-collaboration-url";
 import { currentUserAtom } from "@/features/user/atoms/current-user-atom";
 import {
+  lightboxRequestAtom,
+  pageCollabProviderAtom,
   pageEditorAtom,
   yjsConnectionStatusAtom,
 } from "@/features/editor/atoms/editor-atoms";
 import { asideStateAtom } from "@/components/layouts/global/hooks/atoms/sidebar-atom";
 import {
   activeCommentIdAtom,
+  commentPanelTabAtom,
   showCommentPopupAtom,
   showReadOnlyCommentPopupAtom,
 } from "@/features/comment/atoms/comment-atom";
@@ -51,6 +54,9 @@ import CalloutMenu from "@/features/editor/components/callout/callout-menu.tsx";
 import VideoMenu from "@/features/editor/components/video/video-menu.tsx";
 import PdfMenu from "@/features/editor/components/pdf/pdf-menu.tsx";
 import SubpagesMenu from "@/features/editor/components/subpages/subpages-menu.tsx";
+import LightboxView, {
+  getLightboxClickRequest,
+} from "@/features/editor/components/common/lightbox-view";
 import {
   handleFileDrop,
   handlePaste,
@@ -60,6 +66,8 @@ import DrawioMenu from "./components/drawio/drawio-menu";
 import { useCollabToken } from "@/features/auth/queries/auth-query.tsx";
 import SearchAndReplaceDialog from "@/features/editor/components/search-and-replace/search-and-replace-dialog.tsx";
 import { EmptyPageHint } from "@/features/editor/components/empty-page-hint/empty-page-hint";
+import SearchNavigationDialog from "@/features/editor/components/search-and-replace/search-navigation-dialog.tsx";
+import { useSearchNavigationParams } from "@/features/editor/components/search-and-replace/use-search-navigation-params.ts";
 import { useDebouncedCallback, useDocumentVisibility } from "@mantine/hooks";
 import { useIdle } from "@/hooks/use-idle.ts";
 import { queryClient } from "@/main.tsx";
@@ -96,6 +104,61 @@ interface PageEditorProps {
   canComment?: boolean;
 }
 
+function useCitationScroll(
+  editor: Editor | null,
+  citationParam: string | null,
+) {
+  useEffect(() => {
+    const quote = readCitationQuote(citationParam);
+    if (!editor || !quote) return;
+    let attempts = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    let stopFollowing = () => {};
+    const tryScroll = () => {
+      if (editor.isDestroyed) return;
+      const range = findCitationRange(editor.state.doc, quote);
+      if (range) {
+        stopFollowing = scrollToCitation(editor.view, range);
+      } else if (attempts++ < 10) {
+        timer = setTimeout(tryScroll, 300);
+      }
+    };
+    tryScroll();
+    return () => {
+      clearTimeout(timer);
+      stopFollowing();
+    };
+  }, [editor, citationParam]);
+}
+
+export function PageSnapshot({
+  content,
+  pageId,
+  citationParam = null,
+}: {
+  content: PageEditorProps["content"];
+  pageId?: string;
+  citationParam?: string | null;
+}) {
+  const { t } = useTranslation();
+  const [editor, setEditor] = useState<Editor | null>(null);
+  useCitationScroll(editor, citationParam);
+
+  return (
+    <EditorProvider
+      editable={false}
+      immediatelyRender={true}
+      extensions={mainExtensions}
+      content={content}
+      editorProps={{ attributes: { "aria-label": t("Page content") } }}
+      onCreate={({ editor }) => {
+        if (pageId) Object.assign(editor.storage, { pageId });
+        if (citationParam) setEditor(editor);
+      }}
+    />
+  );
+}
+
 export default function PageEditor({
   pageId,
   editable,
@@ -104,9 +167,7 @@ export default function PageEditor({
 }: PageEditorProps) {
   const { t } = useTranslation();
   const { pageEditMode } = usePageEditMode();
-  const collaborationURL = useCollaborationUrl(
-    pageEditMode === PageEditMode.Read,
-  );
+  const collaborationURL = useCollaborationUrl();
   const isComponentMounted = useRef(false);
   const editorRef = useRef<Editor | null>(null);
 
@@ -116,10 +177,13 @@ export default function PageEditor({
 
   const [currentUser] = useAtom(currentUserAtom);
   const [, setEditor] = useAtom(pageEditorAtom);
+  const setCollabProvider = useSetAtom(pageCollabProviderAtom);
   const [, setAsideState] = useAtom(asideStateAtom);
   const [, setActiveCommentId] = useAtom(activeCommentIdAtom);
+  const setCommentPanelTab = useSetAtom(commentPanelTabAtom);
   const [showCommentPopup, setShowCommentPopup] = useAtom(showCommentPopupAtom);
   const [showReadOnlyCommentPopup] = useAtom(showReadOnlyCommentPopupAtom);
+  const [lightboxRequest, setLightboxRequest] = useAtom(lightboxRequestAtom);
   const [isLocalSynced, setIsLocalSynced] = useState(false);
   const [isRemoteSynced, setIsRemoteSynced] = useState(false);
   const [yjsConnectionStatus, setYjsConnectionStatus] = useAtom(
@@ -138,7 +202,6 @@ export default function PageEditor({
     [isComponentMounted],
   );
   const { handleScrollTo } = useEditorScroll({ canScroll });
-  // Providers only created once per pageId
   const providersRef = useRef<{
     local: IndexeddbPersistence;
     remote: HocuspocusProvider;
@@ -210,22 +273,22 @@ export default function PageEditor({
 
       local.on("synced", onLocalSyncedHandler);
       providersRef.current = { socket, local, remote };
+      setCollabProvider(remote);
       setProvidersReady(true);
     } else {
       setProvidersReady(true);
     }
-    // Only destroy on final unmount
     return () => {
       // @ts-ignore
       setEditor(null);
+      setCollabProvider(null);
       providersRef.current?.socket.destroy();
       providersRef.current?.remote.destroy();
       providersRef.current?.local.destroy();
       providersRef.current = null;
     };
-  }, [pageId, collaborationURL, setEditor]);
+  }, [pageId, collaborationURL, setEditor, setCollabProvider]);
 
-  // Only connect/disconnect on tab/idle, not destroy
   useEffect(() => {
     if (!providersReady || !providersRef.current) return;
     const socket = providersRef.current.socket;
@@ -247,7 +310,6 @@ export default function PageEditor({
     }
   }, [isIdle, documentState, providersReady, resetIdle]);
 
-  // Attach here, to make sure the connection gets properly established
   providersRef.current?.remote.attach();
 
   const extensions = useMemo(() => {
@@ -318,6 +380,22 @@ export default function PageEditor({
 
           return handleFileDrop(editorRef.current, event, moved, pageId);
         },
+        handleClickOn: (view, _pos, node) => {
+          if (view.editable) return false;
+
+          const request = getLightboxClickRequest(node);
+          if (!request) return false;
+
+          setLightboxRequest(request);
+          return true;
+        },
+        handleDoubleClickOn: (_view, _pos, node) => {
+          const request = getLightboxClickRequest(node);
+          if (!request) return false;
+
+          setLightboxRequest(request);
+          return true;
+        },
       },
       onCreate({ editor }) {
         if (editor) {
@@ -332,7 +410,6 @@ export default function PageEditor({
       onUpdate({ editor }) {
         if (editor.isEmpty) return;
         const editorJson = editor.getJSON();
-        //update local page cache to reduce flickers
         debouncedUpdateContent(editorJson);
       },
     },
@@ -352,7 +429,7 @@ export default function PageEditor({
     selector: (ctx) => ctx.editor?.isEmpty ?? false,
   });
   const showEmptyPageHint =
-    editable && pageEditMode === PageEditMode.Read && editorIsEmpty;
+    editable && pageEditMode === PageEditMode.Edit && editorIsEmpty;
 
   const debouncedUpdateContent = useDebouncedCallback((newContent: any) => {
     const pageData = queryClient.getQueryData<IPage>(["pages", slugId]);
@@ -373,9 +450,9 @@ export default function PageEditor({
     }
 
     setActiveCommentId(commentId);
+    setCommentPanelTab("open");
     setAsideState({ tab: "comments", isAsideOpen: true });
 
-    //wait if aside is closed
     setTimeout(() => {
       const selector = `div[data-comment-id="${commentId}"]`;
       const commentElement = document.querySelector(selector);
@@ -396,7 +473,7 @@ export default function PageEditor({
   useEffect(() => {
     setActiveCommentId(null);
     setShowCommentPopup(false);
-    setAsideState({ tab: "", isAsideOpen: false });
+    setLightboxRequest(null);
   }, [pageId]);
 
   const isSynced = isLocalSynced && isRemoteSynced;
@@ -418,6 +495,14 @@ export default function PageEditor({
   const hasConnectedOnceRef = useRef(false);
   const [showStatic, setShowStatic] = useState(true);
 
+  useSearchNavigationParams({
+    editor,
+    isSynced,
+    pageId,
+    searchParams,
+    showStatic,
+  });
+
   useEffect(() => {
     if (
       !hasConnectedOnceRef.current &&
@@ -429,51 +514,22 @@ export default function PageEditor({
     }
   }, [yjsConnectionStatus, isSynced]);
 
-  useEffect(() => {
-    const quote = readCitationQuote(citationParam);
-    if (!editor || showStatic || !quote) return;
-    let attempts = 0;
-    let timer: ReturnType<typeof setTimeout>;
-    let stopFollowing = () => {};
-    const tryScroll = () => {
-      if (editor.isDestroyed) return;
-      const range = findCitationRange(editor.state.doc, quote);
-      if (range) {
-        stopFollowing = scrollToCitation(editor.view, range);
-      } else if (attempts++ < 10) {
-        timer = setTimeout(tryScroll, 300);
-      }
-    };
-    tryScroll();
-    return () => {
-      clearTimeout(timer);
-      stopFollowing();
-    };
-  }, [editor, showStatic, citationParam]);
+  useCitationScroll(showStatic ? null : editor, citationParam);
 
   return (
     <TransclusionLookupProvider>
       {showStatic ? (
-        <EditorProvider
-          editable={false}
-          immediatelyRender={true}
-          extensions={mainExtensions}
-          content={content}
-          editorProps={{
-            attributes: {
-              "aria-label": t("Page content"),
-            },
-          }}
-        />
+        <PageSnapshot content={content} />
       ) : (
         <div className="editor-container" style={{ position: "relative" }}>
           <div ref={menuContainerRef}>
-            {showEmptyPageHint && <EmptyPageHint />}
             <EditorContent editor={editor} />
+            {showEmptyPageHint && <EmptyPageHint />}
 
             {editor && (
               <SearchAndReplaceDialog editor={editor} editable={editable} />
             )}
+            {editor && <SearchNavigationDialog editor={editor} />}
 
             {editor && editable && (
               <EditorAiMenu editor={editor} readOnly={!editorIsEditable} />
@@ -502,6 +558,15 @@ export default function PageEditor({
               providersRef.current && (
                 <ReadonlyBubbleMenu editor={editor} canAskAi={editable} />
               )}
+            {editor && (
+              <LightboxView
+                editor={editor}
+                open={!!lightboxRequest}
+                src={lightboxRequest?.src ?? ""}
+                type={lightboxRequest?.type ?? "image"}
+                onClose={() => setLightboxRequest(null)}
+              />
+            )}
             {showCommentPopup && (
               <CommentDialog editor={editor} pageId={pageId} />
             )}

@@ -156,12 +156,8 @@ export class ShareController {
       throw new NotFoundException('Page not found');
     }
 
-    // User must be able to edit the page to create a share
-    //TODO: i dont think this is neccessary if we prevent restricted pages from getting shared
-    // rather, use space level permission and workspace/space level sharing restriction
     await this.pageAccessService.validateCanEdit(page, user);
 
-    // Prevent sharing restricted pages
     const isRestricted = await this.pagePermissionRepo.hasRestrictedAncestor(
       page.id,
     );
@@ -210,41 +206,31 @@ export class ShareController {
 
   @HttpCode(HttpStatus.OK)
   @Post('update')
-  async update(@Body() updateShareDto: UpdateShareDto, @AuthUser() user: User) {
-    const share = await this.shareRepo.findById(updateShareDto.shareId);
-
-    if (!share) {
-      throw new NotFoundException('Share not found');
-    }
-
-    const page = await this.pageRepo.findById(share.pageId);
-    if (!page) {
-      throw new NotFoundException('Page not found');
-    }
-
-    // User must be able to edit the page to update its share
-    await this.pageAccessService.validateCanEdit(page, user);
-
+  async update(
+    @Body() updateShareDto: UpdateShareDto,
+    @AuthUser() user: User,
+    @AuthWorkspace() workspace: Workspace,
+  ) {
+    const share = await this.findShareForEdit(
+      updateShareDto.shareId,
+      user,
+      workspace.id,
+    );
     return this.shareService.updateShare(share.id, updateShareDto);
   }
 
   @HttpCode(HttpStatus.OK)
   @Post('delete')
-  async delete(@Body() shareIdDto: ShareIdDto, @AuthUser() user: User) {
-    const share = await this.shareRepo.findById(shareIdDto.shareId);
-
-    if (!share) {
-      throw new NotFoundException('Share not found');
-    }
-
-    const page = await this.pageRepo.findById(share.pageId);
-    if (!page) {
-      throw new NotFoundException('Page not found');
-    }
-
-    // User must be able to edit the page to delete its share
-    await this.pageAccessService.validateCanEdit(page, user);
-
+  async delete(
+    @Body() shareIdDto: ShareIdDto,
+    @AuthUser() user: User,
+    @AuthWorkspace() workspace: Workspace,
+  ) {
+    const share = await this.findShareForEdit(
+      shareIdDto.shareId,
+      user,
+      workspace.id,
+    );
     await this.shareRepo.deleteShare(share.id);
 
     this.auditService.log({
@@ -259,6 +245,25 @@ export class ShareController {
         },
       },
     });
+  }
+
+  private async findShareForEdit(
+    shareId: string,
+    user: User,
+    workspaceId: string,
+  ) {
+    const share = await this.shareRepo.findById(shareId, { workspaceId });
+    if (!share) {
+      throw new NotFoundException('Share not found');
+    }
+
+    const page = await this.pageRepo.findById(share.pageId, { workspaceId });
+    if (!page) {
+      throw new NotFoundException('Page not found');
+    }
+
+    await this.pageAccessService.validateCanEdit(page, user);
+    return share;
   }
 
   @Public()

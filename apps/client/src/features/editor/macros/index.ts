@@ -1,5 +1,6 @@
 import {
   Database,
+  FileList,
   macroNodesWithoutView,
   Panel,
   Toc,
@@ -7,13 +8,8 @@ import {
 import TocView from "@/features/editor/components/toc/toc-view.tsx";
 import PanelView from "@/features/editor/components/panel/panel-view.tsx";
 import DatabaseView from "@/features/editor/components/database/database-view.tsx";
+import FileListView from "@/features/editor/components/attachment/file-list-view";
 
-/**
- * Confluence-parity macro extensions, pre-configured with their React views.
- *
- * Adding a macro means appending one entry here. The only upstream touchpoint
- * is a single `...macroExtensions` spread in `extensions/extensions.ts`.
- */
 export const macroExtensions = [
   Toc.configure({
     view: TocView,
@@ -24,5 +20,6 @@ export const macroExtensions = [
   Database.configure({
     view: DatabaseView,
   }),
+  FileList.configure({ view: FileListView }),
   ...macroNodesWithoutView,
 ];

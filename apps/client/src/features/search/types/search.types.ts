@@ -14,6 +14,8 @@ export interface IPageSearch {
   updatedAt: Date;
   rank: string;
   highlight: string;
+  matchedText: string[];
+  wholeWord: boolean;
   space: Partial<ISpace>;
 }
 
@@ -25,6 +27,7 @@ export interface IPageSearchPage {
 export interface SearchSuggestionParams {
   query: string;
   includeUsers?: boolean;
+  excludeDeactivatedUsers?: boolean;
   includeGroups?: boolean;
   includePages?: boolean;
   spaceId?: string;

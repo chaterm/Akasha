@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectKysely } from 'nestjs-kysely';
 import { KyselyDB, KyselyTransaction } from '@akasha/db/types/kysely.types';
 import { dbOrTx, executeTx } from '@akasha/db/utils';
@@ -22,6 +22,7 @@ import {
 } from '@akasha/db/types/entity.types';
 import { sql } from 'kysely';
 import { fromSql as vectorFromSql, toSql as vectorToSql } from 'pgvector';
+import { runKnowledgeCompilationOperation } from '../../../common/helpers/knowledge-compilation-error';
 
 type SourcePageRow = { sourcePageId: string };
 type ChunkSourcePageRow = { chunkId: string; sourcePageId: string };
@@ -46,10 +47,19 @@ export type UpsertCompiledArtifactInput = {
   links?: InsertableKnowledgeLink[];
   linkSources?: InsertableKnowledgeLinkSource[];
 };
+export type KnowledgeGraphPage = Pick<
+  KnowledgePage,
+  'id' | 'title' | 'spaceId' | 'pageType'
+>;
+export type KnowledgeGraphParentSection = Pick<
+  KnowledgeParentSection,
+  'id' | 'knowledgePageId' | 'spaceId' | 'headingPath' | 'text'
+>;
+export const GRAPH_SECTION_TEXT_LIMIT = 512;
 export type KnowledgeGraphCandidates = {
-  pages: KnowledgePage[];
+  pages: KnowledgeGraphPage[];
   pageSources: KnowledgePageSource[];
-  parentSections: KnowledgeParentSection[];
+  parentSections: KnowledgeGraphParentSection[];
   parentSectionSources: KnowledgeParentSectionSource[];
   links: KnowledgeLink[];
   linkSources: KnowledgeLinkSource[];
@@ -76,7 +86,6 @@ export type AuthorizedCandidateInput = {
   workspaceId: string;
   spaceIds: string[];
   principals: KnowledgeAccessPrincipal[];
-  /** Normalized page label names. A source page may match any supplied label. */
   labelNames?: string[];
   retrievalChannel?: 'evidence' | 'memory';
   authorizationMode?: 'policy' | 'final-authorization-fallback';
@@ -129,13 +138,10 @@ export type CompilerCatalogCandidateRow = {
 
 @Injectable()
 export class KnowledgeCapsuleRepo {
+  private readonly logger = new Logger(KnowledgeCapsuleRepo.name);
+
   constructor(@InjectKysely() private readonly db: KyselyDB) {}
 
-  /**
-   * Searches canonical artifact identities entirely in PostgreSQL. Bodies and
-   * source lineage are used only for ranking and are never returned to Node or
-   * sent to the compiler model.
-   */
   async findCompilerCatalogCandidates(input: {
     workspaceId: string;
     spaceId: string;
@@ -373,12 +379,21 @@ export class KnowledgeCapsuleRepo {
     const db = dbOrTx(this.db, trx);
 
     for (const input of inputs) {
-      await this.deleteChildArtifacts(input.page.id, trx);
+      await runKnowledgeCompilationOperation(
+        'import.delete_artifact_children',
+        () => this.deleteChildArtifacts(input.page.id, trx),
+      );
     }
 
     const pages: KnowledgePage[] = [];
     for (const input of inputs) {
-      pages.push(await this.upsertCompiledPage(input, trx));
+      pages.push(
+        await runKnowledgeCompilationOperation(
+          'import.upsert_knowledge_page',
+          () => this.upsertCompiledPage(input, trx),
+          { artifactId: input.page.id },
+        ),
+      );
     }
 
     await this.insertArtifactChildren(
@@ -411,11 +426,15 @@ export class KnowledgeCapsuleRepo {
       inputs.flatMap((input) => input.chunkAttachments ?? []),
       'knowledgeChunkAttachments',
     );
-    await this.insertArtifactChildren(
-      db,
-      inputs.flatMap((input) => input.links ?? []),
-      'knowledgeLinks',
+    const links = await runKnowledgeCompilationOperation(
+      'import.check_link_targets',
+      () =>
+        this.preparePublishedLinks(
+          db,
+          inputs.flatMap((input) => input.links ?? []),
+        ),
     );
+    await this.insertArtifactChildren(db, links, 'knowledgeLinks');
     await this.insertArtifactChildren(
       db,
       inputs.flatMap((input) => input.linkSources ?? []),
@@ -423,6 +442,61 @@ export class KnowledgeCapsuleRepo {
     );
 
     return pages;
+  }
+
+  private async preparePublishedLinks(
+    db: KyselyDB | KyselyTransaction,
+    links: InsertableKnowledgeLink[],
+  ): Promise<InsertableKnowledgeLink[]> {
+    const targetIds = [
+      ...new Set(
+        links.flatMap((link) =>
+          link.toKnowledgePageId ? [link.toKnowledgePageId] : [],
+        ),
+      ),
+    ].sort();
+    if (targetIds.length === 0) return links;
+
+    const existingIds = new Set<string>();
+    for (
+      let offset = 0;
+      offset < targetIds.length;
+      offset += CHILD_INSERT_BATCH_SIZE
+    ) {
+      const targets = await db
+        .selectFrom('knowledgePages')
+        .select('id')
+        .where(
+          'id',
+          'in',
+          targetIds.slice(offset, offset + CHILD_INSERT_BATCH_SIZE),
+        )
+        .orderBy('id', 'asc')
+        .forKeyShare()
+        .execute();
+      for (const target of targets) existingIds.add(target.id);
+    }
+
+    const missingLinks = links.filter(
+      (link) =>
+        link.toKnowledgePageId && !existingIds.has(link.toKnowledgePageId),
+    );
+    if (missingLinks.length === 0) return links;
+    this.logger.warn({
+      message: 'Knowledge publication contains missing link targets',
+      event: 'knowledge_links_missing_targets',
+      affectedLinkCount: missingLinks.length,
+      sampleLinks: missingLinks.slice(0, 10).map((link) => ({
+        fromKnowledgePageId: link.fromKnowledgePageId,
+        missingTargetId: link.toKnowledgePageId,
+        compileTaskId: link.compileTaskId,
+      })),
+    });
+    return links.map((link) =>
+      link.toKnowledgePageId && !existingIds.has(link.toKnowledgePageId)
+        ? { ...link, toKnowledgePageId: null, isDangling: true }
+        : link,
+    );
   }
 
   private async upsertCompiledPage(
@@ -477,10 +551,12 @@ export class KnowledgeCapsuleRepo {
       offset < rows.length;
       offset += CHILD_INSERT_BATCH_SIZE
     ) {
-      await db
-        .insertInto(table)
-        .values(rows.slice(offset, offset + CHILD_INSERT_BATCH_SIZE) as never)
-        .execute();
+      await runKnowledgeCompilationOperation(`import.insert.${table}`, () =>
+        db
+          .insertInto(table)
+          .values(rows.slice(offset, offset + CHILD_INSERT_BATCH_SIZE) as never)
+          .execute(),
+      );
     }
   }
 
@@ -638,22 +714,13 @@ export class KnowledgeCapsuleRepo {
       return [];
 
     const db = dbOrTx(this.db, trx);
-    // jieba-segmented FTS (see migration 20261015T100000): `simple` does not
-    // split Han text, so Chinese queries used to match almost nothing.
     const terms = await this.classifyLexicalQueryTerms(input, trx);
     const rareTerms = terms.filter((term) => !term.common);
-    // A lexical hit bypasses the semantic-distance gate, so only rare terms
-    // may make a chunk relevant (ES common-terms query): a query left with
-    // only common words (请问配置在哪里 -> 配置) is handed to dense recall.
     if (rareTerms.length === 0) return [];
 
-    // Terms are passed as tsquery literals, not re-segmented per row; a
-    // per-row function call is re-evaluated on every recheck (≈15x slower).
     const rareQuery = rareTerms.map((term) => term.term).join(' | ');
     const allQuery = terms.map((term) => term.term).join(' | ');
     const rareTermArray = sql`${rareTerms.map((term) => term.term)}::tsquery[]`;
-    // Minimum-should-match over rare terms; coverage ranks first, and
-    // ts_rank_cd over all terms (common ones included) breaks ties.
     const coverage = sql<number>`(
       SELECT count(*)::int
       FROM unnest(${rareTermArray}) AS term
@@ -699,10 +766,6 @@ export class KnowledgeCapsuleRepo {
     );
   }
 
-  // Segments the query (knowledge_zh_query_terms) and measures each term's
-  // document frequency within the candidate scope. Document frequency ignores
-  // ACLs: it is a corpus statistic, not a visibility decision. Counts stop at
-  // the threshold, so a very common term costs at most `threshold` index hits.
   private async classifyLexicalQueryTerms(
     input: AuthorizedCandidateInput & {
       query: string;
@@ -1090,7 +1153,7 @@ export class KnowledgeCapsuleRepo {
     const db = dbOrTx(this.db, trx);
     let pageQuery = db
       .selectFrom('knowledgePages')
-      .selectAll()
+      .select(['id', 'title', 'spaceId', 'pageType'])
       .where('workspaceId', '=', input.workspaceId)
       .where('spaceId', '=', input.spaceId)
       .where('staleAt', 'is', null)
@@ -1102,6 +1165,9 @@ export class KnowledgeCapsuleRepo {
       );
     if (input.readableSourcePageIds) {
       const readable = input.readableSourcePageIds;
+      const readableArray = readable.length
+        ? sql`ARRAY[${sql.join(readable)}]::uuid[]`
+        : sql`ARRAY[]::uuid[]`;
       pageQuery = pageQuery.where((eb) =>
         eb.not(
           eb.exists(
@@ -1113,7 +1179,13 @@ export class KnowledgeCapsuleRepo {
               .where((inner) =>
                 readable.length === 0
                   ? inner.val(true)
-                  : inner('quotaSource.sourcePageId', 'not in', readable),
+                  : inner.not(
+                      inner(
+                        'quotaSource.sourcePageId',
+                        '=',
+                        sql<string>`ANY(${readableArray})`,
+                      ),
+                    ),
               ),
           ),
         ),
@@ -1145,14 +1217,21 @@ export class KnowledgeCapsuleRepo {
         .execute(),
       db
         .selectFrom('knowledgeParentSections')
-        .selectAll()
+        .select([
+          'id',
+          'knowledgePageId',
+          'spaceId',
+          'headingPath',
+          sql<string>`left(text, ${sql.lit(GRAPH_SECTION_TEXT_LIMIT)})`.as(
+            'text',
+          ),
+        ])
         .where('workspaceId', '=', input.workspaceId)
         .where('spaceId', '=', input.spaceId)
         .where('knowledgePageId', 'in', pageIds)
         .where('staleAt', 'is', null)
         .orderBy('knowledgePageId')
         .orderBy('startOffset')
-        .limit(input.limit * 8)
         .execute(),
       db
         .selectFrom('knowledgeLinks')
@@ -1248,11 +1327,6 @@ export class KnowledgeCapsuleRepo {
     );
   }
 
-  /**
-   * Stored vectors for chunk ids about to be republished. Chunk ids are derived
-   * from the exact embedding input, so a row with the same id carries a vector
-   * for the same input; callers still must match the embedding profile.
-   */
   async findChunkEmbeddingsByIds(input: {
     workspaceId: string;
     chunkIds: string[];
@@ -1261,6 +1335,7 @@ export class KnowledgeCapsuleRepo {
       id: string;
       embedding: number[];
       embeddingProfile: string;
+      embeddingInputHash: string | null;
       embeddingModel: string | null;
       embeddingDimensions: number;
       embeddingTotalTokens: number | null;
@@ -1274,6 +1349,7 @@ export class KnowledgeCapsuleRepo {
         'id',
         'embedding',
         'embeddingProfile',
+        'embeddingInputHash',
         'embeddingModel',
         'embeddingDimensions',
         'embeddingTotalTokens',
@@ -1289,6 +1365,7 @@ export class KnowledgeCapsuleRepo {
       id: row.id,
       embedding: vectorFromSql(row.embedding as string),
       embeddingProfile: row.embeddingProfile as string,
+      embeddingInputHash: row.embeddingInputHash,
       embeddingModel: row.embeddingModel,
       embeddingDimensions: row.embeddingDimensions as number,
       embeddingTotalTokens: row.embeddingTotalTokens,
@@ -1755,18 +1832,6 @@ export class KnowledgeCapsuleRepo {
     });
   }
 
-  /**
-   * Parent expansion replaces a child's text with its parent's text, so the
-   * parent must not carry any lineage the child does not. A parent is
-   * expandable for a child only when it belongs to the same knowledge page and
-   * every (source, version, content hash) of the parent also backs the child.
-   * Since the child's sources are authorized before it is returned, this also
-   * means every parent source is authorized. Missing lineage on either side is
-   * treated as not expandable, and the authorized child is returned as is.
-   *
-   * Returns parent ids that are expandable for at least one child, plus
-   * `${chunkId}:${parentId}` pairs for the exact child/parent decision.
-   */
   private async findExpandableParentIds(
     input: {
       workspaceId: string;
@@ -1890,11 +1955,7 @@ function splitPairKey(key: string): [string, string] {
   return [key.slice(0, separator), key.slice(separator + 1)];
 }
 
-// Lexical recall needs every rare term of a 1–2 term query and 75% (floored)
-// of a longer one, roughly the old AND semantics but tolerant of extra words.
 export const LEXICAL_MINIMUM_SHOULD_MATCH_RATIO = 0.75;
-// A term in more than 5% of the scope's chunks (and more than 20 chunks) is a
-// common term: it only affects ranking and never qualifies a chunk alone.
 export const LEXICAL_COMMON_TERM_RATIO = 0.05;
 export const LEXICAL_COMMON_TERM_MIN_DOCUMENTS = 20;
 

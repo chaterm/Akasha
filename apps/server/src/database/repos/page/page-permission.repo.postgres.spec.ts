@@ -107,12 +107,52 @@ describePostgres('PagePermissionRepo PostgreSQL recursive access', () => {
       ids.leaf,
     ]);
   });
+
+  it('identifies all blocking levels using the same grants as ordinary page access', async () => {
+    const uncachedRepo = new PagePermissionRepo(db as never, undefined, {
+      get: jest.fn(),
+      set: jest.fn(),
+    } as never);
+    await insertPage(db, ids.root);
+    await insertPage(db, ids.parent, ids.root);
+    await insertPage(db, ids.leaf, ids.parent);
+    await restrictPage(db, ids.rootAccess, ids.root);
+    await restrictPage(db, ids.parentAccess, ids.parent);
+    await restrictPage(db, ids.standaloneAccess, ids.leaf);
+    await grantUser(db, ids.parentAccess, ids.userA);
+
+    await expect(
+      uncachedRepo.canUserAccessPage(ids.userA, ids.leaf),
+    ).resolves.toBe(false);
+    await expect(
+      uncachedRepo.findPagesBlockingAccess(ids.userA, ids.leaf),
+    ).resolves.toEqual([
+      { id: ids.root, title: null, isAncestor: true },
+      { id: ids.leaf, title: null, isAncestor: false },
+    ]);
+
+    await grantGroup(db, ids.rootAccess, ids.group);
+    await grantGroup(db, ids.standaloneAccess, ids.group, 'writer');
+    await addGroupUser(db, ids.group, ids.userA);
+
+    await expect(
+      uncachedRepo.canUserEditPage(ids.userA, ids.leaf),
+    ).resolves.toEqual({
+      hasAnyRestriction: true,
+      canAccess: true,
+      canEdit: true,
+    });
+    await expect(
+      uncachedRepo.findPagesBlockingAccess(ids.userA, ids.leaf),
+    ).resolves.toEqual([]);
+  });
 });
 
 async function createFixture(db: Kysely<unknown>): Promise<void> {
   await sql`
     create table pages (
       id uuid primary key,
+      title text,
       parent_page_id uuid null references pages(id) on delete cascade,
       space_id uuid not null
     )
@@ -179,10 +219,11 @@ async function grantGroup(
   db: Kysely<unknown>,
   pageAccessId: string,
   groupId: string,
+  role: 'reader' | 'writer' = 'reader',
 ): Promise<void> {
   await sql`
     insert into page_permissions (page_access_id, group_id, role)
-    values (${pageAccessId}::uuid, ${groupId}::uuid, 'reader')
+    values (${pageAccessId}::uuid, ${groupId}::uuid, ${role})
   `.execute(db);
 }
 

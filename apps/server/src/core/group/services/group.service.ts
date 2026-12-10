@@ -195,6 +195,8 @@ export class GroupService {
         'users.avatarUrl',
       ])
       .where('groups.workspaceId', '=', workspaceId)
+      .where('users.deletedAt', 'is', null)
+      .where('users.deactivatedAt', 'is', null)
       .execute();
 
     const membersByGroup = new Map<
@@ -207,14 +209,18 @@ export class GroupService {
       }
       membersByGroup
         .get(row.groupId)
-        .push({ id: row.id, name: row.name, email: row.email, avatarUrl: row.avatarUrl });
+        .push({
+          id: row.id,
+          name: row.name,
+          email: row.email,
+          avatarUrl: row.avatarUrl,
+        });
     }
 
     const SEPARATOR = '｜';
 
     groups.sort(
-      (a, b) =>
-        a.name.split(SEPARATOR).length - b.name.split(SEPARATOR).length,
+      (a, b) => a.name.split(SEPARATOR).length - b.name.split(SEPARATOR).length,
     );
 
     const nodeMap = new Map<string, any>();
@@ -224,15 +230,13 @@ export class GroupService {
       const segments = group.name.split(SEPARATOR);
       const displayName = segments[segments.length - 1];
       const parentKey =
-        segments.length > 1
-          ? segments.slice(0, -1).join(SEPARATOR)
-          : '';
+        segments.length > 1 ? segments.slice(0, -1).join(SEPARATOR) : '';
 
       const node = {
         id: group.id,
         name: group.name,
         displayName,
-        memberCount: Number(group.memberCount) || 0,
+        memberCount: membersByGroup.get(group.id)?.length ?? 0,
         isDefault: group.isDefault,
         isExternal: group.isExternal,
         children: [] as any[],
@@ -304,7 +308,6 @@ export class GroupService {
       this.spaceMemberRepo.getSpaceIdsByGroupId(groupId),
     ]);
 
-    // TODO: use queue instead
     await executeTx(this.db, async (trx) => {
       await this.groupRepo.delete(groupId, workspaceId, { trx });
 

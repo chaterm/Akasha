@@ -39,7 +39,7 @@ import {
   IconTrash,
 } from "@tabler/icons-react";
 import { Helmet } from "react-helmet-async";
-import { Link } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { getAppName } from "@/lib/config";
 import { useGetSpacesQuery } from "@/features/space/queries/space-query";
@@ -136,7 +136,6 @@ const PAGE_LOG_MERGE_STATUS_OPTIONS = [
   "failed",
 ].map((value) => ({ value, label: humanizeState(value) }));
 
-// Quick relative time windows for the compilation log, in hours.
 const PAGE_LOG_RANGE_HOURS: Record<string, number> = {
   "1h": 1,
   "24h": 24,
@@ -165,8 +164,20 @@ type RunStatusFilter = KnowledgeRunStatus | "active";
 type DiagnosticsSection = "runs" | "delayed" | "log" | "health";
 
 export default function KnowledgeAdminPage() {
+  const { isOwner, isAdmin, isMember } = useUserRole();
+  if (isMember) return <Navigate to="/home" replace />;
+  if (!isAdmin) return null;
+  return <KnowledgeDiagnostics isOwner={isOwner} isAdmin={isAdmin} />;
+}
+
+function KnowledgeDiagnostics({
+  isOwner,
+  isAdmin,
+}: {
+  isOwner: boolean;
+  isAdmin: boolean;
+}) {
   const { t } = useTranslation();
-  const { isOwner, isAdmin } = useUserRole();
   const [spaceSelection, setSpaceSelection] = useState<string[]>([
     ALL_SPACES_VALUE,
   ]);
@@ -373,6 +384,11 @@ export default function KnowledgeAdminPage() {
     if (selectedRunId) void runPageDetailQuery.refetch();
     if (activeSection === "delayed") void delayedPageQuery.refetch();
     if (activeSection === "log") void pageLogQuery.refetch();
+    if (activeSection === "health") {
+      void qualityQuery.refetch();
+      if (isOwner) void quarantineQuery.refetch();
+      if (isOwner) void retrievalQuery.refetch();
+    }
   };
 
   const confirmedCompilationMutation = useMutation({
@@ -402,7 +418,9 @@ export default function KnowledgeAdminPage() {
     },
     onError: (error) =>
       setConfirmationError(
-        getErrorMessage(error, "Failed to queue knowledge update", { withDetail: true }),
+        getErrorMessage(error, "Failed to queue knowledge update", {
+          withDetail: true,
+        }),
       ),
   });
   const immediateDelayedPageMutation = useMutation({
@@ -428,7 +446,9 @@ export default function KnowledgeAdminPage() {
       refreshRunViews();
     },
     onError: (error) =>
-      notifyError(error, "Failed to remove page from queue", { withDetail: true }),
+      notifyError(error, "Failed to remove page from queue", {
+        withDetail: true,
+      }),
   });
   const actionMutation = useMutation({
     mutationFn: runKnowledgeAdminAction,
@@ -442,7 +462,9 @@ export default function KnowledgeAdminPage() {
       refreshRunViews();
     },
     onError: (error) =>
-      notifyError(error, "Failed to queue knowledge action", { withDetail: true }),
+      notifyError(error, "Failed to queue knowledge action", {
+        withDetail: true,
+      }),
   });
   const retryPagesMutation = useMutation({
     mutationFn: retryKnowledgePages,
@@ -487,7 +509,9 @@ export default function KnowledgeAdminPage() {
       refreshRunViews();
     },
     onError: (error) =>
-      notifyError(error, "Failed to cancel compilation run", { withDetail: true }),
+      notifyError(error, "Failed to cancel compilation run", {
+        withDetail: true,
+      }),
   });
 
   const runSummary = runSummaryQuery.data;
@@ -565,7 +589,10 @@ export default function KnowledgeAdminPage() {
                 loading={
                   runSummaryQuery.isFetching ||
                   runListQuery.isFetching ||
-                  delayedPageQuery.isFetching
+                  delayedPageQuery.isFetching ||
+                  qualityQuery.isFetching ||
+                  quarantineQuery.isFetching ||
+                  retrievalQuery.isFetching
                 }
                 disabled={!diagnosticsScopeReady}
                 onClick={refreshRunViews}
@@ -1477,7 +1504,9 @@ function DelayedCompilationQueue({
 
       {query.isError && (
         <Alert color="red" icon={<IconAlertTriangle size={18} />}>
-          {getErrorMessage(query.error, "Failed to load data", { withDetail: true })}
+          {getErrorMessage(query.error, "Failed to load data", {
+            withDetail: true,
+          })}
         </Alert>
       )}
       {query.isLoading ? (
@@ -1716,7 +1745,9 @@ function PageCompilationLog({
       </Group>
       {query.isError && (
         <Alert color="red" icon={<IconAlertTriangle size={18} />}>
-          {getErrorMessage(query.error, "Failed to load data", { withDetail: true })}
+          {getErrorMessage(query.error, "Failed to load data", {
+            withDetail: true,
+          })}
         </Alert>
       )}
       {query.isLoading ? (

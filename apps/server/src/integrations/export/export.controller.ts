@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Inject,
   NotFoundException,
+  Optional,
   Post,
   Res,
   UseGuards,
@@ -18,6 +19,11 @@ import SpaceAbilityFactory from '../../core/casl/abilities/space-ability.factory
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PageRepo } from '@akasha/db/repos/page/page.repo';
 import { PageAccessService } from '../../core/page/page-access/page-access.service';
+import { AgentAccessService } from '../../core/page/page-access/agent-access.service';
+import { AgentCallable } from '../../common/decorators/agent-callable.decorator';
+import { AgentCapability } from '../../common/auth/agent-capability';
+import { AgentAccess } from '../../common/decorators/agent-access.decorator';
+import type { AgentAccessContext } from '../../common/auth/agent-access-context';
 import {
   SpaceCaslAction,
   SpaceCaslSubject,
@@ -44,15 +50,18 @@ export class ExportController {
     private readonly spaceAbility: SpaceAbilityFactory,
     private readonly pageAccessService: PageAccessService,
     @Inject(AUDIT_SERVICE) private readonly auditService: IAuditService,
+    @Optional() private readonly agentAccessService?: AgentAccessService,
   ) {}
 
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
   @Post('pages/export')
+  @AgentCallable(AgentCapability.PAGE_READ)
   async exportPage(
     @Body() dto: ExportPageDto,
     @AuthUser() user: User,
     @Res() res: FastifyReply,
+    @AgentAccess() agentAccess?: AgentAccessContext,
   ) {
     const page = await this.pageRepo.findById(dto.pageId, {
       includeContent: true,
@@ -60,6 +69,13 @@ export class ExportController {
 
     if (!page || page.deletedAt) {
       throw new NotFoundException('Page not found');
+    }
+
+    if (agentAccess) {
+      if (!this.agentAccessService) {
+        throw new ForbiddenException('Agent page authorization unavailable');
+      }
+      await this.agentAccessService.assertPageInScope(agentAccess, page);
     }
 
     await this.pageAccessService.validateCanView(page, user);

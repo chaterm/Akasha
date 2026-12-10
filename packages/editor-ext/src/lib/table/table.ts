@@ -1,44 +1,25 @@
-import { Table } from "@tiptap/extension-table";
-import { Editor } from "@tiptap/core";
-import { DOMOutputSpec } from "@tiptap/pm/model";
-import { TextSelection } from "@tiptap/pm/state";
-import { cellAround } from "@tiptap/pm/tables";
-
-const LIST_TYPES = ["bulletList", "orderedList", "taskList"];
-
-function isInList(editor: Editor): boolean {
-  const { $from } = editor.state.selection;
-
-  for (let depth = $from.depth; depth > 0; depth--) {
-    const node = $from.node(depth);
-    if (LIST_TYPES.includes(node.type.name)) {
-      return true;
-    }
-  }
-
-  return false;
-}
+import { Table } from '@tiptap/extension-table';
+import { Editor } from '@tiptap/core';
+import { DOMOutputSpec } from '@tiptap/pm/model';
+import { TextSelection } from '@tiptap/pm/state';
+import { cellAround } from '@tiptap/pm/tables';
+import { closestListItem } from '../list-item';
 
 function handleListIndent(editor: Editor): boolean {
-  return (
-    editor.commands.sinkListItem("listItem") ||
-    editor.commands.sinkListItem("taskItem")
-  );
+  const listItem = closestListItem(editor.state);
+  return Boolean(listItem) && editor.commands.sinkListItem(listItem);
 }
 
 function handleListOutdent(editor: Editor): boolean {
-  return (
-    editor.commands.liftListItem("listItem") ||
-    editor.commands.liftListItem("taskItem")
-  );
+  const listItem = closestListItem(editor.state);
+  return Boolean(listItem) && editor.commands.liftListItem(listItem);
 }
 
 export const CustomTable = Table.extend({
-
   addKeyboardShortcuts() {
     return {
       ...this.parent?.(),
-      "Mod-a": () => {
+      'Mod-a': () => {
         const { state, view } = this.editor;
         const { selection, doc } = state;
 
@@ -46,8 +27,6 @@ export const CustomTable = Table.extend({
         if (!$cellPos) return false;
 
         const cellNode = doc.nodeAt($cellPos.pos);
-        // Empty cells have nothing useful to scope to — let the default
-        // Mod-a fall through and select the whole doc.
         if (!cellNode || !cellNode.textContent) return false;
 
         const from = $cellPos.pos + 1;
@@ -65,14 +44,12 @@ export const CustomTable = Table.extend({
         return true;
       },
       Tab: () => {
-        // If we're in a list within a table, handle list indentation
-        if (isInList(this.editor) && this.editor.isActive("table")) {
+        if (this.editor.isActive('table')) {
           if (handleListIndent(this.editor)) {
             return true;
           }
         }
 
-        // Otherwise, use default table navigation
         if (this.editor.commands.goToNextCell()) {
           return true;
         }
@@ -83,26 +60,23 @@ export const CustomTable = Table.extend({
 
         return this.editor.chain().addRowAfter().goToNextCell().run();
       },
-      "Shift-Tab": () => {
-        // If we're in a list within a table, handle list outdentation
-        if (isInList(this.editor) && this.editor.isActive("table")) {
+      'Shift-Tab': () => {
+        if (this.editor.isActive('table')) {
           if (handleListOutdent(this.editor)) {
             return true;
           }
         }
 
-        // Otherwise, use default table navigation
         return this.editor.commands.goToPreviousCell();
       },
     };
   },
 
   renderHTML({ node, HTMLAttributes }) {
-    // https://github.com/ueberdosis/tiptap/issues/4872#issuecomment-2717554498
     const originalRender = this.parent?.({ node, HTMLAttributes });
     const wrapper: DOMOutputSpec = [
-      "div",
-      { class: "tableWrapper" },
+      'div',
+      { class: 'tableWrapper' },
       originalRender,
     ];
     return wrapper;

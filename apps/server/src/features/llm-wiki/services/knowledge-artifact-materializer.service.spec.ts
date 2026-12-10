@@ -30,8 +30,8 @@ describe('KnowledgeArtifactMaterializerService', () => {
       JSON.stringify({ title: 'Event sourcing', markdown: 'Merged body' }),
     );
     const service = new KnowledgeArtifactMaterializerService(provider);
-    const incoming = artifact('page-1', 'Event sourcing', 'Incoming body');
-    const other = artifact('page-2', 'Event sourcing', 'Existing body');
+    const incoming = artifact('page-1', 'Incoming title', 'Incoming body');
+    const other = artifact('page-2', 'Existing title', 'Existing body');
 
     const result = await service.materializeSourceUpdate({
       sourcePageId: 'page-1',
@@ -55,6 +55,13 @@ describe('KnowledgeArtifactMaterializerService', () => {
         expect.objectContaining({ sourcePageId: 'page-2' }),
       ],
     });
+    expect(result.artifacts[0].chunks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          embeddingText: 'Event sourcing\n\nExisting body',
+        }),
+      ]),
+    );
   });
 
   it('keeps each stored source parent for same-named headings instead of collapsing them', async () => {
@@ -65,7 +72,6 @@ describe('KnowledgeArtifactMaterializerService', () => {
     const service = new KnowledgeArtifactMaterializerService(provider);
     const legacy = (sourcePageId: string, body: string) => ({
       ...artifact(sourcePageId, 'Event sourcing', `# 概述\n\n${body}`),
-      // Pre-namespace contributions: identical heading path => identical key.
       parentSections: [
         { stableKey: 'collide', headingPath: ['概述'], text: body },
       ],

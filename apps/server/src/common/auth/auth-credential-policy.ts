@@ -1,6 +1,5 @@
 export enum AuthCredentialPolicy {
   DEFAULT = 'default',
-  SSO_OR_AGENT = 'sso_or_agent',
-  AGENT_WITH_OPTIONAL_SSO = 'agent_with_optional_sso',
-  AGENT_AND_SSO = 'agent_and_sso',
+  AGENT_SCOPE_REQUIRED = 'agent_scope_required',
+  PERSONAL_API_KEY_FORBIDDEN = 'personal_api_key_forbidden',
 }

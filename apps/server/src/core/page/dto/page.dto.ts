@@ -23,6 +23,11 @@ export class PageIdDto {
   pageId: string;
 }
 
+export class CheckPageAccessDto extends PageIdDto {
+  @IsUUID()
+  userId: string;
+}
+
 export class SpaceIdDto {
   @IsUUID()
   spaceId: string;

@@ -1,16 +1,24 @@
 import { withApiKeyAccess } from '../../../common/auth/api-key-access';
 import { UserRole } from '../../../common/helpers/types/permission';
 import { PageAccessService } from './page-access.service';
+import { NotFoundException } from '@nestjs/common';
+import { UserType } from '../../../common/auth/user-type';
 
 describe('PageAccessService API key policy', () => {
-  const page = { id: 'page-1', spaceId: 'shared-1' } as any;
+  const page = {
+    id: 'page-1',
+    workspaceId: 'workspace-1',
+    spaceId: 'shared-1',
+  } as any;
   const apiUser = withApiKeyAccess(
-    { id: 'user-1', role: UserRole.MEMBER } as any,
+    { id: 'user-1', workspaceId: 'workspace-1', role: UserRole.MEMBER } as any,
     { apiKeyId: 'key-1', personalSpaceId: 'personal-1' },
   );
 
   const createService = () => {
     const pagePermissionRepo = {
+      hasRestrictedAncestor: jest.fn(),
+      findPagesBlockingAccess: jest.fn().mockResolvedValue([]),
       canUserEditPage: jest.fn().mockResolvedValue({
         hasAnyRestriction: true,
         canAccess: true,
@@ -24,16 +32,88 @@ describe('PageAccessService API key policy', () => {
       }),
     };
     const spaceRepo = { findById: jest.fn() };
+    const userRepo = {
+      findById: jest
+        .fn()
+        .mockResolvedValue({ ...apiUser, userType: UserType.NORMAL }),
+    };
     return {
       service: new PageAccessService(
         pagePermissionRepo as any,
         spaceAbility as any,
         spaceRepo as any,
+        userRepo as any,
       ),
       pagePermissionRepo,
       spaceAbility,
+      userRepo,
     };
   };
+
+  it('checks access as the selected workspace user and returns every blocking page', async () => {
+    const { service, pagePermissionRepo, userRepo } = createService();
+    const restrictedPages = [
+      { id: 'root', title: 'Root', isAncestor: true },
+      { id: page.id, title: 'Target', isAncestor: false },
+    ];
+    pagePermissionRepo.findPagesBlockingAccess.mockResolvedValue(
+      restrictedPages,
+    );
+
+    await expect(
+      service.checkUserViewAccess(page, apiUser.id),
+    ).resolves.toEqual({
+      canAccess: false,
+      reason: 'page_restrictions',
+      restrictedPages,
+    });
+    expect(userRepo.findById).toHaveBeenCalledWith(
+      apiUser.id,
+      page.workspaceId,
+    );
+    expect(pagePermissionRepo.findPagesBlockingAccess).toHaveBeenCalledWith(
+      apiUser.id,
+      page.id,
+    );
+  });
+
+  it('reports lack of space permissions before checking page restrictions', async () => {
+    const { service, spaceAbility, pagePermissionRepo } = createService();
+    spaceAbility.createForUser.mockRejectedValue(new NotFoundException());
+
+    await expect(
+      service.checkUserViewAccess(page, apiUser.id),
+    ).resolves.toEqual({
+      canAccess: false,
+      reason: 'space_access_required',
+    });
+    expect(pagePermissionRepo.findPagesBlockingAccess).not.toHaveBeenCalled();
+  });
+
+  it('allows workspace owners and reports deactivated accounts', async () => {
+    const { service, userRepo, spaceAbility } = createService();
+    const owner = {
+      ...apiUser,
+      userType: UserType.NORMAL,
+      role: UserRole.OWNER,
+    };
+    userRepo.findById.mockResolvedValueOnce(owner);
+    userRepo.findById.mockResolvedValueOnce({
+      ...owner,
+      deactivatedAt: new Date(),
+    });
+
+    await expect(
+      service.checkUserViewAccess(page, apiUser.id),
+    ).resolves.toEqual({ canAccess: true });
+    await expect(
+      service.checkUserViewAccess(page, apiUser.id),
+    ).resolves.toEqual({
+      canAccess: false,
+      reason: 'user_disabled',
+    });
+    expect(spaceAbility.createForUser).not.toHaveBeenCalled();
+  });
 
   it('allows editing a shared-space page when the API key owner has page-level writer access', async () => {
     const { service, pagePermissionRepo } = createService();
@@ -70,7 +150,10 @@ describe('PageAccessService API key policy', () => {
       service.validateCanReadSourceWithPermissions(page, apiUser),
     ).resolves.toEqual({ canEdit: true, hasRestriction: true });
 
-    expect(spaceAbility.createForUser).toHaveBeenCalledWith(apiUser, 'shared-1');
+    expect(spaceAbility.createForUser).toHaveBeenCalledWith(
+      apiUser,
+      'shared-1',
+    );
     expect(pagePermissionRepo.canUserEditPage).toHaveBeenCalledWith(
       'user-1',
       'page-1',
@@ -84,5 +167,48 @@ describe('PageAccessService API key policy', () => {
     await expect(
       service.validateCanReadSourceWithPermissions(personalPage, apiUser),
     ).resolves.toEqual({ canEdit: true, hasRestriction: true });
+  });
+
+  it.each([true, false])(
+    'reports the actual restriction state (%s) for workspace owners',
+    async (hasRestriction) => {
+      const { service, pagePermissionRepo, spaceAbility } = createService();
+      const owner = { ...apiUser, role: UserRole.OWNER };
+      pagePermissionRepo.hasRestrictedAncestor.mockResolvedValue(
+        hasRestriction,
+      );
+
+      await expect(
+        service.validateCanReadSourceWithPermissions(page, owner),
+      ).resolves.toEqual({ canEdit: true, hasRestriction });
+      await expect(service.validateCanEdit(page, owner)).resolves.toEqual({
+        hasRestriction,
+      });
+      expect(spaceAbility.createForUser).not.toHaveBeenCalled();
+    },
+  );
+
+  it('requires pages to belong to the caller workspace before applying owner permissions', async () => {
+    const { service, pagePermissionRepo, spaceAbility } = createService();
+    const owner = {
+      ...apiUser,
+      role: UserRole.OWNER,
+      workspaceId: 'workspace-2',
+    };
+
+    await expect(service.validateCanView(page, owner)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    await expect(
+      service.validateCanReadSourceWithPermissions(page, owner),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.validateCanEdit(page, owner)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    await expect(
+      service.validateCanComment(page, owner, owner.workspaceId),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(pagePermissionRepo.hasRestrictedAncestor).not.toHaveBeenCalled();
+    expect(spaceAbility.createForUser).not.toHaveBeenCalled();
   });
 });

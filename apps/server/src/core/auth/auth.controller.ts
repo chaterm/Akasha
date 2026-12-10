@@ -37,6 +37,8 @@ import {
   AUDIT_SERVICE,
   IAuditService,
 } from '../../integrations/audit/audit.service';
+import { AuthCredentials } from '../../common/decorators/auth-credentials.decorator';
+import { AuthCredentialPolicy } from '../../common/auth/auth-credential-policy';
 
 @SkipThrottle({ [AI_CHAT_THROTTLER]: true })
 @UseGuards(ThrottlerGuard)
@@ -85,7 +87,6 @@ export class AuthController {
       );
 
       if (mfaResult) {
-        // If user has MFA enabled OR workspace enforces MFA, require MFA verification
         if (mfaResult.userHasMfa || mfaResult.requiresMfaSetup) {
           return {
             userHasMfa: mfaResult.userHasMfa,
@@ -93,7 +94,6 @@ export class AuthController {
             isMfaEnforced: mfaResult.isMfaEnforced,
           };
         } else if (mfaResult.authToken) {
-          // User doesn't have MFA and workspace doesn't require it
           this.setAuthCookie(res, mfaResult.authToken);
           return;
         }
@@ -120,6 +120,7 @@ export class AuthController {
 
   @SkipThrottle({ [AUTH_THROTTLER]: true })
   @UseGuards(JwtAuthGuard)
+  @AuthCredentials(AuthCredentialPolicy.PERSONAL_API_KEY_FORBIDDEN)
   @HttpCode(HttpStatus.OK)
   @Post('change-password')
   async changePassword(
@@ -165,7 +166,6 @@ export class AuthController {
       };
     }
 
-    // Set auth cookie if no MFA is required
     this.setAuthCookie(res, result.authToken);
     return {
       requiresLogin: false,
@@ -183,6 +183,7 @@ export class AuthController {
 
   @SkipThrottle({ [AUTH_THROTTLER]: true })
   @UseGuards(JwtAuthGuard)
+  @AuthCredentials(AuthCredentialPolicy.PERSONAL_API_KEY_FORBIDDEN)
   @HttpCode(HttpStatus.OK)
   @Post('collab-token')
   async collabToken(

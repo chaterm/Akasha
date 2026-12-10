@@ -34,8 +34,6 @@ type Table =
 type Row = Record<string, unknown>;
 type Filter = { field: string; operator: string; value: unknown };
 
-/** Fluent query fake applies predicates and stages writes until commit. Advisory
- * locks are stubbed below: actual PostgreSQL locking belongs to integration tests. */
 class Query {
   readonly filters: Filter[] = [];
   private incoming: Row[] = [];
@@ -427,13 +425,6 @@ describe('WeeklyReportService identity and preparation', () => {
       expect(f.db.transaction).not.toHaveBeenCalled();
     },
   );
-  it('also rejects an Agent delegation context even if a personal-key marker is present', async () => {
-    const f = fixture();
-    f.ctx.agentAccess = {} as McpToolContext['agentAccess'];
-    await expect(prepared(f)).rejects.toEqual(
-      errorCode('IDENTITY_UNSUPPORTED'),
-    );
-  });
   it('queries the real personal space with a null access-context cache and selects the semantic builtin', async () => {
     const f = fixture();
     const result = await prepared(f);
@@ -641,7 +632,6 @@ describe('WeeklyReportService signed saves and replay', () => {
       pageId: result.pageId,
       status: 'existing',
     });
-    // Simulate the separate collaboration content write; a completed report no longer resumes.
     f.db.rows.pages.find((row) => row.id === result.pageId)!.content = BODY;
     await expect(f.service.prepare(f.ctx, PERIOD)).resolves.toMatchObject({
       contentPending: false,

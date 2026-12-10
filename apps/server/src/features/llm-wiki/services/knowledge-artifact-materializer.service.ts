@@ -2,7 +2,11 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { z } from 'zod';
 import { KnowledgeArtifactContribution } from '@akasha/db/types/entity.types';
 import { KNOWLEDGE_COMPILER_LLM_PROVIDER } from '../llm-wiki.constants';
-import { normalizeStoredContributionStructure } from '../adapters/knowledge-draft-structure';
+import {
+  isDraftStructuralChunk,
+  normalizeStoredContributionStructure,
+} from '../adapters/knowledge-draft-structure';
+import { structuralEmbeddingText } from '../chunking/knowledge-structural-chunker';
 import {
   KnowledgeCompilerLlmError,
   KnowledgeCompilerLlmProvider,
@@ -33,7 +37,6 @@ export class KnowledgeArtifactMaterializerService {
     previousSourceContributions: KnowledgeArtifactContribution[];
     affectedContributions: KnowledgeArtifactContribution[];
     incomingArtifacts: CompiledKnowledgeArtifact[];
-    /** Withdrawal during original publication must not require a compiler LLM. */
     mergeMode?: 'deterministic';
     operationBudget?: KnowledgeOperationBudget;
   }): Promise<{
@@ -57,11 +60,12 @@ export class KnowledgeArtifactMaterializerService {
       const stored = readStoredArtifact(contribution.artifact);
       const normalized = normalizeStoredContributionStructure(stored);
       if (!normalized) {
-        // Keep the stored shape rather than guess a source. Retrieval refuses
-        // parent expansion whose lineage does not match the child, so a
-        // colliding legacy parent cannot leak through this contribution.
         this.logger.warn(
-          `Stored knowledge contribution ${contribution.id} for artifact ${contribution.artifactId} is not attributable to one source; structural keys left unchanged.`,
+          {
+            contributionId: contribution.id,
+            artifactId: contribution.artifactId,
+          },
+          'Stored knowledge contribution is not attributable to one source; structural keys left unchanged',
         );
       }
       pushArtifact(
@@ -174,6 +178,17 @@ export class KnowledgeArtifactMaterializerService {
         (chunk) =>
           chunk.stableKey ??
           `${chunk.text}:${JSON.stringify(chunk.inputSourceRefs ?? [])}`,
+      ).map((chunk) =>
+        isDraftStructuralChunk(chunk)
+          ? {
+              ...chunk,
+              embeddingText: structuralEmbeddingText(
+                merged.title,
+                chunk.headingPath ?? [],
+                chunk.text,
+              ),
+            }
+          : chunk,
       ),
       links: uniqueBy(
         contributions.flatMap((artifact) => artifact.links ?? []),

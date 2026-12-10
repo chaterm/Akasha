@@ -14,6 +14,7 @@ import {
   IconMovie,
   IconMusic,
   IconPaperclip,
+  IconFiles,
   IconFileTypePdf,
   IconPhoto,
   IconTable,
@@ -216,7 +217,6 @@ const CommandGroups: SlashMenuGroupedItemsType = {
         const pageId = editor.storage?.pageId;
         if (!pageId) return;
 
-        // upload image
         const input = document.createElement("input");
         input.type = "file";
         input.accept = "image/*";
@@ -250,7 +250,6 @@ const CommandGroups: SlashMenuGroupedItemsType = {
         const pageId = editor.storage?.pageId;
         if (!pageId) return;
 
-        // upload video
         const input = document.createElement("input");
         input.type = "file";
         input.accept = "video/*";
@@ -292,7 +291,6 @@ const CommandGroups: SlashMenuGroupedItemsType = {
         const pageId = editor.storage?.pageId;
         if (!pageId) return;
 
-        // upload audio
         const input = document.createElement("input");
         input.type = "file";
         input.accept = "audio/*";
@@ -358,7 +356,6 @@ const CommandGroups: SlashMenuGroupedItemsType = {
         const pageId = editor.storage?.pageId;
         if (!pageId) return;
 
-        // upload file
         const input = document.createElement("input");
         input.type = "file";
         input.accept = "";
@@ -377,6 +374,16 @@ const CommandGroups: SlashMenuGroupedItemsType = {
           input.remove();
         };
         input.click();
+      },
+    },
+    {
+      title: "File list",
+      shortcut: "files",
+      description: "Insert a list of downloadable files",
+      searchTerms: ["filelist", "attachments", "file list", "文件列表", "附件列表"],
+      icon: IconFiles,
+      command: ({ editor, range }: CommandProps) => {
+        editor.chain().focus().deleteRange(range).insertFileList().run();
       },
     },
     {
@@ -526,7 +533,14 @@ const CommandGroups: SlashMenuGroupedItemsType = {
       title: "Emoji",
       shortcut: "emoji",
       description: "Insert emoji.",
-      searchTerms: ["emoji", "icon", "smiley", "emoticon", "symbol", "reaction"],
+      searchTerms: [
+        "emoji",
+        "icon",
+        "smiley",
+        "emoticon",
+        "symbol",
+        "reaction",
+      ],
       icon: IconMoodSmile,
       command: ({ editor, range }: CommandProps) => {
         editor.chain().focus().deleteRange(range).insertContent(":").run();
@@ -793,8 +807,6 @@ const CommandGroups: SlashMenuGroupedItemsType = {
           .run();
       },
     },
-    // Akasha-local Confluence-parity macros. Single touchpoint — see
-    // apps/client/src/features/editor/macros/menu-items.ts
     ...macroMenuItems,
   ],
 };

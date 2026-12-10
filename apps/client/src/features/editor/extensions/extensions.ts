@@ -1,8 +1,9 @@
 import { markInputRule } from "@tiptap/core";
 import { StarterKit } from "@tiptap/starter-kit";
+import { TiptapDocument } from "@/features/editor/extensions/document";
 import { Code } from "@tiptap/extension-code";
 import { TextAlign } from "@tiptap/extension-text-align";
-import { TaskList, TaskItem } from "@tiptap/extension-list";
+import { TaskList } from "@tiptap/extension-list";
 import { Placeholder, CharacterCount, UndoRedo } from "@tiptap/extensions";
 import { Superscript } from "@tiptap/extension-superscript";
 import SubScript from "@tiptap/extension-subscript";
@@ -54,7 +55,10 @@ import {
   Heading,
   Highlight,
   Indent,
+  ListItem,
+  TaskItem,
   UniqueID,
+  ADDRESSABLE_NODE_TYPES,
   SharedStorage,
   Columns,
   Column,
@@ -170,17 +174,16 @@ export const mainExtensions = [
     undoRedo: false,
     link: false,
     trailingNode: false,
+    listItem: false,
     dropcursor: {
       width: 3,
       color: "#70CFF8",
     },
     codeBlock: false,
     code: false,
+    document: false,
   }),
-  // Override TipTap's Code extension to fix the inline code input rule.
-  // The upstream regex /(^|[^`])`([^`]+)`(?!`)$/ captures the character
-  // before the opening backtick as part of the match, causing markInputRule
-  // to delete it. Using a lookbehind avoids including it in the match.
+  TiptapDocument,
   Code.configure({
     HTMLAttributes: {
       spellcheck: false,
@@ -217,12 +220,13 @@ export const mainExtensions = [
   SharedStorage,
   Heading,
   UniqueID.configure({
-    types: ["heading", "paragraph", "transclusionSource"],
+    types: [...ADDRESSABLE_NODE_TYPES],
     filterTransaction: (transaction) => !isChangeOrigin(transaction),
   }),
   MainPlaceholder,
   TextAlign.configure({ types: ["heading", "paragraph"] }),
   Indent,
+  ListItem,
   TaskList,
   TaskItem.configure({
     nested: true,
@@ -267,7 +271,6 @@ export const mainExtensions = [
     },
   }).extend({
     addNodeView() {
-      // Force the react node view to render immediately using flush sync (https://github.com/ueberdosis/tiptap/blob/b4db352f839e1d82f9add6ee7fb45561336286d8/packages/react/src/ReactRenderer.tsx#L183-L191)
       this.editor.isInitialized = true;
 
       return ReactNodeViewRenderer(MentionView);
@@ -421,8 +424,6 @@ export const mainExtensions = [
   AutoJoiner.configure({
     elementsToJoin: [],
   }),
-  // Akasha-local Confluence-parity macros. Single touchpoint — see
-  // apps/client/src/features/editor/macros/index.ts
   ...macroExtensions,
 ] as any;
 

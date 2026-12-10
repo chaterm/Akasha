@@ -2,20 +2,8 @@ import type { Extensions } from '@tiptap/core';
 import { getSchema } from '@tiptap/core';
 import { type ParseOptions, DOMParser as PMDOMParser } from '@tiptap/pm/model';
 import { Window } from 'happy-dom';
+import { installFastSelectorMatches } from './fast-selector-matches';
 
-/**
- * Generates a JSON object from the given HTML string and converts it into a Prosemirror node with content.
- * @remarks **Important**: This function requires `happy-dom` to be installed in your project.
- * @param {string} html - The HTML string to be converted into a Prosemirror node.
- * @param {Extensions} extensions - The extensions to be used for generating the schema.
- * @param {ParseOptions} options - The options to be supplied to the parser.
- * @returns {Promise<Record<string, any>>} - A promise with the generated JSON object.
- * @example
- * const html = '<p>Hello, world!</p>'
- * const extensions = [...]
- * const json = generateJSON(html, extensions)
- * json // { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hello, world!' }] }] }
- */
 export function generateJSON(
   html: string,
   extensions: Extensions,
@@ -42,11 +30,12 @@ export function generateJSON(
       throw new Error('Failed to parse HTML string');
     }
 
+    installFastSelectorMatches(doc.body);
+
     result = PMDOMParser.fromSchema(schema)
       .parse(doc.body as unknown as Node, options)
       .toJSON();
   } finally {
-    // clean up happy-dom to avoid memory leaks
     localWindow.happyDOM.abort();
     localWindow.happyDOM.close();
   }

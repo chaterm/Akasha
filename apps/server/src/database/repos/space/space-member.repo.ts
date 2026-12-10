@@ -31,6 +31,7 @@ import {
   PERMISSION_CACHE_TTL_MS,
 } from '../../../common/helpers/cache-keys';
 import { UserType } from '../../../common/auth/user-type';
+import { SpaceRole } from '../../../common/helpers/types/permission';
 
 @Injectable()
 export class SpaceMemberRepo {
@@ -253,14 +254,6 @@ export class SpaceMemberRepo {
     return result;
   }
 
-  /*
-   * we want to get a user's role in a space.
-   * they user can be a member either directly or via a group
-   * we will pass the user id and space id to return the user's roles
-   * if the user is a member of the space via multiple groups
-   * if the user has no space permission it should return an empty array,
-   * maybe we should throw an exception?
-   */
   async getUserSpaceRoles(
     userId: string,
     spaceId: string,
@@ -396,11 +389,9 @@ export class SpaceMemberRepo {
       .execute();
   }
 
-  // Space IDs where the user's highest effective role (across direct and
-  // group memberships) equals the given role.
   async getUserSpaceIdsByHighestRole(
     userId: string,
-    role: string,
+    roles: string[],
   ): Promise<string[]> {
     const rows = await this.db
       .selectFrom('spaceMembers')
@@ -424,7 +415,7 @@ export class SpaceMemberRepo {
 
     const spaceIds: string[] = [];
     for (const [spaceId, spaceRoles] of rolesBySpace) {
-      if (findHighestUserSpaceRole(spaceRoles) === role) {
+      if (roles.includes(findHighestUserSpaceRole(spaceRoles))) {
         spaceIds.push(spaceId);
       }
     }
@@ -448,7 +439,21 @@ export class SpaceMemberRepo {
     if (allowedSpaceIds) {
       query = query.where('id', 'in', allowedSpaceIds);
     }
-    if (pagination.type) {
+    if (pagination.type === 'created-personal') {
+      query = query
+        .where('personalOwnerId', '=', pagination.ownerId)
+        .where((eb) =>
+          eb.or([
+            eb('isDefaultPersonal', '=', true),
+            eb('creatorId', '=', pagination.ownerId),
+          ]),
+        )
+        .where('deletedAt', 'is', null);
+    } else if (pagination.type === 'favorites') {
+      query = query
+        .where('deletedAt', 'is', null)
+        .where((eb) => this.spaceRepo.isFavoritedBy(eb, userId));
+    } else if (pagination.type) {
       query = query.where(
         'personalOwnerId',
         pagination.type === 'personal' ? 'is not' : 'is',
@@ -456,10 +461,21 @@ export class SpaceMemberRepo {
       );
     }
 
-    if (pagination.role) {
+    if (pagination.type === 'personal' && pagination.personalKind) {
+      query = query
+        .where('isDefaultPersonal', '=', pagination.personalKind === 'default')
+        .where('deletedAt', 'is', null);
+    }
+
+    if (pagination.role || pagination.canEditPages) {
+      const roles = pagination.canEditPages
+        ? [SpaceRole.ADMIN, SpaceRole.WRITER].filter(
+            (role) => !pagination.role || role === pagination.role,
+          )
+        : [pagination.role];
       const roleSpaceIds = await this.getUserSpaceIdsByHighestRole(
         userId,
-        pagination.role,
+        roles,
       );
       if (roleSpaceIds.length === 0) {
         return emptyCursorPaginationResult<Space>(pagination.limit, 0);
@@ -481,20 +497,6 @@ export class SpaceMemberRepo {
       );
     }
 
-    const count = await query
-      .clearSelect()
-      .select((eb) => eb.fn.countAll().as('total'))
-      .executeTakeFirstOrThrow();
-    const result = await executeWithCursorPagination(query, {
-      perPage: pagination.limit,
-      cursor: pagination.cursor,
-      beforeCursor: pagination.beforeCursor,
-      fields: [
-        { expression: 'name', direction: 'asc' },
-        { expression: 'id', direction: 'asc' },
-      ],
-      parseCursor: (cursor) => ({ name: cursor.name, id: cursor.id }),
-    });
-    return { ...result, meta: { ...result.meta, total: Number(count.total) } };
+    return this.spaceRepo.paginateSpaces(query, pagination);
   }
 }

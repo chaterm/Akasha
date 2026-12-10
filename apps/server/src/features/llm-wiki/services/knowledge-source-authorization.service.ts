@@ -22,20 +22,16 @@ export class KnowledgeSourceAuthorizationService {
   async filterReadableSources(input: {
     workspaceId: string;
     userId: string;
-    supplementalUserId?: string;
+    supplementalSpaceIds?: string[];
     sourcePageIds: string[];
-    // Optional request-scoped cache. When provided it MUST be bound to the same
-    // (workspaceId, userId) — a mismatch fails closed. See KnowledgeAuthorizationCache.
     cache?: KnowledgeAuthorizationCache;
   }): Promise<string[]> {
     if (input.sourcePageIds.length === 0) return [];
 
     const cache = input.cache;
     try {
-      // Scope guard inside the try so a mismatch degrades to "nothing readable".
       cache?.assertScope(input.workspaceId, input.userId);
 
-      // Serve fully-cached page decisions without any query.
       const { knownReadable, unknown } = cache
         ? cache.partitionPages(input.sourcePageIds)
         : { knownReadable: new Set<string>(), unknown: input.sourcePageIds };
@@ -49,7 +45,7 @@ export class KnowledgeSourceAuthorizationService {
       const freshlyReadable = await this.resolveReadable({
         workspaceId: input.workspaceId,
         userId: input.userId,
-        supplementalUserId: input.supplementalUserId,
+        supplementalSpaceIds: input.supplementalSpaceIds,
         pageIds: unknown,
         cache,
       });
@@ -69,15 +65,10 @@ export class KnowledgeSourceAuthorizationService {
     }
   }
 
-  /**
-   * Resolves readability for the given (already de-duplicated, uncached) page
-   * ids. Records page-level decisions into the cache only after all dependency
-   * queries have succeeded, so a partial/failed computation never writes results.
-   */
   private async resolveReadable(input: {
     workspaceId: string;
     userId: string;
-    supplementalUserId?: string;
+    supplementalSpaceIds?: string[];
     pageIds: string[];
     cache?: KnowledgeAuthorizationCache;
   }): Promise<Set<string>> {
@@ -89,8 +80,6 @@ export class KnowledgeSourceAuthorizationService {
     });
     const existingPages = pages.filter((page) => page.deletedAt === null);
 
-    // Missing/deleted pages are a definitive "not readable" decision — cache it
-    // so repeated lookups within the request skip the query.
     if (existingPages.length === 0) {
       cache?.recordPages(input.pageIds, new Set());
       return new Set();
@@ -102,82 +91,32 @@ export class KnowledgeSourceAuthorizationService {
         )
       : await this.userRepo.findById(input.userId, input.workspaceId);
     if (!user) {
-      // No user: definitive not-readable for every queried id.
       cache?.recordPages(input.pageIds, new Set());
       return new Set();
     }
 
     if (user.role === UserRole.OWNER) {
       const readable = new Set(existingPages.map((page) => page.id));
-      // Owners can read every existing page; missing ids stay unreadable.
       cache?.recordPages(input.pageIds, readable);
       return readable;
     }
 
-    const readableSpaceIds = await this.resolveReadableSpaceIds({
+    const supplementalSpaceIds = new Set(input.supplementalSpaceIds ?? []);
+    const pageSpaceIds = unique(existingPages.map((page) => page.spaceId));
+    const ownReadableSpaceIds = await this.resolveReadableSpaceIds({
       user,
-      spaceIds: unique(existingPages.map((page) => page.spaceId)),
+      spaceIds: pageSpaceIds.filter(
+        (spaceId) => !supplementalSpaceIds.has(spaceId),
+      ),
       cache,
     });
-    const readableSpaceSet = new Set(readableSpaceIds);
+    const readableSpaceSet = new Set([
+      ...ownReadableSpaceIds,
+      ...pageSpaceIds.filter((spaceId) => supplementalSpaceIds.has(spaceId)),
+    ]);
     const pagesInReadableSpaces = existingPages.filter((page) =>
       readableSpaceSet.has(page.spaceId),
     );
-
-    if (input.supplementalUserId) {
-      const requirements =
-        await this.pagePermissionRepo.findRestrictedAncestorRequirementsForPages(
-          pagesInReadableSpaces.map((page) => page.id),
-        );
-      const restrictedIds = new Set(
-        requirements.map((requirement) => requirement.sourcePageId),
-      );
-      const readable = new Set(
-        pagesInReadableSpaces
-          .filter((page) => !restrictedIds.has(page.id))
-          .map((page) => page.id),
-      );
-      const supplementalUser = await this.userRepo.findById(
-        input.supplementalUserId,
-        input.workspaceId,
-      );
-      if (supplementalUser && restrictedIds.size > 0) {
-        const supplementalSpaceIds =
-          await this.spaceAuthorization.filterReadableSpaceIds({
-            user: supplementalUser,
-            spaceIds: unique(
-              pagesInReadableSpaces
-                .filter((page) => restrictedIds.has(page.id))
-                .map((page) => page.spaceId),
-            ),
-          });
-        const supplementalSpaceSet = new Set(supplementalSpaceIds);
-        const eligibleRestrictedPages = pagesInReadableSpaces.filter(
-          (page) =>
-            restrictedIds.has(page.id) &&
-            supplementalSpaceSet.has(page.spaceId),
-        );
-        if (supplementalUser.role === UserRole.OWNER) {
-          eligibleRestrictedPages.forEach((page) => readable.add(page.id));
-        } else {
-          for (const [spaceId, spacePages] of groupBy(
-            eligibleRestrictedPages,
-            (page) => page.spaceId,
-          )) {
-            const allowedPageIds =
-              await this.pagePermissionRepo.filterAccessiblePageIds({
-                pageIds: spacePages.map((page) => page.id),
-                userId: supplementalUser.id,
-                spaceId,
-              });
-            allowedPageIds.forEach((pageId) => readable.add(pageId));
-          }
-        }
-      }
-
-      cache?.recordPages(input.pageIds, readable);
-      return readable;
-    }
 
     const readable = new Set<string>();
     for (const [spaceId, spacePages] of groupBy(
@@ -193,16 +132,10 @@ export class KnowledgeSourceAuthorizationService {
       allowedPageIds.forEach((pageId) => readable.add(pageId));
     }
 
-    // All queries succeeded: record a decision for every queried id (readable or
-    // not), so both hits and misses are memoized.
     cache?.recordPages(input.pageIds, readable);
     return readable;
   }
 
-  /**
-   * Resolves space readability, reusing the request-scoped cache. Only the spaces
-   * not already decided are sent to SpaceAuthorizationService.
-   */
   private async resolveReadableSpaceIds(input: {
     user: { id: string; role: string; workspaceId: string };
     spaceIds: string[];

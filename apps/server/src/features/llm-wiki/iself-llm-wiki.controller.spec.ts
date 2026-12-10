@@ -1,3 +1,4 @@
+import { KnowledgeQueryService } from './services/knowledge-query.service';
 import { AuditEvent, AuditResource } from '../../common/events/audit-events';
 import { UserRole } from '../../common/helpers/types/permission';
 import { AttachmentType } from '../../core/attachment/attachment.constants';
@@ -60,8 +61,6 @@ describe('IsElfLlmWikiController', () => {
           requestedSpaceIds: ['space-1'],
           effectiveSpaceIds: ['space-1'],
         },
-        // Internal-only context the controller must strip and use to resolve
-        // hit-chunk attachments; it must never leak into the response.
         attachmentHitContext: { directHitChunkIds: ['chunk-1'] },
         queryObservation: {
           decisionReason: 'knowledge',
@@ -109,19 +108,20 @@ describe('IsElfLlmWikiController', () => {
       ]),
     };
     const controller = new IsElfLlmWikiController(
-      chatService as any,
-      citationImageResolver as any,
-      queryAuditRepo as any,
-      agentAccessService as any,
-      auditService as any,
-      environmentService as any,
-      attachmentResolver as any,
+      new KnowledgeQueryService(
+        chatService as any,
+        citationImageResolver as any,
+        queryAuditRepo as any,
+        agentAccessService as any,
+        auditService as any,
+        environmentService as any,
+        attachmentResolver as any,
+      ),
     );
     const user = {
       id: 'user-1',
       workspaceId: 'workspace-1',
       role: UserRole.MEMBER,
-      // iself must remain fail-closed even if the user's UI preference is on.
       settings: { preferences: { generalKnowledge: true } },
     } as any;
     const workspace = {
@@ -133,7 +133,6 @@ describe('IsElfLlmWikiController', () => {
       credentialVersion: 1,
       agentUser: user,
       workspace,
-      delegatedUser: { id: 'delegated-user-1' },
     } as any;
 
     await expect(
@@ -193,12 +192,13 @@ describe('IsElfLlmWikiController', () => {
     expect(chatService.chat).toHaveBeenCalledWith({
       workspaceId: 'workspace-1',
       userId: 'user-1',
-      supplementalUserId: 'delegated-user-1',
+      supplementalSpaceIds: ['space-1'],
       query: 'How do we use Kafka?',
       spaceIds: ['space-1'],
       labelNames: ['项目计划', 'kafka'],
       chatContext: ['Previous turn'],
       workspace,
+      collectTimings: true,
       generalKnowledgeEnabled: false,
     });
     expect(citationImageResolver.resolveImagesForCitations).toHaveBeenCalled();
@@ -245,12 +245,10 @@ describe('IsElfLlmWikiController', () => {
         fileName: 'design.pdf',
       }),
     ]);
-    // Internal-only fields must not leak into the response.
     expect(withAttachments).not.toHaveProperty('attachmentHitContext');
     expect(withAttachments).not.toHaveProperty('retrievalDiagnostics');
     expect(withAttachments).not.toHaveProperty('retrievalScope');
     expect(withAttachments).not.toHaveProperty('queryObservation');
-    // The resolver receives the direct-hit chunk ids, never citations.
     expect(attachmentResolver.resolveAttachments).toHaveBeenCalledWith({
       workspaceId: 'workspace-1',
       directHitChunkIds: ['chunk-1'],
@@ -262,7 +260,6 @@ describe('IsElfLlmWikiController', () => {
       }),
     );
 
-    // rawResultsOnly and queryRewriteEnabled pass through to the service.
     await controller.queryKnowledge(
       {
         query: 'How do we use Kafka?',
@@ -281,7 +278,6 @@ describe('IsElfLlmWikiController', () => {
       }),
     );
 
-    // includeCitations must not open top-level attachments (§8.1).
     attachmentResolver.resolveAttachments.mockClear();
     const withCitationsOnly = await controller.queryKnowledge(
       {
@@ -297,10 +293,6 @@ describe('IsElfLlmWikiController', () => {
     expect(attachmentResolver.resolveAttachments).not.toHaveBeenCalled();
   });
 
-  // Full chain: real retrieval -> real chat -> real controller -> real
-  // attachment resolver. Only leaf collaborators (repos, providers, token,
-  // env) are stubbed, so directHitChunkIds actually flows end to end and the
-  // resolver validates + signs real relation rows (§11.3).
   it('resolves hit-chunk attachments across the full iself request chain', async () => {
     const updatedAt = new Date('2026-02-01T00:00:00.000Z');
     const hitChunk = {
@@ -332,7 +324,6 @@ describe('IsElfLlmWikiController', () => {
       signals: ['lexical'],
       lexicalScore: 1,
     };
-    // Shared repo mock: retrieval recall methods + resolver relation lookups.
     const capsuleRepo = {
       findDenseChunkCandidates: jest.fn().mockResolvedValue([]),
       findLexicalChunkCandidates: jest.fn().mockResolvedValue([hitChunk]),
@@ -393,8 +384,6 @@ describe('IsElfLlmWikiController', () => {
       { embedQuery: jest.fn().mockResolvedValue(null) } as any,
       new KnowledgeRetrievalRankerService(),
     );
-    // No source windows -> no knowledge evidence -> no_match branch, which
-    // still carries attachmentHitContext (§1.2).
     const answerProvider = {
       answer: jest.fn().mockResolvedValue('irrelevant'),
     };
@@ -430,22 +419,26 @@ describe('IsElfLlmWikiController', () => {
       {
         generateAttachmentToken: jest
           .fn()
-          .mockImplementation(async ({ attachmentId }: any) => `jwt-${attachmentId}`),
+          .mockImplementation(
+            async ({ attachmentId }: any) => `jwt-${attachmentId}`,
+          ),
       } as any,
       { getAppUrl: () => 'https://akasha.example.com' } as any,
       capsuleRepo as any,
     );
 
     const controller = new IsElfLlmWikiController(
-      chatService as any,
-      {
-        resolveImagesForCitations: jest.fn().mockResolvedValue([]),
-      } as any,
-      { recordQuery: jest.fn().mockResolvedValue(undefined) } as any,
-      { getBoundSpaceIds: jest.fn().mockResolvedValue(['space-1']) } as any,
-      { log: jest.fn() } as any,
-      { getAppUrl: () => 'https://akasha.example.com' } as any,
-      resolver,
+      new KnowledgeQueryService(
+        chatService as any,
+        {
+          resolveImagesForCitations: jest.fn().mockResolvedValue([]),
+        } as any,
+        { recordQuery: jest.fn().mockResolvedValue(undefined) } as any,
+        { getBoundSpaceIds: jest.fn().mockResolvedValue(['space-1']) } as any,
+        { log: jest.fn() } as any,
+        { getAppUrl: () => 'https://akasha.example.com' } as any,
+        resolver,
+      ),
     );
 
     const user = {
@@ -459,7 +452,6 @@ describe('IsElfLlmWikiController', () => {
     } as any;
     const agentAccess = {
       apiKeyId: 'public-key-1',
-      delegatedUser: { id: 'delegated-user-1' },
     } as any;
 
     const response = await controller.queryKnowledge(
@@ -479,12 +471,10 @@ describe('IsElfLlmWikiController', () => {
         url: 'https://akasha.example.com/api/files/public/att-1/setup.pdf?jwt=jwt-att-1',
       },
     ]);
-    // The resolver was driven by the real direct-hit chunk ids, never citations.
     expect(capsuleRepo.findChunkAttachmentsByChunkIds).toHaveBeenCalledWith({
       workspaceId: 'workspace-1',
       chunkIds: ['chunk-hit'],
     });
-    // Internal context never leaks to the wire.
     expect(response).not.toHaveProperty('attachmentHitContext');
   });
 });

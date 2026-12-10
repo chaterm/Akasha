@@ -49,9 +49,10 @@ import { McpToolContext, McpToolRegistry } from './mcp-tool-registry';
 import { McpDisabledException } from './mcp.errors';
 import { getApiKeyAccess } from '../../common/auth/api-key-access';
 import { getPageTitle } from '../../common/helpers';
-import { AttachmentService } from '../attachment/services/attachment.service';
+import { ErrorCode, errorBody } from '../../common/errors/error-codes';
 import { AttachmentRepo } from '@akasha/db/repos/attachment/attachment.repo';
-import { Readable } from 'stream';
+import { DomainService } from '../../integrations/environment/domain.service';
+import { EnvironmentService } from '../../integrations/environment/environment.service';
 import { SpaceRepo } from '@akasha/db/repos/space/space.repo';
 import { ApiKeyType } from '../../common/auth/api-key-type';
 import { TemplateService } from '../template/template.service';
@@ -62,7 +63,9 @@ import {
   prepareWeeklyReportSchema,
   saveWeeklyReportSchema,
 } from './weekly-report.schemas';
-import { AgentAccessService } from '../page/page-access/agent-access.service';
+import { editPageSchema } from './page-edit.schemas';
+import type { PageEditOp } from '../../collaboration/page-edit/page-edit.types';
+import { normalizeEditorDocument } from '../../collaboration/content-validation';
 
 type ToolContext = McpToolContext;
 
@@ -115,9 +118,9 @@ export class McpService {
     private readonly spaceAbility: SpaceAbilityFactory,
     private readonly workspaceAbility: WorkspaceAbilityFactory,
     private readonly toolRegistry: McpToolRegistry,
-    private readonly attachmentService: AttachmentService,
     private readonly attachmentRepo: AttachmentRepo,
-    private readonly agentAccessService: AgentAccessService,
+    private readonly domainService: DomainService,
+    private readonly environmentService: EnvironmentService,
     @InjectKysely() private readonly db: KyselyDB,
     @Optional() private readonly templateService?: TemplateService,
     @Optional() private readonly weeklyReportService?: WeeklyReportService,
@@ -270,6 +273,17 @@ export class McpService {
     );
 
     server.registerTool(
+      'edit_page',
+      {
+        title: 'Edit page nodes',
+        description:
+          'Edit a Page in place: replace or patch a block by node id, set table cells by row/column, and change database rows, cells, columns and views. Read the Page as JSON first and use the ids it returns. Prefer this over update_page replace, which overwrites the whole document.',
+        inputSchema: editPageSchema,
+      },
+      (args) => this.runTool(() => this.editPage(ctx, args as any)),
+    );
+
+    server.registerTool(
       'list_pages',
       {
         title: 'List root pages',
@@ -295,80 +309,78 @@ export class McpService {
       (args) => this.runTool(() => this.listChildPages(ctx, args)),
     );
 
-    if (!ctx.agentAccess) {
-      server.registerTool(
-        'duplicate_page',
-        {
-          title: 'Duplicate page',
-          description: 'Duplicate a page in its current space.',
-          inputSchema: {
-            pageId: z.string().min(1).describe('Page UUID to duplicate.'),
-          },
+    server.registerTool(
+      'duplicate_page',
+      {
+        title: 'Duplicate page',
+        description: 'Duplicate a page in its current space.',
+        inputSchema: {
+          pageId: z.string().min(1).describe('Page UUID to duplicate.'),
         },
-        (args) => this.runTool(() => this.duplicatePage(ctx, args)),
-      );
+      },
+      (args) => this.runTool(() => this.duplicatePage(ctx, args)),
+    );
 
-      server.registerTool(
-        'copy_page_to_space',
-        {
-          title: 'Copy page to space',
-          description:
-            'Copy a page and accessible descendants to another space.',
-          inputSchema: {
-            pageId: z.string().min(1).describe('Page UUID to copy.'),
-            spaceId: z
-              .string()
-              .min(1)
-              .describe('Destination accessible space UUID.'),
-          },
+    server.registerTool(
+      'copy_page_to_space',
+      {
+        title: 'Copy page to space',
+        description:
+          'Copy a page and accessible descendants to another space.',
+        inputSchema: {
+          pageId: z.string().min(1).describe('Page UUID to copy.'),
+          spaceId: z
+            .string()
+            .min(1)
+            .describe('Destination accessible space UUID.'),
         },
-        (args) => this.runTool(() => this.copyPageToSpace(ctx, args)),
-      );
+      },
+      (args) => this.runTool(() => this.copyPageToSpace(ctx, args)),
+    );
 
-      server.registerTool(
-        'move_page',
-        {
-          title: 'Move page',
-          description: 'Move or reorder a page within its current space.',
-          inputSchema: {
-            pageId: z
-              .string()
-              .min(1)
-              .describe('Page UUID obtained from another Tool.'),
-            position: z
-              .string()
-              .min(5)
-              .max(12)
-              .describe(
-                'Valid 5-12 character page ordering key, not natural-language text.',
-              ),
-            parentPageId: z
-              .string()
-              .nullable()
-              .optional()
-              .describe('New parent page UUID, or null for a root page.'),
-          },
+    server.registerTool(
+      'move_page',
+      {
+        title: 'Move page',
+        description: 'Move or reorder a page within its current space.',
+        inputSchema: {
+          pageId: z
+            .string()
+            .min(1)
+            .describe('Page UUID obtained from another Tool.'),
+          position: z
+            .string()
+            .min(5)
+            .max(12)
+            .describe(
+              'Valid 5-12 character page ordering key, not natural-language text.',
+            ),
+          parentPageId: z
+            .string()
+            .nullable()
+            .optional()
+            .describe('New parent page UUID, or null for a root page.'),
         },
-        (args) => this.runTool(() => this.movePage(ctx, args)),
-      );
+      },
+      (args) => this.runTool(() => this.movePage(ctx, args)),
+    );
 
-      server.registerTool(
-        'move_page_to_space',
-        {
-          title: 'Move page to space',
-          description:
-            'Move a page and accessible descendants to another space.',
-          inputSchema: {
-            pageId: z.string().min(1).describe('Page UUID to move.'),
-            spaceId: z
-              .string()
-              .min(1)
-              .describe('Destination accessible space UUID.'),
-          },
+    server.registerTool(
+      'move_page_to_space',
+      {
+        title: 'Move page to space',
+        description:
+          'Move a page and accessible descendants to another space.',
+        inputSchema: {
+          pageId: z.string().min(1).describe('Page UUID to move.'),
+          spaceId: z
+            .string()
+            .min(1)
+            .describe('Destination accessible space UUID.'),
         },
-        (args) => this.runTool(() => this.movePageToSpace(ctx, args)),
-      );
-    }
+      },
+      (args) => this.runTool(() => this.movePageToSpace(ctx, args)),
+    );
 
     server.registerTool(
       'get_space',
@@ -392,115 +404,113 @@ export class McpService {
       (args) => this.runTool(() => this.listSpaces(ctx, args)),
     );
 
-    if (!ctx.agentAccess) {
-      server.registerTool(
-        'get_comments',
-        {
-          title: 'Get comments',
-          description: 'List comments on a page.',
-          inputSchema: {
-            pageId: z.string().min(1).describe('Page UUID.'),
-            ...paginationSchema,
-          },
+    server.registerTool(
+      'get_comments',
+      {
+        title: 'Get comments',
+        description: 'List comments on a page.',
+        inputSchema: {
+          pageId: z.string().min(1).describe('Page UUID.'),
+          ...paginationSchema,
         },
-        (args) => this.runTool(() => this.getComments(ctx, args)),
-      );
+      },
+      (args) => this.runTool(() => this.getComments(ctx, args)),
+    );
 
-      server.registerTool(
-        'create_comment',
-        {
-          title: 'Create comment',
-          description: 'Create a page or inline comment.',
-          inputSchema: {
-            pageId: z
-              .string()
-              .min(1)
-              .describe('Page UUID obtained from another Tool.'),
-            content: z
-              .any()
-              .describe(
-                'JSON object/array or JSON-encoded string; do not send unencoded plain text.',
-              ),
-            selection: z
-              .string()
-              .optional()
-              .describe('Selection payload required for inline comments.'),
-            type: z
-              .enum(['inline', 'page'])
-              .optional()
-              .describe('Comment kind; defaults to the service default.'),
-            parentCommentId: z
-              .string()
-              .optional()
-              .describe('Existing comment UUID when replying.'),
-          },
+    server.registerTool(
+      'create_comment',
+      {
+        title: 'Create comment',
+        description: 'Create a page or inline comment.',
+        inputSchema: {
+          pageId: z
+            .string()
+            .min(1)
+            .describe('Page UUID obtained from another Tool.'),
+          content: z
+            .any()
+            .describe(
+              'JSON object/array or JSON-encoded string; do not send unencoded plain text.',
+            ),
+          selection: z
+            .string()
+            .optional()
+            .describe('Selection payload required for inline comments.'),
+          type: z
+            .enum(['inline', 'page'])
+            .optional()
+            .describe('Comment kind; defaults to the service default.'),
+          parentCommentId: z
+            .string()
+            .optional()
+            .describe('Existing comment UUID when replying.'),
         },
-        (args) => this.runTool(() => this.createComment(ctx, args)),
-      );
+      },
+      (args) => this.runTool(() => this.createComment(ctx, args)),
+    );
 
-      server.registerTool(
-        'update_comment',
-        {
-          title: 'Update comment',
-          description: 'Update a comment owned by the current API key user.',
-          inputSchema: {
-            commentId: z
-              .string()
-              .min(1)
-              .describe('Comment UUID obtained from get_comments.'),
-            content: z
-              .any()
-              .describe(
-                'JSON object/array or JSON-encoded string; do not send unencoded plain text.',
-              ),
-          },
+    server.registerTool(
+      'update_comment',
+      {
+        title: 'Update comment',
+        description: 'Update a comment owned by the current API key user.',
+        inputSchema: {
+          commentId: z
+            .string()
+            .min(1)
+            .describe('Comment UUID obtained from get_comments.'),
+          content: z
+            .any()
+            .describe(
+              'JSON object/array or JSON-encoded string; do not send unencoded plain text.',
+            ),
         },
-        (args) => this.runTool(() => this.updateComment(ctx, args)),
-      );
+      },
+      (args) => this.runTool(() => this.updateComment(ctx, args)),
+    );
 
-      server.registerTool(
-        'search_attachments',
-        {
-          title: 'Search attachments',
-          description: 'Search page attachments by filename or indexed text.',
-          inputSchema: {
-            query: z
-              .string()
-              .min(1)
-              .describe('Filename or indexed-text search query.'),
-            spaceId: z
-              .string()
-              .optional()
-              .describe('Restrict results to this accessible space.'),
-            limit: z
-              .number()
-              .int()
-              .min(1)
-              .max(100)
-              .optional()
-              .describe('Maximum results; defaults to 25.'),
-          },
+    server.registerTool(
+      'search_attachments',
+      {
+        title: 'Search attachments',
+        description: 'Search page attachments by filename or indexed text.',
+        inputSchema: {
+          query: z
+            .string()
+            .min(1)
+            .describe('Filename or indexed-text search query.'),
+          spaceId: z
+            .string()
+            .optional()
+            .describe('Restrict results to this accessible space.'),
+          limit: z
+            .number()
+            .int()
+            .min(1)
+            .max(100)
+            .optional()
+            .describe('Maximum results; defaults to 25.'),
         },
-        (args) => this.runTool(() => this.searchAttachments(ctx, args)),
-      );
+      },
+      (args) => this.runTool(() => this.searchAttachments(ctx, args)),
+    );
 
-      server.registerTool(
-        'list_workspace_members',
-        {
-          title: 'List workspace members',
-          description:
-            'List workspace members visible to the current API key user.',
-          inputSchema: {
-            query: z
-              .string()
-              .optional()
-              .describe('Optional member name or email filter.'),
-            ...paginationSchema,
-          },
+    server.registerTool(
+      'list_workspace_members',
+      {
+        title: 'List workspace members',
+        description:
+          'List workspace members visible to the current API key user.',
+        inputSchema: {
+          query: z
+            .string()
+            .optional()
+            .describe('Optional member name or email filter.'),
+          ...paginationSchema,
         },
-        (args) => this.runTool(() => this.listWorkspaceMembers(ctx, args)),
-      );
-    }
+      },
+      (args) => this.runTool(() => this.listWorkspaceMembers(ctx, args)),
+    );
 
     server.registerTool(
       'get_current_user',
@@ -526,108 +536,96 @@ export class McpService {
       },
       (args) => this.runTool(() => this.getCitationPage(ctx, args)),
     );
-    if (!ctx.agentAccess) {
-      server.registerTool(
-        'delete_page',
-        {
-          title: 'Move personal page to trash',
-          description: 'Soft-delete a Page in the current user personal space.',
-          inputSchema: {
-            pageId: z.string().min(1).describe('Personal-space page UUID.'),
-          },
+    server.registerTool(
+      'delete_page',
+      {
+        title: 'Move personal page to trash',
+        description: 'Soft-delete a Page in the current user personal space.',
+        inputSchema: {
+          pageId: z.string().min(1).describe('Personal-space page UUID.'),
         },
-        (args) => this.runTool(() => this.deletePersonalPage(ctx, args)),
-      );
-      server.registerTool(
-        'restore_page',
-        {
-          title: 'Restore personal page',
-          description:
-            'Restore a Page from the current user personal-space trash.',
-          inputSchema: {
-            pageId: z
-              .string()
-              .min(1)
-              .describe('Deleted personal-space page UUID.'),
-          },
+      },
+      (args) => this.runTool(() => this.deletePersonalPage(ctx, args)),
+    );
+    server.registerTool(
+      'restore_page',
+      {
+        title: 'Restore personal page',
+        description:
+          'Restore a Page from the current user personal-space trash.',
+        inputSchema: {
+          pageId: z
+            .string()
+            .min(1)
+            .describe('Deleted personal-space page UUID.'),
         },
-        (args) => this.runTool(() => this.restorePersonalPage(ctx, args)),
-      );
-      server.registerTool(
-        'list_recent_pages',
-        {
-          title: 'List recent personal pages',
-          description:
-            'List recently updated Pages in the current user personal space.',
-          inputSchema: paginationSchema,
+      },
+      (args) => this.runTool(() => this.restorePersonalPage(ctx, args)),
+    );
+    server.registerTool(
+      'list_recent_pages',
+      {
+        title: 'List recent personal pages',
+        description:
+          'List recently updated Pages in the current user personal space.',
+        inputSchema: paginationSchema,
+      },
+      (args) => this.runTool(() => this.listRecentPersonalPages(ctx, args)),
+    );
+    server.registerTool(
+      'list_trash_pages',
+      {
+        title: 'List personal page trash',
+        description: 'List deleted Pages in the current user personal space.',
+        inputSchema: paginationSchema,
+      },
+      (args) => this.runTool(() => this.listTrashPersonalPages(ctx, args)),
+    );
+    server.registerTool(
+      'get_attachment_info',
+      {
+        title: 'Get attachment info',
+        description:
+          'Get metadata and an ACL-authorized download URL for a Page attachment. The Agent fetches the bytes locally from the URL.',
+        inputSchema: {
+          attachmentId: z.string().min(1).describe('Attachment UUID.'),
         },
-        (args) => this.runTool(() => this.listRecentPersonalPages(ctx, args)),
-      );
-      server.registerTool(
-        'list_trash_pages',
-        {
-          title: 'List personal page trash',
-          description: 'List deleted Pages in the current user personal space.',
-          inputSchema: paginationSchema,
+      },
+      (args) => this.runTool(() => this.getAttachmentInfo(ctx, args)),
+    );
+    server.registerTool(
+      'download_attachment',
+      {
+        title: 'Download Page attachment',
+        description:
+          'Resolve an ACL-authorized Page attachment download URL. The Agent fetches the bytes locally from the returned URL.',
+        inputSchema: {
+          attachmentId: z.string().min(1).describe('Attachment UUID.'),
         },
-        (args) => this.runTool(() => this.listTrashPersonalPages(ctx, args)),
-      );
-      server.registerTool(
-        'get_attachment_info',
-        {
-          title: 'Get attachment info',
-          description:
-            'Get metadata and an ACL-authorized download URL for a Page attachment. The Agent fetches the bytes locally from the URL.',
-          inputSchema: {
-            attachmentId: z.string().min(1).describe('Attachment UUID.'),
-          },
+      },
+      (args) => this.runTool(() => this.downloadAttachment(ctx, args)),
+    );
+    server.registerTool(
+      'upload_attachment',
+      {
+        title: 'Prepare Page attachment upload',
+        description:
+          'Check edit permission on a Page and return instructions for uploading a local file to it. This Tool does not accept file content: it returns an upload URL that the Agent posts the file to locally as multipart/form-data, so the bytes never pass through the MCP request.',
+        inputSchema: {
+          pageId: z
+            .string()
+            .min(1)
+            .describe('Page UUID obtained from another Tool.'),
+          attachmentId: z
+            .string()
+            .optional()
+            .describe(
+              'Existing attachment UUID to replace; omit to upload a new attachment.',
+            ),
         },
-        (args) => this.runTool(() => this.getAttachmentInfo(ctx, args)),
-      );
-      server.registerTool(
-        'download_attachment',
-        {
-          title: 'Download Page attachment',
-          description:
-            'Resolve an ACL-authorized Page attachment download URL. The Agent fetches the bytes locally from the returned URL.',
-          inputSchema: {
-            attachmentId: z.string().min(1).describe('Attachment UUID.'),
-          },
-        },
-        (args) => this.runTool(() => this.downloadAttachment(ctx, args)),
-      );
-      server.registerTool(
-        'upload_attachment',
-        {
-          title: 'Upload Page attachment',
-          description:
-            'Upload a bounded Base64 file to an ACL-authorized Page.',
-          inputSchema: {
-            pageId: z
-              .string()
-              .min(1)
-              .describe('Page UUID obtained from another Tool.'),
-            fileName: z
-              .string()
-              .min(1)
-              .max(255)
-              .describe('File name including extension.'),
-            contentBase64: z
-              .string()
-              .min(1)
-              .max(14_000_000)
-              .describe('Non-empty Base64 file content.'),
-            attachmentId: z
-              .string()
-              .optional()
-              .describe(
-                'Existing attachment UUID to replace; omit to upload a new attachment.',
-              ),
-          },
-        },
-        (args) => this.runTool(() => this.uploadAttachment(ctx, args)),
-      );
-    }
+      },
+      (args) => this.runTool(() => this.uploadAttachment(ctx, args)),
+    );
     server.registerTool(
       'list_templates',
       {
@@ -783,14 +781,10 @@ export class McpService {
     ) {
       throw new NotFoundException('Shared Page not found');
     }
-    if (ctx.agentAccess) {
-      await this.agentAccessService.assertPageReadable(ctx.agentAccess, page);
-    } else {
-      await this.pageAccessService.validateCanReadCitationSourceWithPermissions(
-        page,
-        ctx.user,
-      );
-    }
+    await this.pageAccessService.validateCanReadCitationSourceWithPermissions(
+      page,
+      ctx.user,
+    );
     return {
       pageId: page.id,
       spaceId: page.spaceId,
@@ -849,8 +843,6 @@ export class McpService {
     ctx: ToolContext,
     args: {
       pageId: string;
-      fileName: string;
-      contentBase64: string;
       attachmentId?: string;
     },
   ) {
@@ -860,47 +852,33 @@ export class McpService {
     }
     await this.pageAccessService.validateCanEdit(page, ctx.user);
 
-    let content: Buffer;
-    try {
-      content = Buffer.from(args.contentBase64, 'base64');
-      if (
-        !content.length ||
-        content.toString('base64') !== args.contentBase64.replace(/\s/g, '')
-      ) {
-        throw new Error('invalid base64');
-      }
-    } catch {
-      throw new BadRequestException(
-        'contentBase64 must be valid non-empty Base64',
-      );
+    const uploadUrl = `${this.domainService.getUrl(ctx.workspace.hostname)}/api/files/upload`;
+    const fields: Record<string, string> = {
+      file: '<the local file, sent as a multipart file part>',
+      pageId: page.id,
+    };
+    if (args.attachmentId) {
+      fields.attachmentId = args.attachmentId;
     }
+    const curlFields = [
+      `-F "pageId=${page.id}"`,
+      ...(args.attachmentId ? [`-F "attachmentId=${args.attachmentId}"`] : []),
+      '-F "file=@<local-file-path>"',
+    ].join(' ');
 
-    const multipartFile = {
-      filename: args.fileName,
-      file: Readable.from(content),
-      toBuffer: async () => content,
-    } as any;
-    const attachment = await this.attachmentService.uploadFile({
-      filePromise: Promise.resolve(multipartFile),
+    return {
       pageId: page.id,
       spaceId: page.spaceId,
-      userId: ctx.user.id,
-      workspaceId: ctx.workspace.id,
-      attachmentId: args.attachmentId,
-    });
-    const fileName = attachment.fileName;
-    const url = `/api/files/${attachment.id}/${encodeURIComponent(fileName)}`;
-    return {
-      attachmentId: attachment.id,
-      pageId: page.id,
-      fileName,
-      mimeType: attachment.mimeType,
-      fileSize: attachment.fileSize,
-      url,
-      markdown: attachment.mimeType?.startsWith('image/')
-        ? `![${fileName}](${url})`
-        : `[${fileName}](${url})`,
-      replaced: Boolean(args.attachmentId),
+      uploadUrl,
+      method: 'POST',
+      contentType: 'multipart/form-data',
+      fields,
+      auth: 'Send the Akasha API Key already configured for this MCP endpoint as `Authorization: Bearer <key>`. Read it from the environment; never print it.',
+      maxFileSize: this.environmentService.getFileUploadSizeLimit(),
+      instructions:
+        'Upload the file yourself with one local multipart request. The response contains attachmentId, fileName, mimeType and fileSize. Reference the file in Page content by the relative path `/api/files/<attachmentId>/<fileName>`, not by the absolute url in the response: PDF and audio nodes only accept relative paths and blank out absolute ones. If you cannot make local HTTP requests, give the user the uploadUrl and say the file has not been uploaded.',
+      curlExample: `curl -X POST "${uploadUrl}" -H "Authorization: Bearer $AKASHA_API_KEY" ${curlFields}`,
+      replaces: args.attachmentId ?? null,
     };
   }
 
@@ -956,7 +934,7 @@ export class McpService {
   ) {
     return this.pageService.getDeletedSpacePages(
       this.personalSpaceId(ctx),
-      ctx.user.id,
+      ctx.user,
       this.pagination(args),
     );
   }
@@ -966,12 +944,6 @@ export class McpService {
     args: { query: string; spaceId?: string; limit?: number; offset?: number },
   ) {
     if (args.spaceId) {
-      if (ctx.agentAccess) {
-        await this.agentAccessService.assertSpaceBound(
-          ctx.agentAccess,
-          args.spaceId,
-        );
-      }
       await this.requireSpaceAbility(
         ctx.user,
         args.spaceId,
@@ -1007,12 +979,11 @@ export class McpService {
       throw new NotFoundException('Page not found');
     }
 
-    const permissions = ctx.agentAccess
-      ? await this.agentAccessService.assertPageReadable(ctx.agentAccess, page)
-      : await this.pageAccessService.validateCanViewWithPermissions(
-          page,
-          ctx.user,
-        );
+    const permissions =
+      await this.pageAccessService.validateCanViewWithPermissions(
+        page,
+        ctx.user,
+      );
 
     return this.formatPageContent(page, args.format, permissions);
   }
@@ -1028,9 +999,6 @@ export class McpService {
       format?: ContentFormat;
     },
   ) {
-    if (ctx.agentAccess && !args.spaceId) {
-      throw new BadRequestException('spaceId is required');
-    }
     const spaceId = args.spaceId ?? this.personalSpaceId(ctx);
     if (args.parentPageId) {
       const parentPage = await this.pageRepo.findById(args.parentPageId);
@@ -1042,15 +1010,7 @@ export class McpService {
       ) {
         throw new NotFoundException('Parent page not found');
       }
-      if (ctx.agentAccess) {
-        await this.agentAccessService.assertCanCreate(
-          ctx.agentAccess,
-          spaceId,
-          parentPage,
-        );
-      } else {
-        await this.pageAccessService.validateCanEdit(parentPage, ctx.user);
-      }
+      await this.pageAccessService.validateCanEdit(parentPage, ctx.user);
     } else {
       await this.requireSpaceAbility(
         ctx.user,
@@ -1058,9 +1018,6 @@ export class McpService {
         SpaceCaslAction.Create,
         SpaceCaslSubject.Page,
       );
-      if (ctx.agentAccess) {
-        await this.agentAccessService.assertCanCreate(ctx.agentAccess, spaceId);
-      }
     }
 
     const dto: CreatePageDto = {
@@ -1068,7 +1025,7 @@ export class McpService {
       title: args.title,
       icon: args.icon,
       parentPageId: args.parentPageId,
-      content: args.content,
+      content: this.validatedContent(args.content, args.format),
       format: this.contentFormatFor(args.content, args.format),
     };
     const page = await this.pageService.create(
@@ -1076,12 +1033,11 @@ export class McpService {
       ctx.workspace.id,
       dto,
     );
-    const permissions = ctx.agentAccess
-      ? await this.agentAccessService.assertPageReadable(ctx.agentAccess, page)
-      : await this.pageAccessService.validateCanViewWithPermissions(
-          page,
-          ctx.user,
-        );
+    const permissions =
+      await this.pageAccessService.validateCanViewWithPermissions(
+        page,
+        ctx.user,
+      );
 
     return this.formatPageContent(page, args.format, permissions);
   }
@@ -1104,9 +1060,10 @@ export class McpService {
       throw new NotFoundException('Page not found');
     }
 
-    const { hasRestriction } = ctx.agentAccess
-      ? await this.agentAccessService.assertPageWritable(ctx.agentAccess, page)
-      : await this.pageAccessService.validateCanEdit(page, ctx.user);
+    const { hasRestriction } = await this.pageAccessService.validateCanEdit(
+      page,
+      ctx.user,
+    );
     if (
       args.title === undefined &&
       args.icon === undefined &&
@@ -1124,7 +1081,7 @@ export class McpService {
       pageId: args.pageId,
       title: args.title,
       icon: args.icon,
-      content: args.content,
+      content: this.validatedContent(args.content, args.format),
       operation: args.operation,
       format: this.contentFormatFor(args.content, args.format),
     };
@@ -1133,6 +1090,46 @@ export class McpService {
       canEdit: true,
       hasRestriction,
     });
+  }
+
+  private async editPage(
+    ctx: ToolContext,
+    args: { pageId: string; ops: PageEditOp[] },
+  ) {
+    const page = await this.pageRepo.findById(args.pageId, {
+      includeContent: true,
+    });
+    if (!page || page.deletedAt || page.workspaceId !== ctx.workspace.id) {
+      throw new NotFoundException('Page not found');
+    }
+    if (page.isLocked) {
+      throw new ForbiddenException(
+        errorBody(ErrorCode.PAGE_DRAFT_LOCKED, 'The page is locked'),
+      );
+    }
+
+    const { hasRestriction } = await this.pageAccessService.validateCanEdit(
+      page,
+      ctx.user,
+    );
+
+    const outcomes = await this.pageService.editPageContent(
+      page.id,
+      args.ops,
+      ctx.user,
+    );
+    const updated = await this.pageRepo.findById(page.id, {
+      includeContent: true,
+      includeSpace: true,
+    });
+    return {
+      pageId: page.id,
+      slugId: page.slugId,
+      title: getPageTitle(updated?.title),
+      applied: outcomes,
+      content: updated?.content,
+      permissions: { canEdit: true, hasRestriction },
+    };
   }
 
   private async listPages(
@@ -1144,12 +1141,6 @@ export class McpService {
       beforeCursor?: string;
     },
   ) {
-    if (ctx.agentAccess) {
-      await this.agentAccessService.assertSpaceBound(
-        ctx.agentAccess,
-        args.spaceId,
-      );
-    }
     const ability = await this.requireSpaceAbility(
       ctx.user,
       args.spaceId,
@@ -1160,11 +1151,7 @@ export class McpService {
       args.spaceId,
       this.pagination(args),
       undefined,
-      ctx.user.role === UserRole.OWNER
-        ? undefined
-        : ctx.agentAccess
-          ? this.agentAccessService.pagePermissionUserId(ctx.agentAccess)
-          : ctx.user.id,
+      ctx.user.role === UserRole.OWNER ? undefined : ctx.user.id,
       ctx.user.role === UserRole.OWNER
         ? true
         : ability.can(SpaceCaslAction.Edit, SpaceCaslSubject.Page),
@@ -1184,11 +1171,7 @@ export class McpService {
     if (!page || page.workspaceId !== ctx.workspace.id) {
       throw new NotFoundException('Page not found');
     }
-    if (ctx.agentAccess) {
-      await this.agentAccessService.assertPageReadable(ctx.agentAccess, page);
-    } else {
-      await this.pageAccessService.validateCanView(page, ctx.user);
-    }
+    await this.pageAccessService.validateCanView(page, ctx.user);
 
     const ability = await this.requireSpaceAbility(
       ctx.user,
@@ -1200,11 +1183,7 @@ export class McpService {
       page.spaceId,
       this.pagination(args),
       page.id,
-      ctx.user.role === UserRole.OWNER
-        ? undefined
-        : ctx.agentAccess
-          ? this.agentAccessService.pagePermissionUserId(ctx.agentAccess)
-          : ctx.user.id,
+      ctx.user.role === UserRole.OWNER ? undefined : ctx.user.id,
       ctx.user.role === UserRole.OWNER
         ? true
         : ability.can(SpaceCaslAction.Edit, SpaceCaslSubject.Page),
@@ -1296,12 +1275,6 @@ export class McpService {
   }
 
   private async getSpace(ctx: ToolContext, args: { spaceId: string }) {
-    if (ctx.agentAccess) {
-      await this.agentAccessService.assertSpaceBound(
-        ctx.agentAccess,
-        args.spaceId,
-      );
-    }
     const space = await this.spaceService.getSpaceInfo(
       args.spaceId,
       ctx.workspace.id,
@@ -1550,17 +1523,21 @@ export class McpService {
         : keyType === ApiKeyType.AGENT
           ? 'agent_key'
           : 'other';
-    const personalSpace =
+    const personalSpaceOptions = {
+      userId: ctx.user.id,
+      workspaceId: ctx.workspace.id,
+    };
+    const personalSpaces =
       keyType === ApiKeyType.PERSONAL
-        ? await this.spaceRepo?.findPersonalSpaceForUser({
-            userId: ctx.user.id,
-            workspaceId: ctx.workspace.id,
-          })
+        ? await this.spaceRepo?.findPersonalSpacesForUser(personalSpaceOptions)
         : undefined;
     return {
       credentialType,
       timezone: ctx.user.timezone ?? null,
-      personalSpaceId: personalSpace?.id ?? null,
+      personalSpaceId:
+        personalSpaces?.find((space) => space.isDefaultPersonal)?.id ?? null,
+      personalSpaceIds:
+        personalSpaces?.filter(Boolean).map((space) => space.id) ?? [],
       user: ctx.user,
       workspace: {
         id: ctx.workspace.id,
@@ -1693,6 +1670,31 @@ export class McpService {
       return undefined;
     }
     return format ?? 'json';
+  }
+
+  private validatedContent(
+    content: unknown,
+    format?: ContentFormat,
+  ): string | object | undefined {
+    if (content === undefined) return undefined;
+    if (this.contentFormatFor(content, format) === 'json') {
+      const parsed =
+        typeof content === 'string' ? this.parsedJsonContent(content) : content;
+      normalizeEditorDocument(parsed as any);
+    }
+    return content as string | object;
+  }
+
+  private parsedJsonContent(content: string) {
+    try {
+      return JSON.parse(content);
+    } catch {
+      throw new BadRequestException({
+        code: 'INVALID_CONTENT',
+        message: 'content is not valid JSON',
+        details: { path: '$' },
+      });
+    }
   }
 
   private async formatPageContent(

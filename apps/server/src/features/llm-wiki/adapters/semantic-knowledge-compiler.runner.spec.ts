@@ -55,11 +55,6 @@ const generation = {
 
 const ATTACHMENT_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
-/**
- * Adds a marker-carrying serialized text and one trusted occurrence to the
- * single compile source, mirroring what the exporter mounts for a page with a
- * real non-image File attachment node.
- */
 function withAttachmentSource(input: CompileSpaceInput): CompileSpaceInput {
   const marker = `[[AKASHA_ATTACHMENT:v1:${ATTACHMENT_ID}]]`;
   const serialized = `Event sourcing overview.\nconfig.xlsx ${marker}`;
@@ -145,9 +140,25 @@ describe('SemanticKnowledgeCompilerRunner', () => {
       createCompilationRepo(),
     );
     const input = compileInput();
-    input.sources[0].content = tableContent();
+    const document = tableContent();
+    input.sources[0].content = {
+      ...document,
+      content: [
+        {
+          type: 'heading',
+          attrs: { level: 1 },
+          content: [{ type: 'text', text: 'Services' }],
+        },
+        {
+          type: 'heading',
+          attrs: { level: 2 },
+          content: [{ type: 'text', text: 'Endpoints' }],
+        },
+        ...document.content,
+      ],
+    };
     input.sources[0].text =
-      'Headers: Service; Version; Primary IP; Contact\nService=service-alpha; Version=5.7-test; Primary IP=192.0.2.8; Contact=owner-a';
+      'Services\nEndpoints\nHeaders: Service; Version; Primary IP; Contact\nService=service-alpha; Version=5.7-test; Primary IP=192.0.2.8; Contact=owner-a';
 
     const result = await runner.compileSpace(input);
     const summary = result.artifacts.find(
@@ -161,7 +172,8 @@ describe('SemanticKnowledgeCompilerRunner', () => {
       expect.objectContaining({
         chunkRole: 'standalone',
         retrievalChannel: 'evidence',
-        embeddingText: expect.stringContaining('Primary IP=192.0.2.8'),
+        headingPath: ['Services', 'Endpoints'],
+        embeddingText: `Architecture notes > Services > Endpoints\n${rowChunk?.text}`,
       }),
     );
     expect(rowChunk?.inputSourceRefs?.[0]?.sourceRange).toEqual({
@@ -220,10 +232,8 @@ describe('SemanticKnowledgeCompilerRunner', () => {
         text: expect.stringContaining('config.xlsx'),
       }),
     );
-    // The marker never survives into stored text or embedding input.
     expect(attachmentChunk?.text).not.toContain('AKASHA_ATTACHMENT');
     expect(attachmentChunk?.embeddingText).not.toContain('AKASHA_ATTACHMENT');
-    // Generated draft prose is memory; only deterministic evidence is evidence.
     expect(concept?.chunks?.length).toBeGreaterThan(0);
     expect(
       concept?.chunks?.every((chunk) => chunk.retrievalChannel === 'memory'),
@@ -239,8 +249,6 @@ describe('SemanticKnowledgeCompilerRunner', () => {
         attachmentUpdatedAt: '2026-01-01T00:00:00.000Z',
       }),
     );
-    // The occurrence carries its marker range so the validator can re-prove the
-    // marker is fully contained inside this chunk (§6.2).
     expect(typeof attachmentOccurrence?.startOffset).toBe('number');
     expect(typeof attachmentOccurrence?.endOffset).toBe('number');
     expect(attachmentOccurrence!.endOffset).toBeGreaterThan(
@@ -252,13 +260,11 @@ describe('SemanticKnowledgeCompilerRunner', () => {
     expect(attachmentOccurrence!.endOffset).toBeLessThanOrEqual(
       attachmentChunk!.endOffset!,
     );
-    // A parent section is preserved for the kept attachment block.
     expect(
       summary?.parentSections?.some(
         (section) => section.stableKey === attachmentChunk?.parentStableKey,
       ),
     ).toBe(true);
-    // Model-generated structural blocks never carry an attachment relation.
     expect(
       summary?.chunks?.some(
         (chunk) =>
@@ -271,6 +277,36 @@ describe('SemanticKnowledgeCompilerRunner', () => {
         (chunk) => (chunk.attachmentOccurrences?.length ?? 0) > 0,
       ),
     ).toBe(false);
+  });
+
+  it('uses the section heading for attachment evidence when the source title is empty', async () => {
+    const runner = new TestSemanticKnowledgeCompilerRunner(
+      createProvider(),
+      createCompilationRepo(),
+    );
+    const input = withAttachmentSource(compileInput());
+    const source = input.sources[0];
+    const heading = '# Files\n\n';
+    source.title = '';
+    source.attachmentSerializedText =
+      heading + source.attachmentSerializedText!;
+    source.attachmentOccurrences = source.attachmentOccurrences!.map(
+      (occurrence) => ({
+        ...occurrence,
+        startOffset: occurrence.startOffset + heading.length,
+        endOffset: occurrence.endOffset + heading.length,
+      }),
+    );
+
+    const result = await runner.compileSpace(input);
+    const summary = result.artifacts.find(
+      (artifact) => artifact.artifactKind === 'source_summary',
+    );
+    const attachment = summary?.chunks?.find(
+      (chunk) => chunk.attachmentOccurrences?.length,
+    );
+
+    expect(attachment?.embeddingText).toBe(`Files\n\n${attachment?.text}`);
   });
 
   it('groups multiple attachments in one block with ordered occurrences', async () => {
@@ -616,9 +652,7 @@ describe('SemanticKnowledgeCompilerRunner', () => {
 
     const result = await runner.compileSpace(input);
 
-    // Relations still shape the generated wiki through the Stage 1 payload...
     expect(provider.generate.mock.calls[0][0].prompt).toContain('depends on');
-    // ...but no artifact carries a relation-derived edge or link any more.
     for (const artifact of result.artifacts) {
       expect(artifact).not.toHaveProperty('graphEdges');
       expect((artifact.links ?? []).map((link) => link.linkType)).not.toContain(

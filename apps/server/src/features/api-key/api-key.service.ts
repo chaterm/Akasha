@@ -18,11 +18,7 @@ import { TokenService } from '../../core/auth/services/token.service';
 import { JwtApiKeyPayload, JwtType } from '../../core/auth/dto/jwt-payload';
 import { UserRole } from '../../common/helpers/types/permission';
 import { PaginationOptions } from '@akasha/db/pagination/pagination-options';
-import {
-  getApiKeyAccess,
-  isAgentApiKeyAccess,
-  withApiKeyAccess,
-} from '../../common/auth/api-key-access';
+import { withApiKeyAccess } from '../../common/auth/api-key-access';
 import { ApiKeyType } from '../../common/auth/api-key-type';
 import { UserType } from '../../common/auth/user-type';
 import { isUserDisabled } from '../../common/helpers';
@@ -148,12 +144,6 @@ export class ApiKeyService {
     });
   }
 
-  /**
-   * Platform-to-platform agent API-key provisioning. There is no logged-in
-   * user, so the created key is attributed to the workspace owner. `agentId` is
-   * supplied by the calling platform and forms the stable email identifier of
-   * the agent user.
-   */
   async createAgentApiKeyForPlatform(opts: {
     agentId: string;
     name: string;
@@ -191,7 +181,9 @@ export class ApiKeyService {
 
     try {
       const result = await this.apiKeyRepo.transaction(async (trx) => {
-        if (await this.apiKeyRepo.findActiveAgentByName(workspaceId, name, trx)) {
+        if (
+          await this.apiKeyRepo.findActiveAgentByName(workspaceId, name, trx)
+        ) {
           throw new ConflictException(
             errorBody(
               ErrorCode.AGENT_NAME_TAKEN,
@@ -258,12 +250,6 @@ export class ApiKeyService {
     return this.apiKeyRepo.findBindableSpaces(workspaceId);
   }
 
-  /**
-   * Owner-facing space rebinding from the workspace settings page. Authorized
-   * by workspace ownership over a normal login session; the target agent key is
-   * named explicitly via `apiKeyId`. The business-facing agent-self flow lives
-   * in AgentSpaceBindingService.replaceBindings and is unaffected.
-   */
   async updateAgentSpaces(opts: {
     apiKeyId: string;
     userId: string;
@@ -339,12 +325,7 @@ export class ApiKeyService {
           name,
           trx,
         );
-        return this.apiKeyRepo.updateName(
-          key.id,
-          opts.workspaceId,
-          name,
-          trx,
-        );
+        return this.apiKeyRepo.updateName(key.id, opts.workspaceId, name, trx);
       });
       this.logAgentKeyChange(AuditEvent.API_KEY_UPDATED, result.id, 'rename');
       return result;
@@ -490,40 +471,22 @@ export class ApiKeyService {
     if (!workspace) throw new UnauthorizedException();
 
     if (key.keyType === ApiKeyType.PERSONAL) {
-      return this.validatePersonalApiKey(payload, key.id, key.expiresAt, workspace);
+      return this.validatePersonalApiKey(
+        payload,
+        key.id,
+        key.expiresAt,
+        workspace,
+      );
     }
-    if (key.keyType !== ApiKeyType.AGENT) {
-      throw new UnauthorizedException('Unsupported API key type');
+    if (key.keyType === ApiKeyType.AGENT) {
+      throw new UnauthorizedException(
+        'Agent API keys cannot authenticate a request; send one in the x-akasha-public-key header alongside a user credential',
+      );
     }
-    if (
-      !key.agentUserId ||
-      payload.sub !== key.agentUserId ||
-      payload.credentialVersion === undefined ||
-      Number(key.credentialVersion) !== payload.credentialVersion
-    ) {
-      throw new UnauthorizedException('Agent API key is no longer valid');
-    }
-
-    const user = await this.userRepo.findById(key.agentUserId, workspace.id);
-    if (
-      !user ||
-      user.userType !== UserType.AGENT ||
-      isUserDisabled(user)
-    ) {
-      throw new UnauthorizedException('Agent user is unavailable');
-    }
-
-    const authenticatedUser = withApiKeyAccess(user, {
-      apiKeyId: key.id,
-      personalSpaceId: null,
-      keyType: ApiKeyType.AGENT,
-      credentialVersion: payload.credentialVersion,
-    });
-    this.trackLastUsed(key.id);
-    return { user: authenticatedUser, workspace };
+    throw new UnauthorizedException('Unsupported API key type');
   }
 
-  async validatePublicApiKey(token: string, workspaceId: string) {
+  async validateAgentApiKeyScope(token: string, workspaceId: string) {
     let payload: JwtApiKeyPayload;
     try {
       payload = await this.tokenService.verifyJwt(token, JwtType.API_KEY);
@@ -534,18 +497,46 @@ export class ApiKeyService {
       throw new UnauthorizedException('API key workspace does not match');
     }
 
-    const result = await this.validateApiKey(payload);
-    const access = getApiKeyAccess(result.user);
-    if (!isAgentApiKeyAccess(access)) {
+    const key = await this.apiKeyRepo.findById(payload.apiKeyId, workspaceId);
+    if (!key) {
+      throw new UnauthorizedException('API key not found or deleted');
+    }
+    if (key.keyType !== ApiKeyType.AGENT) {
       throw new UnauthorizedException('An Agent API key is required');
     }
-    const spaceIds = await this.apiKeyRepo.findSpaceIdsByApiKeyId(access.apiKeyId);
-    return {
-      ...result,
-      apiKeyId: access.apiKeyId,
+    if (
+      !key.agentUserId ||
+      payload.sub !== key.agentUserId ||
+      payload.credentialVersion === undefined ||
+      Number(key.credentialVersion) !== payload.credentialVersion
+    ) {
+      throw new UnauthorizedException('Agent API key is no longer valid');
+    }
+
+    const workspace = await this.workspaceRepo.findById(workspaceId);
+    if (!workspace) {
+      throw new UnauthorizedException();
+    }
+    const agentUser = await this.userRepo.findById(
+      key.agentUserId,
       workspaceId,
+    );
+    if (
+      !agentUser ||
+      agentUser.userType !== UserType.AGENT ||
+      isUserDisabled(agentUser)
+    ) {
+      throw new UnauthorizedException('Agent user is unavailable');
+    }
+
+    const spaceIds = await this.apiKeyRepo.findSpaceIdsByApiKeyId(key.id);
+    this.trackLastUsed(key.id);
+    return {
+      apiKeyId: key.id,
+      credentialVersion: payload.credentialVersion,
+      agentUser,
+      workspace,
       spaceIds,
-      payload,
     };
   }
 
@@ -559,20 +550,20 @@ export class ApiKeyService {
       throw new UnauthorizedException('API key has expired');
     }
     const user = await this.userRepo.findById(payload.sub, workspace.id);
-    if (
-      !user ||
-      user.userType === UserType.AGENT ||
-      isUserDisabled(user)
-    ) {
+    if (!user || user.userType === UserType.AGENT || isUserDisabled(user)) {
       throw new UnauthorizedException();
     }
-    const personalSpace = await this.spaceRepo.findPersonalSpaceForUser({
+    const personalSpaceOptions = {
       userId: user.id,
       workspaceId: workspace.id,
-    });
+    };
+    const personalSpaces =
+      await this.spaceRepo.findPersonalSpacesForUser(personalSpaceOptions);
     const authenticatedUser = withApiKeyAccess(user, {
       apiKeyId,
-      personalSpaceId: personalSpace?.id ?? null,
+      personalSpaceId:
+        personalSpaces.find((space) => space.isDefaultPersonal)?.id ?? null,
+      personalSpaceIds: personalSpaces.filter(Boolean).map((space) => space.id),
       keyType: ApiKeyType.PERSONAL,
     });
     this.trackLastUsed(apiKeyId);
@@ -609,11 +600,14 @@ export class ApiKeyService {
   }
 
   private trackLastUsed(apiKeyId: string) {
-    this.apiKeyRepo.updateLastUsed(apiKeyId).catch((error) =>
-      this.logger.warn(
-        `Failed to update lastUsedAt for API key ${apiKeyId}: ${error?.message}`,
-      ),
-    );
+    this.apiKeyRepo
+      .updateLastUsed(apiKeyId)
+      .catch((error) =>
+        this.logger.warn(
+          { apiKeyId, err: error },
+          'Failed to update API key lastUsedAt',
+        ),
+      );
   }
 
   private logAgentKeyChange(

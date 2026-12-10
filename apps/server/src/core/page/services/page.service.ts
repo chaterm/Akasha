@@ -9,7 +9,12 @@ import { CreatePageDto, ContentFormat } from '../dto/create-page.dto';
 import { ContentOperation, UpdatePageDto } from '../dto/update-page.dto';
 import { PageRepo } from '@akasha/db/repos/page/page.repo';
 import { PagePermissionRepo } from '@akasha/db/repos/page/page-permission.repo';
-import { InsertablePage, Page, User } from '@akasha/db/types/entity.types';
+import {
+  InsertablePage,
+  Page,
+  UpdatablePage,
+  User,
+} from '@akasha/db/types/entity.types';
 import { PaginationOptions } from '@akasha/db/pagination/pagination-options';
 import {
   CursorPaginationResult,
@@ -17,7 +22,10 @@ import {
 } from '@akasha/db/pagination/cursor-pagination';
 import { InjectKysely } from 'nestjs-kysely';
 import { KyselyDB, KyselyTransaction } from '@akasha/db/types/kysely.types';
-import { generateJitteredKeyBetween } from 'fractional-indexing-jittered';
+import {
+  generateJitteredKeyBetween,
+  generateNJitteredKeysBetween,
+} from 'fractional-indexing-jittered';
 import { MovePageDto } from '../dto/move-page.dto';
 import { generateSlugId } from '../../../common/helpers';
 import { getPageTitle } from '../../../common/helpers';
@@ -35,6 +43,7 @@ import {
 } from '../../../common/helpers/prosemirror/utils';
 import {
   htmlToJson,
+  isSameDocIgnoringIds,
   jsonToNode,
   jsonToText,
 } from 'src/collaboration/collaboration.util';
@@ -50,6 +59,10 @@ import { QueueJob, QueueName } from '../../../integrations/queue/constants';
 import { EventName } from '../../../common/events/event.contants';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { CollaborationGateway } from '../../../collaboration/collaboration.gateway';
+import type {
+  PageEditOp,
+  PageEditOutcome,
+} from '../../../collaboration/page-edit/page-edit.types';
 import {
   INTERNAL_LINK_REGEX,
   extractPageSlugId,
@@ -58,7 +71,9 @@ import { markdownToHtml } from '@docmost/editor-ext';
 import { WatcherService } from '../../watcher/watcher.service';
 import { sql } from 'kysely';
 import { TransclusionService } from '../transclusion/transclusion.service';
+import { LabelRepo } from '@akasha/db/repos/label/label.repo';
 import { ErrorCode, errorBody } from '../../../common/errors/error-codes';
+import { UserRole } from '../../../common/helpers/types/permission';
 import {
   PageAttachmentRehomeService,
   remapAttachmentsInJson,
@@ -81,6 +96,7 @@ export class PageService {
     private readonly watcherService: WatcherService,
     private readonly transclusionService: TransclusionService,
     private readonly attachmentRehome: PageAttachmentRehomeService,
+    private readonly labelRepo: LabelRepo,
   ) {}
 
   async findById(
@@ -104,7 +120,6 @@ export class PageService {
   ): Promise<Page> {
     let parentPageId = undefined;
 
-    // check if parent page exists
     if (createPageDto.parentPageId) {
       const parentPage = await this.pageRepo.findById(
         createPageDto.parentPageId,
@@ -182,7 +197,7 @@ export class PageService {
           workspaceId,
         })
         .catch((err) =>
-          this.logger.warn(`Failed to queue add-page-watchers: ${err.message}`),
+          this.logger.warn({ err }, 'Failed to queue add-page-watchers'),
         );
 
     return page;
@@ -193,44 +208,29 @@ export class PageService {
     parentPageId?: string,
     trx?: KyselyTransaction,
   ) {
-    let pagePosition: string;
+    const lastPosition = await this.findLastPagePosition(
+      spaceId,
+      parentPageId,
+      trx,
+    );
+    return generateJitteredKeyBetween(lastPosition, null);
+  }
 
-    const lastPageQuery = dbOrTx(this.db, trx)
+  private async findLastPagePosition(
+    spaceId: string,
+    parentPageId?: string,
+    trx?: KyselyTransaction,
+  ): Promise<string | null> {
+    const lastPage = await dbOrTx(this.db, trx)
       .selectFrom('pages')
       .select(['position'])
       .where('spaceId', '=', spaceId)
       .where('deletedAt', 'is', null)
+      .where('parentPageId', parentPageId ? '=' : 'is', parentPageId || null)
       .orderBy('position', (ob) => ob.collate('C').desc())
-      .limit(1);
-
-    if (parentPageId) {
-      // check for children of this page
-      const lastPage = await lastPageQuery
-        .where('parentPageId', '=', parentPageId)
-        .executeTakeFirst();
-
-      if (!lastPage) {
-        pagePosition = generateJitteredKeyBetween(null, null);
-      } else {
-        // if there is an existing page, we should get a position below it
-        pagePosition = generateJitteredKeyBetween(lastPage.position, null);
-      }
-    } else {
-      // for root page
-      const lastPage = await lastPageQuery
-        .where('parentPageId', 'is', null)
-        .executeTakeFirst();
-
-      // if no existing page, make this the first
-      if (!lastPage) {
-        pagePosition = generateJitteredKeyBetween(null, null); // we expect "a0"
-      } else {
-        // if there is an existing page, we should get a position below it
-        pagePosition = generateJitteredKeyBetween(lastPage.position, null);
-      }
-    }
-
-    return pagePosition;
+      .limit(1)
+      .executeTakeFirst();
+    return lastPage?.position ?? null;
   }
 
   async update(
@@ -238,6 +238,10 @@ export class PageService {
     updatePageDto: UpdatePageDto,
     user: User,
   ): Promise<Page> {
+    if (page.deletedAt) {
+      throw new NotFoundException('Page not found');
+    }
+
     const fillingWeeklyDraft =
       isWeeklyReportDraft(page.content as any) &&
       updatePageDto.content !== undefined &&
@@ -253,51 +257,74 @@ export class PageService {
         content: normalizeWeeklyReportContent(updatePageDto.content as any),
       };
     }
-    const contributors = new Set<string>(page.contributorIds);
-    contributors.add(user.id);
-    const contributorIds = Array.from(contributors);
 
-    const metadata = {
-      title: updatePageDto.title,
-      icon: updatePageDto.icon,
-      lastUpdatedById: user.id,
-      sourceLastUpdatedByName: null,
-      updatedAt: new Date(),
-      contributorIds: contributorIds,
-    };
-    if (fillingWeeklyDraft) {
-      // The collaboration content commit owns ACL reindexing and compilation;
-      // do not compile the placeholder from this preliminary metadata update.
-      await this.pageRepo.updatePage(metadata, page.id, undefined, {
-        skipKnowledgeCompile: true,
-      });
-    } else {
-      await this.pageRepo.updatePage(metadata, page.id);
-    }
+    const metadata: UpdatablePage = {};
+    if (updatePageDto.title !== undefined && updatePageDto.title !== page.title)
+      metadata.title = updatePageDto.title;
+    if (updatePageDto.icon !== undefined && updatePageDto.icon !== page.icon)
+      metadata.icon = updatePageDto.icon;
+    const hasMetadataChange = Object.keys(metadata).length > 0;
 
-    this.generalQueue
-      .add(QueueJob.ADD_PAGE_WATCHERS, {
-        userIds: [user.id],
-        pageId: page.id,
-        spaceId: page.spaceId,
-        workspaceId: page.workspaceId,
-      })
-      .catch((err) =>
-        this.logger.warn(`Failed to queue add-page-watchers: ${err.message}`),
-      );
-
+    let hasContentChange = false;
+    let prosemirrorJson: any;
     if (
       updatePageDto.content &&
       updatePageDto.operation &&
       updatePageDto.format
     ) {
+      prosemirrorJson = await this.parseProsemirrorContent(
+        updatePageDto.content,
+        updatePageDto.format,
+      );
+      const replaceIsNoOp =
+        updatePageDto.operation === 'replace' &&
+        isSameDocIgnoringIds(page.content, prosemirrorJson);
+      const appendIsNoOp =
+        updatePageDto.operation !== 'replace' &&
+        prosemirrorJson?.content?.length === 0;
+
+      hasContentChange = !replaceIsNoOp && !appendIsNoOp;
+    }
+
+    if (hasMetadataChange) {
+      const contributors = new Set<string>(page.contributorIds);
+      contributors.add(user.id);
+
+      const updatePageData = {
+        ...metadata,
+        lastUpdatedById: user.id,
+        sourceLastUpdatedByName: null,
+        contributorIds: Array.from(contributors),
+      };
+      if (fillingWeeklyDraft) {
+        await this.pageRepo.updatePage(updatePageData, page.id, undefined, {
+          skipKnowledgeCompile: true,
+        });
+      } else {
+        await this.pageRepo.updatePage(updatePageData, page.id);
+      }
+    }
+
+    if (hasContentChange) {
       await this.updatePageContent(
         page.id,
-        updatePageDto.content,
+        prosemirrorJson,
         updatePageDto.operation,
-        updatePageDto.format,
         user,
       );
+    }
+
+    if (hasMetadataChange || hasContentChange) {
+      this.generalQueue
+        .add(QueueJob.ADD_PAGE_WATCHERS, {
+          userIds: [user.id],
+          pageId: page.id,
+          spaceId: page.spaceId,
+          workspaceId: page.workspaceId,
+        })
+        .catch((err) =>
+          this.logger.warn({ err }, 'Failed to queue add-page-watchers'),
+        );
     }
 
     return await this.pageRepo.findById(page.id, {
@@ -309,20 +336,29 @@ export class PageService {
     });
   }
 
-  async updatePageContent(
+  private async updatePageContent(
     pageId: string,
-    content: string | object,
+    prosemirrorJson: any,
     operation: ContentOperation,
-    format: ContentFormat,
     user: User,
   ): Promise<void> {
-    const prosemirrorJson = await this.parseProsemirrorContent(content, format);
-
     const documentName = `page.${pageId}`;
     await this.collaborationGateway.handleYjsEvent(
       'updatePageContent',
       documentName,
       { operation, prosemirrorJson, user },
+    );
+  }
+
+  async editPageContent(
+    pageId: string,
+    ops: PageEditOp[],
+    user: User,
+  ): Promise<PageEditOutcome[]> {
+    return this.collaborationGateway.editPageContent(
+      `page.${pageId}`,
+      ops,
+      user,
     );
   }
 
@@ -344,6 +380,7 @@ export class PageService {
         'parentPageId',
         'spaceId',
         'creatorId',
+        'updatedAt',
         'deletedAt',
       ])
       .select((eb) => this.pageRepo.withHasChildren(eb))
@@ -430,13 +467,10 @@ export class PageService {
   }
 
   async movePageToSpace(rootPage: Page, spaceId: string, userId: string) {
-    let childPageIds: string[] = [];
-
     const allPages = await this.pageRepo.getPageAndDescendants(rootPage.id, {
       includeContent: false,
     });
 
-    // Filter to only accessible pages while maintaining tree integrity
     const accessiblePages = await this.filterAccessibleTreePages(
       allPages,
       rootPage.id,
@@ -445,7 +479,6 @@ export class PageService {
     );
     const accessibleIds = new Set(accessiblePages.map((p) => p.id));
 
-    // Find inaccessible pages whose parent is being moved - these need to be orphaned
     const pagesToOrphan = allPages.filter(
       (p) =>
         !accessibleIds.has(p.id) &&
@@ -453,81 +486,83 @@ export class PageService {
         accessibleIds.has(p.parentPageId),
     );
 
-    await executeTx(this.db, async (trx) => {
-      // Orphan inaccessible child pages (make them root pages in original space)
-      for (const page of pagesToOrphan) {
-        const orphanPosition = await this.nextPagePosition(
+    const pageIdsToMove = accessiblePages.map((p) => p.id);
+    const childPageIds = pageIdsToMove.filter((id) => id !== rootPage.id);
+    const updatedPageIds = await executeTx(this.db, async (trx) => {
+      const updatedIds: string[] = [];
+      if (pagesToOrphan.length > 0) {
+        const lastPosition = await this.findLastPagePosition(
           rootPage.spaceId,
           null,
-        );
-        await this.pageRepo.updatePage(
-          { parentPageId: null, position: orphanPosition },
-          page.id,
           trx,
         );
+        const positions = generateNJitteredKeysBetween(
+          lastPosition,
+          null,
+          pagesToOrphan.length,
+        );
+        const detachedIds = await this.pageRepo.detachPagesToSpaceRoot(
+          {
+            spaceId: rootPage.spaceId,
+            pageIds: pagesToOrphan.map((page) => page.id),
+            positions,
+          },
+          trx,
+        );
+        updatedIds.push(...detachedIds);
       }
 
-      // Update root page
-      const nextPosition = await this.nextPagePosition(spaceId);
-      await this.pageRepo.updatePage(
+      const nextPosition = await this.nextPagePosition(spaceId, null, trx);
+      const rootUpdate = await this.pageRepo.updatePage(
         { spaceId, parentPageId: null, position: nextPosition },
         rootPage.id,
         trx,
+        { skipEvent: true },
       );
+      if (rootUpdate.numUpdatedRows > 0n) updatedIds.push(rootPage.id);
 
-      const pageIdsToMove = accessiblePages.map((p) => p.id);
-
-      childPageIds = pageIdsToMove.filter((id) => id !== rootPage.id);
-
-      if (pageIdsToMove.length > 1) {
-        // Update sub pages (all accessible pages except root)
-        await this.pageRepo.updatePages({ spaceId }, childPageIds, trx);
+      if (childPageIds.length > 0) {
+        updatedIds.push(
+          ...(await this.pageRepo.movePagesToSpace(childPageIds, spaceId, trx)),
+        );
       }
 
       if (pageIdsToMove.length > 0) {
-        // Clear page-level permissions - moved pages inherit destination space permissions
-        // (page_permissions cascade deletes via foreign key)
         await trx
           .deleteFrom('pageAccess')
           .where('pageId', 'in', pageIdsToMove)
           .execute();
 
-        // update spaceId in shares
         await trx
           .updateTable('shares')
           .set({ spaceId: spaceId })
           .where('pageId', 'in', pageIdsToMove)
           .execute();
 
-        // Update comments
         await trx
           .updateTable('comments')
           .set({ spaceId: spaceId })
           .where('pageId', 'in', pageIdsToMove)
           .execute();
 
-        // Update page verifications
         await trx
           .updateTable('pageVerifications')
           .set({ spaceId: spaceId })
           .where('pageId', 'in', pageIdsToMove)
           .execute();
 
-        // Update notifications — access follows the page after a move
         await trx
           .updateTable('notifications')
           .set({ spaceId: spaceId })
           .where('pageId', 'in', pageIdsToMove)
           .execute();
 
-        // Update attachments
         await this.attachmentRepo.updateAttachmentsByPageId(
           { spaceId },
           pageIdsToMove,
           trx,
         );
 
-        // Update watchers and remove those without access to new space
         await this.watcherService.movePageWatchersToSpace(
           pageIdsToMove,
           spaceId,
@@ -536,8 +571,16 @@ export class PageService {
           },
         );
       }
+      return updatedIds;
     });
 
+    if (updatedPageIds.length > 0) {
+      this.eventEmitter.emit(EventName.PAGE_UPDATED, {
+        pageIds: updatedPageIds,
+        workspaceId: rootPage.workspaceId,
+        skipKnowledgeCompile: false,
+      });
+    }
     return { childPageIds };
   }
 
@@ -553,10 +596,8 @@ export class PageService {
     let nextPosition: string;
 
     if (isDuplicateInSameSpace) {
-      // For duplicate in same space, position right after the original page
       nextPosition = generateJitteredKeyBetween(rootPage.position, null);
     } else {
-      // For copy to different space, position at the end
       nextPosition = await this.nextPagePosition(spaceId);
     }
 
@@ -564,7 +605,6 @@ export class PageService {
       includeContent: true,
     });
 
-    // Filter to only accessible pages while maintaining tree integrity
     const pages = await this.filterAccessibleTreePages(
       allPages,
       rootPage.id,
@@ -635,7 +675,6 @@ export class PageService {
           });
         }
 
-        // Update internal page links in mention nodes
         prosemirrorDoc.descendants((node: PMNode) => {
           if (
             node.type.name === 'mention' &&
@@ -643,7 +682,6 @@ export class PageService {
           ) {
             const referencedPageId = node.attrs.entityId;
 
-            // Check if the referenced page is within the pages being copied
             if (referencedPageId && pageMap.has(referencedPageId)) {
               const mappedPage = pageMap.get(referencedPageId);
               //@ts-ignore
@@ -653,8 +691,6 @@ export class PageService {
             }
           }
 
-          // Remap transclusion-reference source pages to their copies when
-          // the source page is also being duplicated in the same operation.
           if (node.type.name === 'transclusionReference') {
             const sourcePageId = node.attrs.sourcePageId;
             if (sourcePageId && pageMap.has(sourcePageId)) {
@@ -664,7 +700,6 @@ export class PageService {
             }
           }
 
-          // Update internal page links in link marks
           for (const mark of node.marks) {
             if (
               mark.type.name === 'link' &&
@@ -689,7 +724,6 @@ export class PageService {
 
         const prosemirrorJson = prosemirrorDoc.toJSON();
 
-        // Add "Copy of " prefix to the root page title only for duplicates in same space
         let title = page.title;
         if (isDuplicateInSameSpace && page.id === rootPage.id) {
           const originalTitle = getPageTitle(page.title);
@@ -721,11 +755,14 @@ export class PageService {
       }),
     );
 
-    await this.db.insertInto('pages').values(insertablePages).execute();
+    await executeTx(this.db, async (trx) => {
+      await trx.insertInto('pages').values(insertablePages).execute();
+      await this.labelRepo.copyLabelsToPages(
+        new Map([...pageMap].map(([oldId, entry]) => [oldId, entry.newPageId])),
+        trx,
+      );
+    });
 
-    // Extract transclusions from every duplicated page and persist them in
-    // one statement. Duplication bypasses Yjs onStoreDocument; brand-new
-    // pages never have prior rows so we can skip the diff and just bulk-insert.
     try {
       await this.transclusionService.insertTransclusionsForPages(
         insertablePages.map((p) => ({
@@ -762,7 +799,6 @@ export class PageService {
       workspaceId: authUser.workspaceId,
     });
 
-    //TODO: best to handle this in a queue
     const attachmentsIds = Array.from(attachmentMap.keys());
     if (attachmentsIds.length > 0) {
       const attachments = await this.db
@@ -776,7 +812,6 @@ export class PageService {
         try {
           const pageAttachment = attachmentMap.get(attachment.id);
 
-          // make sure the copied attachment belongs to the page it was copied from
           if (attachment.pageId !== pageAttachment.oldPageId) {
             continue;
           }
@@ -811,8 +846,8 @@ export class PageService {
               .execute();
           } catch (err) {
             this.logger.error(
-              `Duplicate page: failed to copy attachment ${attachment.id}`,
-              err,
+              { attachmentId: attachment.id, err },
+              'Duplicate page: failed to copy attachment',
             );
             // Continue with other attachments even if one fails
           }
@@ -838,7 +873,6 @@ export class PageService {
   }
 
   async movePage(dto: MovePageDto, movedPage: Page) {
-    // validate position value by attempting to generate a key
     try {
       generateJitteredKeyBetween(dto.position, null);
     } catch (err) {
@@ -849,7 +883,6 @@ export class PageService {
     if (movedPage.parentPageId === dto.parentPageId) {
       parentPageId = undefined;
     } else {
-      // changing the page's parent
       if (dto.parentPageId) {
         const parentPage = await this.pageRepo.findById(dto.parentPageId);
         if (
@@ -957,8 +990,13 @@ export class PageService {
   async getRecentPages(
     userId: string,
     pagination: PaginationOptions,
+    allowedSpaceIds?: string[],
   ): Promise<CursorPaginationResult<Page>> {
-    const result = await this.pageRepo.getRecentPages(userId, pagination);
+    const result = await this.pageRepo.getRecentPages(
+      userId,
+      pagination,
+      allowedSpaceIds,
+    );
 
     if (result.items.length > 0) {
       const pageIds = result.items.map((p) => p.id);
@@ -1003,42 +1041,55 @@ export class PageService {
 
   async getDeletedSpacePages(
     spaceId: string,
-    userId: string,
+    user: User,
     pagination: PaginationOptions,
-  ): Promise<CursorPaginationResult<Page>> {
+  ): Promise<CursorPaginationResult<Page & { canRestore: boolean }>> {
     const result = await this.pageRepo.getDeletedPagesInSpace(
       spaceId,
+      user.workspaceId,
       pagination,
     );
 
-    if (result.items.length > 0) {
-      const pageIds = result.items.map((p) => p.id);
-      const accessibleIds =
-        await this.pagePermissionRepo.filterAccessiblePageIds({
-          pageIds,
-          userId,
-          spaceId,
-        });
-      const accessibleSet = new Set(accessibleIds);
-      result.items = result.items.filter((p) => accessibleSet.has(p.id));
+    if (user.role === UserRole.OWNER) {
+      return {
+        ...result,
+        items: result.items.map((page) => ({ ...page, canRestore: true })),
+      };
     }
 
-    return result;
+    const accessiblePages =
+      await this.pagePermissionRepo.filterAccessiblePageIdsWithPermissions(
+        result.items.map((page) => page.id),
+        user.id,
+      );
+    const editPermissions = new Map(
+      accessiblePages.map(({ id, canEdit }) => [id, canEdit]),
+    );
+    return {
+      ...result,
+      items: result.items
+        .filter((page) => editPermissions.has(page.id))
+        .map((page) => ({
+          ...page,
+          canRestore: editPermissions.get(page.id) === true,
+        })),
+    };
   }
 
   async forceDelete(pageId: string, workspaceId: string): Promise<void> {
-    // Get all descendant IDs (including the page itself) using recursive CTE
     const descendants = await this.db
       .withRecursive('page_descendants', (db) =>
         db
           .selectFrom('pages')
           .select(['id'])
           .where('id', '=', pageId)
+          .where('workspaceId', '=', workspaceId)
           .unionAll((exp) =>
             exp
               .selectFrom('pages as p')
               .select(['p.id'])
-              .innerJoin('page_descendants as pd', 'pd.id', 'p.parentPageId'),
+              .innerJoin('page_descendants as pd', 'pd.id', 'p.parentPageId')
+              .where('p.workspaceId', '=', workspaceId),
           ),
       )
       .selectFrom('page_descendants')
@@ -1047,7 +1098,6 @@ export class PageService {
 
     const pageIds = descendants.map((d) => d.id);
 
-    // Queue attachment deletion for all pages with unique job IDs to prevent duplicates
     for (const id of pageIds) {
       await this.attachmentQueue.add(
         QueueJob.DELETE_PAGE_ATTACHMENTS,
@@ -1066,7 +1116,11 @@ export class PageService {
     }
 
     if (pageIds.length > 0) {
-      await this.db.deleteFrom('pages').where('id', 'in', pageIds).execute();
+      await this.db
+        .deleteFrom('pages')
+        .where('workspaceId', '=', workspaceId)
+        .where('id', 'in', pageIds)
+        .execute();
       this.eventEmitter.emit(EventName.PAGE_DELETED, {
         pageIds: pageIds,
         workspaceId,
@@ -1116,13 +1170,6 @@ export class PageService {
     return prosemirrorJson;
   }
 
-  /**
-   * Filters a list of pages to only those accessible to the user while maintaining tree integrity.
-   * A page is included only if:
-   * 1. The user has access to it
-   * 2. Its parent is also included (or it's the root page)
-   * This ensures that if a middle page is inaccessible, its entire subtree is excluded.
-   */
   private async filterAccessibleTreePages<
     T extends { id: string; parentPageId: string | null },
   >(
@@ -1143,11 +1190,8 @@ export class PageService {
     );
     const accessibleSet = new Set(accessibleIds);
 
-    // Prune: include a page only if it's accessible AND its parent chain to root is included
     const includedIds = new Set<string>();
 
-    // Process pages in a way that ensures parents are processed before children
-    // We do this by iterating until no more pages can be added
     let changed = true;
     while (changed) {
       changed = false;
@@ -1155,14 +1199,12 @@ export class PageService {
         if (includedIds.has(page.id)) continue;
         if (!accessibleSet.has(page.id)) continue;
 
-        // Root page: include if accessible
         if (page.id === rootPageId) {
           includedIds.add(page.id);
           changed = true;
           continue;
         }
 
-        // Non-root: include if parent is already included
         if (page.parentPageId && includedIds.has(page.parentPageId)) {
           includedIds.add(page.id);
           changed = true;

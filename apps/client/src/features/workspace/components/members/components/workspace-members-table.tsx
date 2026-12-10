@@ -25,6 +25,8 @@ import NoTableResults from "@/components/common/no-table-results.tsx";
 import { usePaginateAndSearch } from "@/hooks/use-paginate-and-search.tsx";
 import MemberActionMenu from "@/features/workspace/components/members/components/members-action-menu.tsx";
 import WorkspaceMemberDetailsModal from "@/features/workspace/components/members/components/workspace-member-details-modal.tsx";
+import { useAtomValue } from "jotai";
+import { currentUserAtom } from "@/features/user/atoms/current-user-atom.ts";
 
 export default function WorkspaceMembersTable() {
   const { t } = useTranslation();
@@ -36,6 +38,7 @@ export default function WorkspaceMembersTable() {
   });
   const changeMemberRoleMutation = useChangeMemberRoleMutation();
   const { isAdmin, isOwner } = useUserRole();
+  const currentUserId = useAtomValue(currentUserAtom)?.user?.id;
   const [selectedUserId, setSelectedUserId] = React.useState<string | null>(null);
   const [detailsOpened, setDetailsOpened] = React.useState(false);
 
@@ -116,7 +119,7 @@ export default function WorkspaceMembersTable() {
                     )}
                   </Table.Td>
                   <Table.Td>
-                    {isAdmin ? (
+                    {isAdmin && (isOwner || user.role !== UserRole.OWNER) ? (
                       <RoleSelectMenu
                         roles={assignableUserRoles}
                         roleName={getUserRoleLabel(user.role)}
@@ -129,12 +132,14 @@ export default function WorkspaceMembersTable() {
                     )}
                   </Table.Td>
                   <Table.Td>
-                    {isAdmin && (
-                      <MemberActionMenu
-                        userId={user.id}
-                        deactivatedAt={user.deactivatedAt}
-                      />
-                    )}
+                    {isAdmin &&
+                      (isOwner || user.role !== UserRole.OWNER) &&
+                      user.id !== currentUserId && (
+                        <MemberActionMenu
+                          userId={user.id}
+                          deactivatedAt={user.deactivatedAt}
+                        />
+                      )}
                   </Table.Td>
                 </Table.Tr>
               ))

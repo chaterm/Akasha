@@ -9,7 +9,7 @@ import {
 } from '@akasha/db/types/entity.types';
 import { PaginationOptions } from '@akasha/db/pagination/pagination-options';
 import { executeWithCursorPagination } from '@akasha/db/pagination/cursor-pagination';
-import { ExpressionBuilder } from 'kysely';
+import { ExpressionBuilder, sql } from 'kysely';
 import { DB } from '@akasha/db/types/db';
 import { jsonObjectFrom } from 'kysely/helpers/postgres';
 
@@ -17,7 +17,6 @@ import { jsonObjectFrom } from 'kysely/helpers/postgres';
 export class CommentRepo {
   constructor(@InjectKysely() private readonly db: KyselyDB) {}
 
-  // todo, add workspaceId
   async findById(
     commentId: string,
     opts?: { includeCreator: boolean; includeResolvedBy: boolean },
@@ -74,12 +73,17 @@ export class CommentRepo {
   }
 
   withCreator(eb: ExpressionBuilder<DB, 'comments'>) {
-    return jsonObjectFrom(
+    const user = jsonObjectFrom(
       eb
         .selectFrom('users')
         .select(['users.id', 'users.name', 'users.avatarUrl'])
         .whereRef('users.id', '=', 'comments.creatorId'),
-    ).as('creator');
+    );
+    const historicalName = sql<string>`${eb.ref('comments.content')} #>> '{attrs,confluenceAuthor}'`;
+    return sql`coalesce(${user}, case
+      when ${eb.ref('comments.creatorId')} is null and ${historicalName} is not null
+      then json_build_object('id', null, 'name', ${historicalName}, 'avatarUrl', null)
+    end)`.as('creator');
   }
 
   withResolvedBy(eb: ExpressionBuilder<DB, 'comments'>) {
@@ -105,7 +109,10 @@ export class CommentRepo {
     return Number(result?.count) > 0;
   }
 
-  async hasChildrenFromOtherUsers(commentId: string, userId: string): Promise<boolean> {
+  async hasChildrenFromOtherUsers(
+    commentId: string,
+    userId: string,
+  ): Promise<boolean> {
     const result = await this.db
       .selectFrom('comments')
       .select((eb) => eb.fn.count('id').as('count'))

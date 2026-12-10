@@ -9,13 +9,12 @@ export const ANALYTICS_EVENT = {
   AGENT_OP: 'agent_op',
 } as const;
 
-// Days are bucketed in this timezone so charts line up with the team's day.
 export const ANALYTICS_TIMEZONE = 'Asia/Shanghai';
 
 export interface AnalyticsRange {
   workspaceId: string;
-  from: Date; // inclusive, start of first local day
-  to: Date; // exclusive, start of the day after the last local day
+  from: Date;
+  to: Date;
   spaceId?: string;
 }
 
@@ -25,7 +24,6 @@ export interface DailyRow {
   uv: number;
   newPages: number;
   pageEdits: number;
-  // Distinct active users in the 7 / 30 local days ending on `date`.
   wau: number;
   mau: number;
   newUsers?: number;
@@ -36,6 +34,29 @@ export interface DailyRow {
 }
 
 const toInt = (value: unknown): number => Number(value ?? 0);
+
+function spaceCreations({ workspaceId, from, to }: AnalyticsRange) {
+  return sql`
+    SELECT s.id, s.created_at
+    FROM spaces s
+    WHERE s.workspace_id = ${workspaceId}
+      AND s.is_default_personal = false
+      AND s.created_at >= ${from} AND s.created_at < ${to}
+    UNION
+    SELECT e.space_id, (e.metadata->>'spaceCreatedAt')::timestamptz
+    FROM analytics_events e
+    WHERE e.workspace_id = ${workspaceId} AND e.event = 'space_deleted'
+      AND e.created_at >= ${from}
+      AND e.space_id IS NOT NULL
+      AND e.metadata->'isPersonalSpace' IN ('true'::jsonb, 'false'::jsonb)
+      AND coalesce((e.metadata->>'isDefaultPersonal')::boolean, true) = false
+      AND (e.metadata->>'spaceCreatedAt')::timestamptz >= ${from}
+      AND (e.metadata->>'spaceCreatedAt')::timestamptz < ${to}
+      AND NOT EXISTS (
+        SELECT 1 FROM spaces s WHERE s.id = e.space_id
+      )
+  `;
+}
 
 @Injectable()
 export class AnalyticsEventRepo {
@@ -67,6 +88,8 @@ export class AnalyticsEventRepo {
     spaceId: string;
     spaceCreatedAt: Date;
     name: string | null;
+    isPersonalSpace: boolean;
+    isDefaultPersonal: boolean;
   }): Promise<void> {
     await this.db
       .insertInto('analyticsEvents')
@@ -78,23 +101,19 @@ export class AnalyticsEventRepo {
         metadata: {
           spaceCreatedAt: input.spaceCreatedAt.toISOString(),
           name: input.name,
+          isPersonalSpace: input.isPersonalSpace,
+          isDefaultPersonal: input.isDefaultPersonal,
         },
       })
       .execute();
   }
 
-  /**
-   * One call made with an agent API key. `op` is the endpoint capability
-   * (e.g. 'page.read') or 'mcp:<tool>' for MCP tool calls.
-   */
   async insertAgentOp(input: {
     workspaceId: string;
     agentUserId: string;
     op: string;
     channel: 'api' | 'mcp';
-    /** Null for SSO-token MCP calls. */
     apiKeyId: string | null;
-    /** Credential behind the call; absent on rows written before it existed. */
     keyType?: 'agent' | 'personal' | 'sso';
     delegatedUserId?: string | null;
     outcome: 'ok' | 'error' | 'called';
@@ -117,7 +136,6 @@ export class AnalyticsEventRepo {
       .execute();
   }
 
-  /** Expires high-volume events; space_deleted is kept for history. */
   async deleteExpiredEventsBefore(cutoff: Date): Promise<number> {
     const result = await this.db
       .deleteFrom('analyticsEvents')
@@ -140,10 +158,6 @@ export class AnalyticsEventRepo {
     return row?.first ? new Date(row.first as any) : null;
   }
 
-  /**
-   * Headline numbers for the range. Workspace-only metrics are omitted when
-   * scoped to a space because they have no reliable space attribution.
-   */
   async summarize(range: AnalyticsRange) {
     const { workspaceId, from, to, spaceId } = range;
     const spaceFilter = spaceId ? sql`AND space_id = ${spaceId}` : sql``;
@@ -190,10 +204,9 @@ export class AnalyticsEventRepo {
             AND deleted_at IS NULL
             AND created_at >= ${from} AND created_at < ${to}) AS new_users,
         (SELECT count(*) FROM spaces
-          WHERE workspace_id = ${workspaceId} AND personal_owner_id IS NULL) AS total_spaces,
-        (SELECT count(*) FROM spaces
-          WHERE workspace_id = ${workspaceId} AND personal_owner_id IS NULL
-            AND created_at >= ${from} AND created_at < ${to}) AS new_spaces,
+          WHERE workspace_id = ${workspaceId} AND is_default_personal = false
+            AND deleted_at IS NULL) AS total_spaces,
+        (SELECT count(*) FROM (${spaceCreations(range)}) AS created_spaces) AS new_spaces,
         (SELECT count(*) FROM ai_chat_messages
           WHERE workspace_id = ${workspaceId} AND role = 'user' AND deleted_at IS NULL
             AND created_at >= ${from} AND created_at < ${to}) AS ai_questions,
@@ -214,12 +227,6 @@ export class AnalyticsEventRepo {
     };
   }
 
-  /**
-   * One row per local day in [from, to), zero-filled. Stock counts (users,
-   * public spaces) are reconstructed per day; deleted spaces are added back
-   * from space_deleted events so the curve does not drop retroactively.
-   * Personal spaces cannot be deleted, so every space_deleted is public.
-   */
   async dailySeries(range: AnalyticsRange): Promise<DailyRow[]> {
     const { workspaceId, from, to, spaceId } = range;
     const tz = ANALYTICS_TIMEZONE;
@@ -318,9 +325,8 @@ export class AnalyticsEventRepo {
         GROUP BY 1
       ),
       ns AS (
-        SELECT ${day('created_at')} AS day, count(*) AS n FROM spaces
-        WHERE workspace_id = ${workspaceId} AND personal_owner_id IS NULL
-          AND created_at >= ${from} AND created_at < ${to}
+        SELECT ${day('created_at')} AS day, count(*) AS space_count
+        FROM (${spaceCreations(range)}) AS created_spaces
         GROUP BY 1
       ),
       aq AS (
@@ -331,7 +337,7 @@ export class AnalyticsEventRepo {
       )
       SELECT
         coalesce(nu.n, 0) AS new_users,
-        coalesce(ns.n, 0) AS new_spaces,
+        coalesce(ns.space_count, 0) AS new_spaces,
         coalesce(aq.n, 0) AS ai_questions,
         (SELECT count(*) FROM users u
           WHERE u.workspace_id = ${workspaceId} AND u.user_type <> 'agent'
@@ -340,10 +346,17 @@ export class AnalyticsEventRepo {
             AND (u.deactivated_at IS NULL OR u.deactivated_at >= days.day_end)
         ) AS user_count,
         (SELECT count(*) FROM spaces s
-          WHERE s.workspace_id = ${workspaceId} AND s.personal_owner_id IS NULL
-            AND s.created_at < days.day_end)
+          WHERE s.workspace_id = ${workspaceId} AND s.is_default_personal = false
+            AND s.created_at < days.day_end
+            AND (s.deleted_at IS NULL OR s.deleted_at >= days.day_end))
         + (SELECT count(*) FROM analytics_events e
           WHERE e.workspace_id = ${workspaceId} AND e.event = 'space_deleted'
+            AND e.metadata->'isPersonalSpace' IN ('true'::jsonb, 'false'::jsonb)
+            AND coalesce((e.metadata->>'isDefaultPersonal')::boolean, true) = false
+            AND NOT EXISTS (
+              SELECT 1 FROM spaces s
+              WHERE s.id = e.space_id AND s.workspace_id = e.workspace_id
+            )
             AND (e.metadata->>'spaceCreatedAt')::timestamptz < days.day_end
             AND e.created_at >= days.day_end
         ) AS space_count
@@ -374,6 +387,8 @@ export class AnalyticsEventRepo {
              count(*) AS pv, count(DISTINCT e.user_id) AS uv
       FROM analytics_events e
       JOIN spaces s ON s.id = e.space_id
+        AND s.workspace_id = e.workspace_id
+        AND s.deleted_at IS NULL
       WHERE e.workspace_id = ${workspaceId} AND e.event = 'page_view'
         AND e.created_at >= ${from} AND e.created_at < ${to}
       GROUP BY s.id
@@ -398,8 +413,12 @@ export class AnalyticsEventRepo {
              s.id AS space_id, s.name AS space_name, s.slug AS space_slug,
              count(*) AS pv, count(DISTINCT e.user_id) AS uv
       FROM analytics_events e
-      JOIN pages p ON p.id = e.page_id AND p.deleted_at IS NULL
+      JOIN pages p ON p.id = e.page_id
+        AND p.workspace_id = e.workspace_id
+        AND p.deleted_at IS NULL
       JOIN spaces s ON s.id = p.space_id
+        AND s.workspace_id = p.workspace_id
+        AND s.deleted_at IS NULL
       WHERE e.workspace_id = ${workspaceId} AND e.event = 'page_view'
         AND e.created_at >= ${from} AND e.created_at < ${to} ${spaceFilter}
       GROUP BY p.id, s.id
@@ -419,7 +438,6 @@ export class AnalyticsEventRepo {
     }));
   }
 
-  /** Most active users by page views, with page edits alongside. */
   async topUsers(range: AnalyticsRange, limit = 10) {
     const { workspaceId, from, to, spaceId } = range;
     const viewSpace = spaceId ? sql`AND space_id = ${spaceId}` : sql``;
@@ -456,10 +474,6 @@ export class AnalyticsEventRepo {
     }));
   }
 
-  /**
-   * Agent (API key) usage. Agent counts come from users; operation counts
-   * come from agent_op events and so start when tracking was deployed.
-   */
   async agentSummary(range: AnalyticsRange) {
     const { workspaceId, from, to } = range;
     const tz = ANALYTICS_TIMEZONE;
@@ -521,7 +535,6 @@ export class AnalyticsEventRepo {
       GROUP BY route ORDER BY n DESC
     `.execute(this.db);
 
-    // Every live agent is listed, so idle agents show up with zero ops.
     const topAgents = await sql<Record<string, unknown>>`
       WITH o AS (
         SELECT user_id, count(*) AS ops, max(created_at) AS last_op_at
