@@ -6,8 +6,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { IndexeddbPersistence } from "y-indexeddb";
-import * as Y from "yjs";
+import type { IndexeddbPersistence } from "y-indexeddb";
 import {
   HocuspocusProvider,
   onStatusParameters,
@@ -29,6 +28,12 @@ import {
 } from "@/features/editor/extensions/extensions";
 import { useAtom, useSetAtom } from "jotai";
 import useCollaborationUrl from "@/features/editor/hooks/use-collaboration-url";
+import {
+  createPageCollaborationDocument,
+  getPageCollaborationSettings,
+  ReadOnlyPageDocument,
+  ReadOnlyPageProvider,
+} from "./page-collaboration";
 import { currentUserAtom } from "@/features/user/atoms/current-user-atom";
 import {
   lightboxRequestAtom,
@@ -167,7 +172,11 @@ export default function PageEditor({
 }: PageEditorProps) {
   const { t } = useTranslation();
   const { pageEditMode } = usePageEditMode();
-  const collaborationURL = useCollaborationUrl();
+  const { url: collaborationURL, writable } = getPageCollaborationSettings(
+    useCollaborationUrl(),
+    pageEditMode,
+    editable,
+  );
   const isComponentMounted = useRef(false);
   const editorRef = useRef<Editor | null>(null);
 
@@ -203,7 +212,7 @@ export default function PageEditor({
   );
   const { handleScrollTo } = useEditorScroll({ canScroll });
   const providersRef = useRef<{
-    local: IndexeddbPersistence;
+    local: IndexeddbPersistence | null;
     remote: HocuspocusProvider;
     socket: HocuspocusProviderWebsocket;
   } | null>(null);
@@ -212,8 +221,10 @@ export default function PageEditor({
   useEffect(() => {
     if (!providersRef.current) {
       const documentName = `page.${pageId}`;
-      const ydoc = new Y.Doc();
-      const local = new IndexeddbPersistence(documentName, ydoc);
+      const { document: ydoc, local } = createPageCollaborationDocument(
+        documentName,
+        writable,
+      );
       const socket = new HocuspocusProviderWebsocket({
         url: collaborationURL,
       });
@@ -250,9 +261,13 @@ export default function PageEditor({
         const isTokenExpired = now >= payload.exp;
         if (isTokenExpired) {
           refetchCollabToken().then((result) => {
-            if (result.data?.token) {
+            if (
+              result.data?.token &&
+              providersRef.current?.remote === remote
+            ) {
               socket.disconnect();
               setTimeout(() => {
+                if (providersRef.current?.remote !== remote) return;
                 remote.configuration.token = result.data.token;
                 socket.connect();
               }, 100);
@@ -260,7 +275,8 @@ export default function PageEditor({
           });
         }
       };
-      const remote = new HocuspocusProvider({
+      const Provider = writable ? HocuspocusProvider : ReadOnlyPageProvider;
+      const remote = new Provider({
         websocketProvider: socket,
         name: documentName,
         document: ydoc,
@@ -271,7 +287,7 @@ export default function PageEditor({
         onStateless: onStatelessHandler,
       });
 
-      local.on("synced", onLocalSyncedHandler);
+      local?.on("synced", onLocalSyncedHandler);
       providersRef.current = { socket, local, remote };
       setCollabProvider(remote);
       setProvidersReady(true);
@@ -284,10 +300,10 @@ export default function PageEditor({
       setCollabProvider(null);
       providersRef.current?.socket.destroy();
       providersRef.current?.remote.destroy();
-      providersRef.current?.local.destroy();
+      providersRef.current?.local?.destroy();
       providersRef.current = null;
     };
-  }, [pageId, collaborationURL, setEditor, setCollabProvider]);
+  }, [pageId, collaborationURL, writable, setEditor, setCollabProvider]);
 
   useEffect(() => {
     if (!providersReady || !providersRef.current) return;
@@ -313,22 +329,23 @@ export default function PageEditor({
   providersRef.current?.remote.attach();
 
   const extensions = useMemo(() => {
+    const base = writable
+      ? mainExtensions
+      : [...mainExtensions, ReadOnlyPageDocument];
     if (!providersReady || !providersRef.current || !currentUser?.user) {
-      return mainExtensions;
+      return base;
     }
 
-    const remoteProvider = providersRef.current.remote;
-
     return [
-      ...mainExtensions,
-      ...collabExtensions(remoteProvider, currentUser?.user),
+      ...base,
+      ...collabExtensions(providersRef.current.remote, currentUser.user),
     ];
-  }, [providersReady, currentUser?.user]);
+  }, [providersReady, currentUser?.user, writable]);
 
   const editor = useEditor(
     {
       extensions,
-      editable: editable && pageEditMode === PageEditMode.Edit,
+      editable: writable,
       immediatelyRender: true,
       shouldRerenderOnTransaction: false,
       editorProps: {
@@ -476,7 +493,7 @@ export default function PageEditor({
     setLightboxRequest(null);
   }, [pageId]);
 
-  const isSynced = isLocalSynced && isRemoteSynced;
+  const isSynced = (!writable || isLocalSynced) && isRemoteSynced;
 
   useEffect(() => {
     const timeout = setTimeout(() => {
@@ -489,8 +506,8 @@ export default function PageEditor({
   }, [yjsConnectionStatus, isSynced]);
   useEffect(() => {
     if (!editor) return;
-    editor.setEditable(editable && pageEditMode === PageEditMode.Edit);
-  }, [pageEditMode, editor, editable]);
+    editor.setEditable(writable);
+  }, [editor, writable]);
 
   const hasConnectedOnceRef = useRef(false);
   const [showStatic, setShowStatic] = useState(true);
@@ -527,7 +544,7 @@ export default function PageEditor({
             {showEmptyPageHint && <EmptyPageHint />}
 
             {editor && (
-              <SearchAndReplaceDialog editor={editor} editable={editable} />
+              <SearchAndReplaceDialog editor={editor} editable={writable} />
             )}
             {editor && <SearchNavigationDialog editor={editor} />}
 
