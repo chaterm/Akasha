@@ -25,3 +25,14 @@
     padding-inline: 0 !important;
   }
 }
+
+.actionsDropdown {
+  display: flex;
+  flex-direction: column;
+}
+
+.actionsScroll {
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
+}

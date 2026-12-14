@@ -60,7 +60,8 @@ export interface ICommentResolvedNotificationJob {
 }
 
 export interface IPageMentionNotificationJob {
-  userMentions: { userId: string; mentionId: string; creatorId: string }[];
+  // Actor IDs are established by authenticated server-side edits, not document metadata.
+  userMentions: { userId: string; mentionId: string; actorId: string }[];
   oldMentionedUserIds: string[];
   pageId: string;
   spaceId: string;

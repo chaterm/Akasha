@@ -69,6 +69,8 @@ export function updateColumns(
     nextDOM = after;
   }
 
+  table.toggleAttribute('data-content-fit-columns', !!node.attrs.contentFitColumns);
+
   const hasUserWidth =
     node.attrs.style &&
     typeof node.attrs.style === 'string' &&

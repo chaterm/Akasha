@@ -1,10 +1,12 @@
 import * as Y from 'yjs';
+import { Connection, Document } from '@hocuspocus/server';
 import { TiptapTransformer } from '@hocuspocus/transformer';
 import { getQueueToken } from '@nestjs/bullmq';
 import { SELF_DECLARED_DEPS_METADATA } from '@nestjs/common/constants';
 import { QueueJob, QueueName } from '../../integrations/queue/constants';
 import { PersistenceExtension } from './persistence.extension';
 import { tiptapExtensions } from '../collaboration.util';
+import { withPageMentionActor } from '../page-mention-attribution';
 
 describe('PersistenceExtension', () => {
   it('publishes page content updates through the knowledge text queue', () => {
@@ -103,6 +105,237 @@ describe('PersistenceExtension', () => {
       QueueJob.PAGE_CONTENT_UPDATED,
       { pageIds: ['page-1'], workspaceId: 'workspace-1' },
     );
+  });
+
+  describe('提及通知归因', () => {
+    const empty = { type: 'doc', content: [] };
+
+    function addMention(document: Y.Doc, mentionId: string, userId: string) {
+      const mention = new Y.XmlElement('mention');
+      mention.setAttribute('id', mentionId);
+      mention.setAttribute('entityType', 'user');
+      mention.setAttribute('entityId', userId);
+      mention.setAttribute('creatorId', 'legacy-metadata');
+      const paragraph = new Y.XmlElement('paragraph');
+      paragraph.insert(0, [mention]);
+      const fragment = document.getXmlFragment('default');
+      fragment.insert(fragment.length, [paragraph]);
+      return mention;
+    }
+
+    function authenticatedUpdate(
+      document: Document,
+      actorId: string,
+      edit: (draft: Y.Doc) => void,
+    ) {
+      const socket = { readyState: 1, send: jest.fn() };
+      const origin = new Connection(
+        socket as any,
+        {} as any,
+        document,
+        actorId,
+        {
+          user: { id: actorId },
+        },
+      );
+      const draft = new Y.Doc();
+      try {
+        Y.applyUpdate(draft, Y.encodeStateAsUpdate(document));
+        edit(draft);
+        const update = Y.encodeStateAsUpdate(
+          draft,
+          Y.encodeStateVector(document),
+        );
+        Y.applyUpdate(document, update, origin);
+      } finally {
+        draft.destroy();
+        document.removeConnection(origin);
+      }
+    }
+
+    it('一次合并保存时分别归因，忽略节点中的作者元数据和保存上下文', async () => {
+      const { extension, knowledgeQueue } = createSubject(empty);
+      const document = new Document('page.page-1');
+      try {
+        await extension.afterLoadDocument({ document } as any);
+        authenticatedUpdate(document, 'editor-a', (draft) =>
+          addMention(draft, 'm-a', 'recipient-a'),
+        );
+        authenticatedUpdate(document, 'editor-b', (draft) =>
+          addMention(draft, 'm-b', 'recipient-b'),
+        );
+        await extension.onStoreDocument({ ...payload(), document } as any);
+
+        const jobs = knowledgeQueue.add.mock.calls.filter(
+          ([job]) => job === QueueJob.PAGE_MENTION_NOTIFICATION,
+        );
+        expect(jobs).toHaveLength(1);
+        expect(jobs[0][1]).toMatchObject({
+          pageId: 'page-1',
+          oldMentionedUserIds: [],
+        });
+        expect(jobs[0][1].userMentions).toEqual(
+          expect.arrayContaining([
+            { actorId: 'editor-a', userId: 'recipient-a', mentionId: 'm-a' },
+            { actorId: 'editor-b', userId: 'recipient-b', mentionId: 'm-b' },
+          ]),
+        );
+        expect(jobs[0][1].userMentions).toHaveLength(2);
+      } finally {
+        document.destroy();
+      }
+    });
+
+    it('服务端直连的授权编辑可以发通知，没有可信归因的内容不发', async () => {
+      const { extension, knowledgeQueue } = createSubject(empty);
+      const data = payload();
+      try {
+        await extension.afterLoadDocument(data as any);
+        addMention(data.document, 'unattributed', 'recipient-a');
+        withPageMentionActor(data.document, 'api-editor', () =>
+          addMention(data.document, 'direct', 'recipient-b'),
+        );
+        await extension.onStoreDocument(data as any);
+        expect(knowledgeQueue.add).toHaveBeenCalledWith(
+          QueueJob.PAGE_MENTION_NOTIFICATION,
+          expect.objectContaining({
+            userMentions: [
+              {
+                actorId: 'api-editor',
+                userId: 'recipient-b',
+                mentionId: 'direct',
+              },
+            ],
+          }),
+        );
+      } finally {
+        data.document.destroy();
+      }
+    });
+
+    it('已加载提及只改显示元数据时不重新归因或补发', async () => {
+      const data = payload();
+      const loaded = addMention(data.document, 'existing', 'recipient');
+      const oldContent = TiptapTransformer.fromYdoc(data.document, 'default');
+      const { extension, knowledgeQueue, pageRepo } = createSubject(oldContent);
+      try {
+        await extension.afterLoadDocument(data as any);
+        withPageMentionActor(data.document, 'editor', () =>
+          loaded.setAttribute('label', 'Updated label'),
+        );
+        await extension.onStoreDocument(data as any);
+        expect(pageRepo.updatePage).toHaveBeenCalled();
+        expect(knowledgeQueue.add).not.toHaveBeenCalledWith(
+          QueueJob.PAGE_MENTION_NOTIFICATION,
+          expect.anything(),
+        );
+      } finally {
+        data.document.destroy();
+      }
+    });
+
+    it('修改锚点和显示元数据不会改变已确认的新提及发起人', async () => {
+      const { extension, knowledgeQueue } = createSubject(empty);
+      const data = payload();
+      try {
+        await extension.afterLoadDocument(data as any);
+        const mention = withPageMentionActor(data.document, 'editor-a', () =>
+          addMention(data.document, 'original-id', 'recipient'),
+        );
+        withPageMentionActor(data.document, 'editor-b', () => {
+          mention.setAttribute('id', 'new-anchor');
+          mention.setAttribute('label', 'Updated label');
+        });
+        await extension.onStoreDocument(data as any);
+        expect(knowledgeQueue.add).toHaveBeenCalledWith(
+          QueueJob.PAGE_MENTION_NOTIFICATION,
+          expect.objectContaining({
+            userMentions: [
+              {
+                actorId: 'editor-a',
+                userId: 'recipient',
+                mentionId: 'new-anchor',
+              },
+            ],
+          }),
+        );
+      } finally {
+        data.document.destroy();
+      }
+    });
+
+    it('改变接收人时只通知当前目标，身份来自改选接收人的更新', async () => {
+      const { extension, knowledgeQueue } = createSubject(empty);
+      const data = payload();
+      try {
+        await extension.afterLoadDocument(data as any);
+        const mention = withPageMentionActor(data.document, 'editor-a', () =>
+          addMention(data.document, 'existing', 'old-recipient'),
+        );
+        withPageMentionActor(data.document, 'editor-b', () =>
+          mention.setAttribute('entityId', 'new-recipient'),
+        );
+        await extension.onStoreDocument(data as any);
+        expect(knowledgeQueue.add).toHaveBeenCalledWith(
+          QueueJob.PAGE_MENTION_NOTIFICATION,
+          expect.objectContaining({
+            userMentions: [
+              {
+                actorId: 'editor-b',
+                userId: 'new-recipient',
+                mentionId: 'existing',
+              },
+            ],
+          }),
+        );
+      } finally {
+        data.document.destroy();
+      }
+    });
+
+    it('有待合并缓冲更新时不将新提及归给本次连接', async () => {
+      const { extension, knowledgeQueue, pageRepo } = createSubject(empty);
+      const data = payload();
+      try {
+        await extension.afterLoadDocument(data as any);
+        // Model a document with unresolved earlier updates before this edit.
+        data.document.store.pendingStructs = {
+          missing: new Map(),
+          update: new Uint8Array(),
+        };
+        withPageMentionActor(data.document, 'editor', () =>
+          addMention(data.document, 'm', 'recipient'),
+        );
+        data.document.store.pendingStructs = null;
+        await extension.onStoreDocument(data as any);
+        expect(pageRepo.updatePage).toHaveBeenCalled();
+        expect(knowledgeQueue.add).not.toHaveBeenCalledWith(
+          QueueJob.PAGE_MENTION_NOTIFICATION,
+          expect.anything(),
+        );
+      } finally {
+        data.document.destroy();
+      }
+    });
+
+    it('合并时重复的提及 ID 不生成归因含糊的通知', async () => {
+      const { extension, knowledgeQueue } = createSubject(empty);
+      const data = payload();
+      try {
+        await extension.afterLoadDocument(data as any);
+        withPageMentionActor(data.document, 'editor', () => {
+          addMention(data.document, 'same-id', 'recipient-a');
+          addMention(data.document, 'same-id', 'recipient-b');
+        });
+        await extension.onStoreDocument(data as any);
+        expect(knowledgeQueue.add).not.toHaveBeenCalledWith(
+          QueueJob.PAGE_MENTION_NOTIFICATION,
+          expect.anything(),
+        );
+      } finally {
+        data.document.destroy();
+      }
+    });
   });
 
   it('只自动补齐缺失 ID 时不改变页面负责人', async () => {
