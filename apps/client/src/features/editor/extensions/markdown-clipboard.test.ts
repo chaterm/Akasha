@@ -1,22 +1,19 @@
-import { Callout } from "@docmost/editor-ext";
+import { Callout, CustomTable, TableView } from "@docmost/editor-ext";
 import { Editor, type JSONContent } from "@tiptap/core";
-import {
-  Table,
-  TableCell,
-  TableHeader,
-  TableRow,
-} from "@tiptap/extension-table";
+import { TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import { StarterKit } from "@tiptap/starter-kit";
 import { afterEach, describe, expect, it } from "vitest";
 import { MarkdownClipboard } from "./markdown-clipboard";
+import { fitExistingTableColumns } from "../components/table/lib/fit-table-columns";
 
 let editor: Editor;
 
 function createEditor(content: JSONContent[], cursor: number) {
+  editor?.destroy();
   editor = new Editor({
     extensions: [
       StarterKit,
-      Table,
+      CustomTable.configure({ resizable: true, View: TableView }),
       TableRow,
       TableHeader,
       TableCell,
@@ -136,5 +133,194 @@ describe("pasting plain text", () => {
       ["callout", "a"],
       ["paragraph", "cd"],
     ]);
+  });
+});
+
+const longText = "交付说明需包含验收结果、影响范围及回滚步骤".repeat(6);
+
+function tableWidths() {
+  const table = editor.state.doc.firstChild!;
+  return table.firstChild!.content.content.map((cell) => cell.attrs.colwidth);
+}
+
+const contentTable = [
+  "| 状态 | 说明 |",
+  "| --- | --- |",
+  `| 通过 | ${longText} |`,
+].join("\n");
+
+describe("fitting Markdown table columns", () => {
+  it("uses 320px as a fallback when the editor width is unknown", () => {
+    createEditor([{ type: "paragraph" }], 1);
+    pastePlainText(contentTable);
+
+    const table = editor.state.doc.firstChild!;
+    expect(table.attrs.contentFitColumns).toBe(true);
+    expect(tableWidths()).toEqual([[88], [320]]);
+    expect(table.lastChild?.lastChild?.attrs.colwidth).toEqual([320]);
+    const domTable = editor.view.dom.querySelector("table")!;
+    expect(domTable.hasAttribute("data-content-fit-columns")).toBe(true);
+    expect(domTable.style.width).toBe("408px");
+    expect(editor.getHTML()).toContain("data-content-fit-columns");
+  });
+
+  it("gives a long explanation the spare width, but only as much as it needs", () => {
+    createEditor([{ type: "paragraph" }], 1);
+    Object.defineProperty(editor.view.dom, "clientWidth", { value: 721 });
+    pastePlainText(contentTable);
+    expect(tableWidths()).toEqual([[88], [632]]);
+    expect(editor.view.dom.querySelector("table")?.style.width).toBe("720px");
+
+    createEditor([{ type: "paragraph" }], 1);
+    Object.defineProperty(editor.view.dom, "clientWidth", { value: 721 });
+    pastePlainText(
+      [
+        "| 状态 | 说明 |",
+        "| --- | --- |",
+        `| 完成 | ${"长".repeat(24)} |`,
+      ].join("\n"),
+    );
+    expect(tableWidths()).toEqual([[88], [400]]);
+  });
+
+  it("uses the same layout when the user refits an existing table", () => {
+    createEditor([{ type: "paragraph" }], 1);
+    pastePlainText(contentTable);
+    expect(tableWidths()).toEqual([[88], [320]]);
+
+    Object.defineProperty(editor.view.nodeDOM(0)!, "clientWidth", {
+      value: 721,
+    });
+    expect(fitExistingTableColumns(editor, 0)).toBe(true);
+    expect(tableWidths()).toEqual([[88], [632]]);
+  });
+
+  it("shares spare width between columns with long content", () => {
+    createEditor([{ type: "paragraph" }], 1);
+    Object.defineProperty(editor.view.dom, "clientWidth", { value: 1001 });
+    pastePlainText(
+      [
+        "| 状态 | 说明 | 备注 |",
+        "| --- | --- | --- |",
+        `| 完成 | ${longText} | ${longText} |`,
+      ].join("\n"),
+    );
+    expect(tableWidths()).toEqual([[88], [456], [456]]);
+  });
+
+  it("fits a crowded table without taking space from the other columns", () => {
+    createEditor([{ type: "paragraph" }], 1);
+    Object.defineProperty(editor.view.dom, "clientWidth", { value: 721 });
+    pastePlainText(
+      [
+        "| 状态 | 编号 | 部门 | 地点 | 优先级 | 说明 |",
+        "| --- | --- | --- | --- | --- | --- |",
+        `| 完成 | 12 | 产品 | 远程 | 高 | ${longText} |`,
+      ].join("\n"),
+    );
+    expect(tableWidths()).toEqual([[88], [88], [88], [88], [88], [280]]);
+  });
+
+  it("does not spend spare width on a long URL or a single outlier among several rows", () => {
+    createEditor([{ type: "paragraph" }], 1);
+    Object.defineProperty(editor.view.dom, "clientWidth", { value: 1001 });
+    pastePlainText(
+      [
+        "| 状态 | 说明 | 参考 |",
+        "| --- | --- | --- |",
+        `| 完成 | ${longText} | https://example.com/${"long-path-".repeat(20)} |`,
+        "| 完成 | 正常 | 无 |",
+      ].join("\n"),
+    );
+    expect(tableWidths()).toEqual([[88], [320], [320]]);
+  });
+
+  it("shrinks to the editor content width without shrinking columns below 88px", () => {
+    createEditor([{ type: "paragraph" }], 1);
+    Object.defineProperty(editor.view.dom, "clientWidth", { value: 330 });
+    editor.view.dom.style.paddingLeft = "15px";
+    editor.view.dom.style.paddingRight = "15px";
+    pastePlainText(contentTable);
+    expect(tableWidths()).toEqual([[88], [211]]);
+
+    createEditor([{ type: "paragraph" }], 1);
+    Object.defineProperty(editor.view.dom, "clientWidth", { value: 160 });
+    pastePlainText(contentTable);
+    expect(tableWidths()).toEqual([[88], [88]]);
+  });
+
+  it("ignores an unusually long cell when most values are short, and fits more than one pasted table", () => {
+    createEditor([{ type: "paragraph" }], 1);
+    pastePlainText(
+      [
+        "| 状态 | 说明 |",
+        "| --- | --- |",
+        "| 完成 | 正常 |",
+        "| 完成 | 正常 |",
+        "| 完成 | 正常 |",
+        "| 完成 | 正常 |",
+        `| 完成 | ${longText} |`,
+        "",
+        contentTable,
+      ].join("\n"),
+    );
+
+    expect(tableWidths()).toEqual([[88], [88]]);
+    expect(
+      editor.state.doc.child(1).firstChild?.lastChild?.attrs.colwidth,
+    ).toEqual([320]);
+  });
+
+  it("preserves explicit source widths", () => {
+    createEditor([{ type: "paragraph" }], 1);
+    pastePlainText(
+      `<table><tr><td width="420">${longText}</td><td width="110">完成</td></tr></table>`,
+    );
+    expect(tableWidths()).toEqual([[420], [110]]);
+    expect(editor.state.doc.firstChild?.attrs.contentFitColumns).toBe(false);
+  });
+
+  it("leaves an existing empty table alone until the user asks to fit it, and supports undo", () => {
+    createEditor([{ type: "paragraph" }], 1);
+    editor.commands.insertTable({ rows: 2, cols: 2, withHeaderRow: true });
+    expect(editor.state.doc.firstChild?.attrs.contentFitColumns).toBe(false);
+    expect(tableWidths()).toEqual([null, null]);
+
+    expect(fitExistingTableColumns(editor, 0)).toBe(true);
+    expect(tableWidths()).toEqual([[88], [88]]);
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.state.doc.firstChild?.attrs.contentFitColumns).toBe(false);
+    expect(tableWidths()).toEqual([null, null]);
+  });
+
+  it("keeps manual widths on edits and only recalculates on demand", () => {
+    createEditor([{ type: "paragraph" }], 1);
+    pastePlainText(
+      '<table><tr><td colspan="2">合并标题</td></tr><tr><td>完成</td><td>说明</td></tr></table>',
+    );
+    editor.commands.setTextSelection(4);
+    editor.commands.insertContent("手动编辑");
+    expect(tableWidths()).toEqual([[88, 88]]);
+
+    const table = editor.state.doc.firstChild!;
+    const row = table.firstChild!;
+    const secondCellPos =
+      1 + row.nodeSize + 1 + table.lastChild!.firstChild!.nodeSize;
+    editor.view.dispatch(
+      editor.state.tr
+        .setNodeAttribute(2, "colwidth", [88, 420])
+        .setNodeAttribute(secondCellPos, "colwidth", [420]),
+    );
+    editor.commands.insertContent("继续编辑");
+    expect(tableWidths()).toEqual([[88, 420]]);
+    createEditor(editor.getJSON().content!, 4);
+    expect(tableWidths()).toEqual([[88, 420]]);
+    expect(editor.view.dom.querySelector("table")?.style.width).toBe("508px");
+
+    expect(fitExistingTableColumns(editor, 0)).toBe(true);
+    expect(tableWidths()).toEqual([[88, 88]]);
+    expect(editor.state.selection.$from.parent.textContent).toContain(
+      "继续编辑",
+    );
   });
 });

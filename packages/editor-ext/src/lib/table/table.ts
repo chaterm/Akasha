@@ -16,6 +16,19 @@ function handleListOutdent(editor: Editor): boolean {
 }
 
 export const CustomTable = Table.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      // Only tables that opted into content fitting bypass the legacy minimum width.
+      contentFitColumns: {
+        default: false,
+        parseHTML: (element) => element.hasAttribute('data-content-fit-columns'),
+        renderHTML: ({ contentFitColumns }) =>
+          contentFitColumns ? { 'data-content-fit-columns': '' } : {},
+      },
+    };
+  },
+
   addKeyboardShortcuts() {
     return {
       ...this.parent?.(),

@@ -391,6 +391,7 @@
   "Clear cells": "清空单元格",
   "Toggle header cell": "切换标题单元格",
   "Toggle header column": "切换标题列",
+  "Fit columns to content": "按内容调整列宽",
   "Toggle header row": "切换标题行",
   "Move column left": "左移列",
   "Move column right": "右移列",

@@ -7,6 +7,7 @@ import {
   htmlToMarkdown,
   fillSliceIds,
 } from "@docmost/editor-ext";
+import { fitPastedTableColumns } from "../components/table/lib/fit-table-columns";
 
 export const MarkdownClipboard = Extension.create({
   name: "markdownClipboard",
@@ -84,15 +85,27 @@ export const MarkdownClipboard = Extension.create({
 
             const { tr } = view.state;
 
-            const parsed = markdownToHtml(text.replace(/\n+$/, ""));
-            const body = elementFromString(parsed);
+            const body = elementFromString(
+              markdownToHtml(text.replace(/\n+$/, "")),
+            );
             removeWhitespaceBetweenBlocks(body);
-            normalizeTableColumnWidths(body);
+            const hasTable = !!body.querySelector("table");
+            if (hasTable) normalizeTableColumnWidths(body);
 
-            const parsedSlice = closeIsolatingNodes(
-              DOMParser.fromSchema(this.editor.schema).parseSlice(body, {
+            const parsed = DOMParser.fromSchema(this.editor.schema).parseSlice(
+              body,
+              {
                 preserveWhitespace: true,
-              }),
+              },
+            );
+            const parsedSlice = closeIsolatingNodes(
+              hasTable
+                ? new Slice(
+                    fitPastedTableColumns(parsed.content, view.dom),
+                    parsed.openStart,
+                    parsed.openEnd,
+                  )
+                : parsed,
             );
             const uniqueID = this.editor.extensionManager.extensions.find(
               (extension) => extension.name === "uniqueID",
@@ -227,8 +240,6 @@ function closeRange(
   );
 }
 
-const DEFAULT_PASTE_COL_WIDTH_PX = 150;
-
 function parsePixelWidth(el: Element): number | null {
   const attr = el.getAttribute("width");
   if (attr) {
@@ -282,17 +293,8 @@ export function normalizeTableColumnWidths(root: Element): void {
     const firstRow = getFirstRow(table);
     if (!firstRow) return;
 
-    let colWidths = deriveColumnWidths(table);
-    if (!colWidths) {
-      let count = 0;
-      Array.from(firstRow.children)
-        .filter((c) => c.tagName === "TD" || c.tagName === "TH")
-        .forEach((cell) => {
-          count += parseInt(cell.getAttribute("colspan") || "1", 10) || 1;
-        });
-      if (count === 0) return;
-      colWidths = new Array(count).fill(DEFAULT_PASTE_COL_WIDTH_PX);
-    }
+    const colWidths = deriveColumnWidths(table);
+    if (!colWidths) return;
 
     let col = 0;
     Array.from(firstRow.children)
@@ -303,7 +305,7 @@ export function normalizeTableColumnWidths(root: Element): void {
           return;
         }
         const colspan = parseInt(cell.getAttribute("colspan") || "1", 10) || 1;
-        const slice = colWidths!.slice(col, col + colspan);
+        const slice = colWidths.slice(col, col + colspan);
         col += colspan;
         if (slice.length === 0 || slice.every((w) => w === null)) return;
         const values = slice.map((w) => (w == null ? 100 : w));
