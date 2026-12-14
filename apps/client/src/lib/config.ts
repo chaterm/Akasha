@@ -75,7 +75,7 @@ export function getFileUploadSizeLimit() {
 }
 
 export function getFileImportSizeLimit() {
-  const limit = getConfigValue("FILE_IMPORT_SIZE_LIMIT", "5gb");
+  const limit = getConfigValue("FILE_IMPORT_SIZE_LIMIT", "10gb");
   return bytes(limit);
 }
 
