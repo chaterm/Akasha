@@ -102,7 +102,7 @@ export class EnvironmentService {
   }
 
   getFileImportSizeLimit(): string {
-    return this.configService.get<string>('FILE_IMPORT_SIZE_LIMIT', '5gb');
+    return this.configService.get<string>('FILE_IMPORT_SIZE_LIMIT', '10gb');
   }
 
   getAwsS3AccessKeyId(): string {
