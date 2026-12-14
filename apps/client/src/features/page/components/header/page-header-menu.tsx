@@ -110,6 +110,7 @@ import {
   PAGE_SIZE_LIMIT_BYTES,
   PAGE_WORD_LIMIT,
 } from "@/features/page-split/page-split.utils.ts";
+import classes from "./page-header.module.css";
 
 const PUBLISH_COOLDOWNS = [10 * 60_000, 30 * 60_000, 2 * 60 * 60_000];
 const publishCooldownKey = (pageId: string) =>
@@ -476,6 +477,8 @@ function PageActionMenu({ readOnly }: PageActionMenuProps) {
       <Menu
         shadow="xl"
         position="bottom-end"
+        floatingStrategy="fixed"
+        middlewares={{ flip: false, size: { padding: 8 } }}
         offset={20}
         width={230}
         withArrow
@@ -491,258 +494,261 @@ function PageActionMenu({ readOnly }: PageActionMenuProps) {
           </ActionIcon>
         </Menu.Target>
 
-        <Menu.Dropdown>
-          <Menu.Item
-            leftSection={<IconLink size={16} />}
-            onClick={handleCopyLink}
-          >
-            {t("Copy link")}
-          </Menu.Item>
-
-          <Menu.Item
-            leftSection={<IconMarkdown size={16} />}
-            onClick={handleCopyAsMarkdown}
-          >
-            {t("Copy as Markdown")}
-          </Menu.Item>
-
-          <Menu.Item
-            leftSection={
-              isFavorited ? (
-                <IconStarFilled
-                  size={16}
-                  color="var(--mantine-color-yellow-5)"
-                />
-              ) : (
-                <IconStar size={16} />
-              )
-            }
-            onClick={handleToggleFavorite}
-          >
-            {isFavorited ? t("Remove from favorites") : t("Add to favorites")}
-          </Menu.Item>
-
-          {watchStatus?.watching ? (
+        <Menu.Dropdown className={classes.actionsDropdown}>
+          <div className={classes.actionsScroll}>
             <Menu.Item
-              leftSection={<IconEyeOff size={16} />}
-              onClick={() => unwatchPage.mutate(page.id)}
+              leftSection={<IconLink size={16} />}
+              onClick={handleCopyLink}
             >
-              {t("Stop watching")}
+              {t("Copy link")}
             </Menu.Item>
-          ) : (
-            <Menu.Item
-              leftSection={<IconEye size={16} />}
-              onClick={() => watchPage.mutate(page.id)}
-            >
-              {t("Watch page")}
-            </Menu.Item>
-          )}
 
-          {!readOnly && (
-            <>
-              <Menu.Divider />
-              <Box px="sm" py="xs">
-                <Group gap="xs" mb="xs">
-                  <IconSparkles size={16} aria-hidden />
-                  <Text size="sm">{t("Publish mode")}</Text>
-                  <Popover
-                    width={300}
-                    position="bottom-end"
-                    withinPortal={false}
-                    withArrow
-                  >
-                    <Popover.Target>
-                      <ActionIcon
-                        size="sm"
-                        variant="subtle"
-                        color="gray"
-                        aria-label={t("About publish modes")}
-                        title={t("About publish modes")}
-                      >
-                        <IconInfoCircle size={16} aria-hidden />
-                      </ActionIcon>
-                    </Popover.Target>
-                    <Popover.Dropdown
-                      style={{ maxWidth: "calc(100vw - 24px)" }}
+            <Menu.Item
+              leftSection={<IconMarkdown size={16} />}
+              onClick={handleCopyAsMarkdown}
+            >
+              {t("Copy as Markdown")}
+            </Menu.Item>
+
+            <Menu.Item
+              leftSection={
+                isFavorited ? (
+                  <IconStarFilled
+                    size={16}
+                    color="var(--mantine-color-yellow-5)"
+                  />
+                ) : (
+                  <IconStar size={16} />
+                )
+              }
+              onClick={handleToggleFavorite}
+            >
+              {isFavorited ? t("Remove from favorites") : t("Add to favorites")}
+            </Menu.Item>
+
+            {watchStatus?.watching ? (
+              <Menu.Item
+                leftSection={<IconEyeOff size={16} />}
+                onClick={() => unwatchPage.mutate(page.id)}
+              >
+                {t("Stop watching")}
+              </Menu.Item>
+            ) : (
+              <Menu.Item
+                leftSection={<IconEye size={16} />}
+                onClick={() => watchPage.mutate(page.id)}
+              >
+                {t("Watch page")}
+              </Menu.Item>
+            )}
+
+            {!readOnly && (
+              <>
+                <Menu.Divider />
+                <Box px="sm" py="xs">
+                  <Group gap="xs" mb="xs">
+                    <IconSparkles size={16} aria-hidden />
+                    <Text size="sm">{t("Publish mode")}</Text>
+                    <Popover
+                      width={300}
+                      position="bottom-end"
+                      withinPortal={false}
+                      floatingStrategy="fixed"
+                      withArrow
                     >
-                      <Text size="sm" fw={600}>
-                        {t("Smart compilation")}
-                      </Text>
-                      <Text size="xs" mt={4}>
-                        {t(
-                          "AI extracts key points and connects related knowledge. Choose this for product guides, training materials, and project experience that need summarizing or explaining.",
-                        )}
-                      </Text>
-                      <Text size="sm" fw={600} mt="sm">
-                        {t("Original text indexing")}
-                      </Text>
-                      <Text size="xs" mt={4}>
-                        {t(
-                          "Uses the document text directly. Choose this for contracts, policies, procedures, and parameter lists when the original wording matters. Information inside images is not recognized.",
-                        )}
-                      </Text>
-                      <Text size="xs" c="dimmed" mt="sm">
-                        {t(
-                          "Both modes support AI Q&A and leave the original document unchanged.",
-                        )}
-                      </Text>
-                    </Popover.Dropdown>
-                  </Popover>
-                </Group>
-                <SegmentedControl
-                  fullWidth
-                  size="xs"
-                  styles={{ label: { whiteSpace: "normal" } }}
-                  value={effectiveIndexMode}
-                  data={[
-                    { value: "compiled", label: t("Smart compilation") },
-                    { value: "original", label: t("Original text indexing") },
-                  ]}
-                  onChange={handleIndexModeChange}
-                  onKeyDown={(event) => {
-                    if (event.key.startsWith("Arrow")) event.stopPropagation();
-                  }}
-                  disabled={
-                    !compileStatus ||
-                    spaceLocksIndexMode ||
-                    setPageIndexMode.isPending ||
-                    publishPageKnowledge.isPending ||
-                    isPublishing
-                  }
-                  aria-label={t("Publish mode")}
-                />
-                {compileStatus && (
-                  <Text size="xs" c="dimmed" mt={4}>
-                    {spaceLocksIndexMode
-                      ? t("Current: {{mode}} (set by space)", {
-                          mode: effectiveIndexModeLabel,
-                        })
-                      : indexMode === "inherit"
-                        ? t("Current: {{mode}} (default)", {
+                      <Popover.Target>
+                        <ActionIcon
+                          size="sm"
+                          variant="subtle"
+                          color="gray"
+                          aria-label={t("About publish modes")}
+                          title={t("About publish modes")}
+                        >
+                          <IconInfoCircle size={16} aria-hidden />
+                        </ActionIcon>
+                      </Popover.Target>
+                      <Popover.Dropdown
+                        style={{ maxWidth: "calc(100vw - 24px)" }}
+                      >
+                        <Text size="sm" fw={600}>
+                          {t("Smart compilation")}
+                        </Text>
+                        <Text size="xs" mt={4}>
+                          {t(
+                            "AI extracts key points and connects related knowledge. Choose this for product guides, training materials, and project experience that need summarizing or explaining.",
+                          )}
+                        </Text>
+                        <Text size="sm" fw={600} mt="sm">
+                          {t("Original text indexing")}
+                        </Text>
+                        <Text size="xs" mt={4}>
+                          {t(
+                            "Uses the document text directly. Choose this for contracts, policies, procedures, and parameter lists when the original wording matters. Information inside images is not recognized.",
+                          )}
+                        </Text>
+                        <Text size="xs" c="dimmed" mt="sm">
+                          {t(
+                            "Both modes support AI Q&A and leave the original document unchanged.",
+                          )}
+                        </Text>
+                      </Popover.Dropdown>
+                    </Popover>
+                  </Group>
+                  <SegmentedControl
+                    fullWidth
+                    size="xs"
+                    styles={{ label: { whiteSpace: "normal" } }}
+                    value={effectiveIndexMode}
+                    data={[
+                      { value: "compiled", label: t("Smart compilation") },
+                      { value: "original", label: t("Original text indexing") },
+                    ]}
+                    onChange={handleIndexModeChange}
+                    onKeyDown={(event) => {
+                      if (event.key.startsWith("Arrow")) event.stopPropagation();
+                    }}
+                    disabled={
+                      !compileStatus ||
+                      spaceLocksIndexMode ||
+                      setPageIndexMode.isPending ||
+                      publishPageKnowledge.isPending ||
+                      isPublishing
+                    }
+                    aria-label={t("Publish mode")}
+                  />
+                  {compileStatus && (
+                    <Text size="xs" c="dimmed" mt={4}>
+                      {spaceLocksIndexMode
+                        ? t("Current: {{mode}} (set by space)", {
                             mode: effectiveIndexModeLabel,
                           })
-                        : t("Current: {{mode}} (page setting)", {
-                            mode: effectiveIndexModeLabel,
-                          })}
-                  </Text>
-                )}
-              </Box>
-            </>
-          )}
+                        : indexMode === "inherit"
+                          ? t("Current: {{mode}} (default)", {
+                              mode: effectiveIndexModeLabel,
+                            })
+                          : t("Current: {{mode}} (page setting)", {
+                              mode: effectiveIndexModeLabel,
+                            })}
+                    </Text>
+                  )}
+                </Box>
+              </>
+            )}
 
-          {!readOnly && (
-            <Menu.Item
-              leftSection={<IconRocket size={16} />}
-              onClick={handlePublishPage}
-              disabled={
-                !compileStatus ||
-                setPageIndexMode.isPending ||
-                publishPageKnowledge.isPending ||
-                publishCoolingDown ||
-                isPublishing
-              }
-              rightSection={publishBadge}
-            >
-              {publishCoolingDown
-                ? t("Publish available in {{time}}", {
-                    time: formatCooldown(publishCooldownRemaining),
-                  })
-                : t("Publish now")}
-            </Menu.Item>
-          )}
-
-          <Menu.Divider />
-
-          <Menu.Item leftSection={<IconArrowsHorizontal size={16} />}>
-            <Group wrap="nowrap">
-              <PageWidthToggle label={t("Full width")} />
-            </Group>
-          </Menu.Item>
-
-          <Menu.Item
-            leftSection={<IconHistory size={16} />}
-            onClick={openHistoryModal}
-          >
-            {t("Page history")}
-          </Menu.Item>
-
-          <Menu.Item
-            leftSection={<IconPaperclip size={16} />}
-            onClick={openAttachmentsModal}
-          >
-            {t("Attachments")}
-          </Menu.Item>
-
-          {!readOnly && (
-            <PageVerificationMenuItem
-              pageId={page?.id}
-              onClick={openVerificationModal}
-            />
-          )}
-
-          {hasTemplates && (!readOnly || canSaveAsTemplate) && (
-            <>
-              <Menu.Divider />
-              {!readOnly && (
-                <Menu.Item
-                  leftSection={<IconTemplate size={16} />}
-                  onClick={openInsertTemplate}
-                >
-                  {t("Insert template")}
-                </Menu.Item>
-              )}
-              {canSaveAsTemplate && (
-                <Menu.Item
-                  leftSection={<IconDeviceFloppy size={16} />}
-                  onClick={openSaveTemplate}
-                >
-                  {t("Save as template")}
-                </Menu.Item>
-              )}
-            </>
-          )}
-
-          <Menu.Divider />
-
-          {canMove && (
-            <Menu.Item
-              leftSection={<IconArrowRight size={16} />}
-              onClick={openMovePageModal}
-            >
-              {t("Move")}
-            </Menu.Item>
-          )}
-
-          <Menu.Item
-            leftSection={<IconFileExport size={16} />}
-            onClick={openExportModal}
-          >
-            {t("Export")}
-          </Menu.Item>
-
-          <Menu.Item
-            leftSection={<IconPrinter size={16} />}
-            onClick={handlePrint}
-          >
-            {t("Print PDF")}
-          </Menu.Item>
-
-          {!readOnly && (
-            <>
-              <Menu.Divider />
+            {!readOnly && (
               <Menu.Item
-                color={"red"}
-                leftSection={<IconTrash size={16} />}
-                onClick={handleDeletePage}
+                leftSection={<IconRocket size={16} />}
+                onClick={handlePublishPage}
+                disabled={
+                  !compileStatus ||
+                  setPageIndexMode.isPending ||
+                  publishPageKnowledge.isPending ||
+                  publishCoolingDown ||
+                  isPublishing
+                }
+                rightSection={publishBadge}
               >
-                {t("Move to trash")}
+                {publishCoolingDown
+                  ? t("Publish available in {{time}}", {
+                      time: formatCooldown(publishCooldownRemaining),
+                    })
+                  : t("Publish now")}
               </Menu.Item>
-            </>
-          )}
+            )}
 
-          <Menu.Divider />
+            <Menu.Divider />
 
-          <PageMenuFooter page={page} pageUpdatedAt={pageUpdatedAt} />
+            <Menu.Item leftSection={<IconArrowsHorizontal size={16} />}>
+              <Group wrap="nowrap">
+                <PageWidthToggle label={t("Full width")} />
+              </Group>
+            </Menu.Item>
+
+            <Menu.Item
+              leftSection={<IconHistory size={16} />}
+              onClick={openHistoryModal}
+            >
+              {t("Page history")}
+            </Menu.Item>
+
+            <Menu.Item
+              leftSection={<IconPaperclip size={16} />}
+              onClick={openAttachmentsModal}
+            >
+              {t("Attachments")}
+            </Menu.Item>
+
+            {!readOnly && (
+              <PageVerificationMenuItem
+                pageId={page?.id}
+                onClick={openVerificationModal}
+              />
+            )}
+
+            {hasTemplates && (!readOnly || canSaveAsTemplate) && (
+              <>
+                <Menu.Divider />
+                {!readOnly && (
+                  <Menu.Item
+                    leftSection={<IconTemplate size={16} />}
+                    onClick={openInsertTemplate}
+                  >
+                    {t("Insert template")}
+                  </Menu.Item>
+                )}
+                {canSaveAsTemplate && (
+                  <Menu.Item
+                    leftSection={<IconDeviceFloppy size={16} />}
+                    onClick={openSaveTemplate}
+                  >
+                    {t("Save as template")}
+                  </Menu.Item>
+                )}
+              </>
+            )}
+
+            <Menu.Divider />
+
+            {canMove && (
+              <Menu.Item
+                leftSection={<IconArrowRight size={16} />}
+                onClick={openMovePageModal}
+              >
+                {t("Move")}
+              </Menu.Item>
+            )}
+
+            <Menu.Item
+              leftSection={<IconFileExport size={16} />}
+              onClick={openExportModal}
+            >
+              {t("Export")}
+            </Menu.Item>
+
+            <Menu.Item
+              leftSection={<IconPrinter size={16} />}
+              onClick={handlePrint}
+            >
+              {t("Print PDF")}
+            </Menu.Item>
+
+            {!readOnly && (
+              <>
+                <Menu.Divider />
+                <Menu.Item
+                  color={"red"}
+                  leftSection={<IconTrash size={16} />}
+                  onClick={handleDeletePage}
+                >
+                  {t("Move to trash")}
+                </Menu.Item>
+              </>
+            )}
+
+            <Menu.Divider />
+
+            <PageMenuFooter page={page} pageUpdatedAt={pageUpdatedAt} />
+          </div>
         </Menu.Dropdown>
       </Menu>
 
@@ -824,7 +830,7 @@ function PageMenuFooter({ page, pageUpdatedAt }: PageMenuFooterProps) {
           })}
           position="left-start"
         >
-          <div style={{ width: 210 }}>
+          <div style={{ width: "100%", minWidth: 0 }}>
             <Text size="xs" c={overWords ? "red" : "dimmed"} truncate="end">
               {t("Word count: {{wordCount}}", {
                 wordCount: pageEditor?.storage?.characterCount?.words(),
