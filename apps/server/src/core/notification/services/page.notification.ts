@@ -46,7 +46,12 @@ export class PageNotificationService {
 
     const oldIds = new Set(oldMentionedUserIds);
     const newMentions = userMentions.filter(
-      (m) => !oldIds.has(m.userId) && m.creatorId !== m.userId,
+      // Old queued jobs have only the client-supplied creatorId; do not use it.
+      (m) =>
+        typeof m.actorId === 'string' &&
+        !!m.actorId &&
+        !oldIds.has(m.userId) &&
+        m.actorId !== m.userId,
     );
 
     if (newMentions.length === 0) return;
@@ -69,17 +74,17 @@ export class PageNotificationService {
     );
     if (accessibleMentions.length === 0) return;
 
-    const mentionsByCreator = new Map<
+    const mentionsByActor = new Map<
       string,
       { userId: string; mentionId: string }[]
     >();
     for (const m of accessibleMentions) {
-      const list = mentionsByCreator.get(m.creatorId) || [];
+      const list = mentionsByActor.get(m.actorId) || [];
       list.push({ userId: m.userId, mentionId: m.mentionId });
-      mentionsByCreator.set(m.creatorId, list);
+      mentionsByActor.set(m.actorId, list);
     }
 
-    for (const [actorId, mentions] of mentionsByCreator) {
+    for (const [actorId, mentions] of mentionsByActor) {
       await this.notifyMentionedUsers(
         mentions,
         actorId,
