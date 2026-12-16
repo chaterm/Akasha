@@ -9,6 +9,8 @@ import SpaceAbilityFactory from '../../casl/abilities/space-ability.factory';
 import {
   SpaceCaslAction,
   SpaceCaslSubject,
+  hasAssignedPageAccess,
+  canReadPageScope,
 } from '../../casl/interfaces/space-ability.type';
 import { SpaceRepo } from '@akasha/db/repos/space/space.repo';
 import { UserRepo } from '@akasha/db/repos/user/user.repo';
@@ -45,14 +47,14 @@ export class PageAccessService {
 
     const ability = await this.spaceAbility.createForUser(user, page.spaceId);
 
-    if (ability.cannot(SpaceCaslAction.Read, SpaceCaslSubject.Page)) {
+    if (!canReadPageScope(ability)) {
       throw new ForbiddenException();
     }
 
-    const canAccess = await this.pagePermissionRepo.canUserAccessPage(
-      user.id,
-      page.id,
-    );
+    const canAccess = hasAssignedPageAccess(ability)
+      ? (await this.pagePermissionRepo.canUserEditPage(user.id, page.id, true))
+          .canAccess
+      : await this.pagePermissionRepo.canUserAccessPage(user.id, page.id);
     if (!canAccess) {
       throw new ForbiddenException();
     }
@@ -61,7 +63,11 @@ export class PageAccessService {
   async validateCanViewWithPermissions(
     page: Page,
     user: User,
-  ): Promise<{ canEdit: boolean; hasRestriction: boolean }> {
+  ): Promise<{
+    canEdit: boolean;
+    hasRestriction: boolean;
+    assignedOnly?: true;
+  }> {
     this.assertSameWorkspace(page, user);
     if (user.role === UserRole.OWNER) {
       const hasRestriction =
@@ -71,14 +77,16 @@ export class PageAccessService {
 
     const ability = await this.spaceAbility.createForUser(user, page.spaceId);
 
-    if (ability.cannot(SpaceCaslAction.Read, SpaceCaslSubject.Page)) {
+    if (!canReadPageScope(ability)) {
       throw new ForbiddenException();
     }
 
-    const { hasAnyRestriction, canAccess, canEdit } =
-      await this.pagePermissionRepo.canUserEditPage(user.id, page.id);
+    const assignedOnly = hasAssignedPageAccess(ability);
+    const { hasAnyRestriction, canAccess, canEdit } = assignedOnly
+      ? await this.pagePermissionRepo.canUserEditPage(user.id, page.id, true)
+      : await this.pagePermissionRepo.canUserEditPage(user.id, page.id);
 
-    if (hasAnyRestriction && !canAccess) {
+    if ((hasAnyRestriction || assignedOnly) && !canAccess) {
       throw new ForbiddenException();
     }
 
@@ -87,13 +95,18 @@ export class PageAccessService {
         ? canEdit
         : ability.can(SpaceCaslAction.Edit, SpaceCaslSubject.Page),
       hasRestriction: hasAnyRestriction,
+      ...(assignedOnly && { assignedOnly: true as const }),
     };
   }
 
   async validateCanReadSourceWithPermissions(
     page: Page,
     user: User,
-  ): Promise<{ canEdit: boolean; hasRestriction: boolean }> {
+  ): Promise<{
+    canEdit: boolean;
+    hasRestriction: boolean;
+    assignedOnly?: true;
+  }> {
     return this.validateCanViewWithPermissions(page, user);
   }
 
@@ -113,11 +126,13 @@ export class PageAccessService {
       canAccess: false,
       reason: 'space_access_required',
     } as const;
+    let assignedOnly = false;
     try {
       const ability = await this.spaceAbility.createForUser(user, page.spaceId);
-      if (ability.cannot(SpaceCaslAction.Read, SpaceCaslSubject.Page)) {
+      if (!canReadPageScope(ability)) {
         return noSpaceAccess;
       }
+      assignedOnly = hasAssignedPageAccess(ability);
     } catch (error) {
       if (error instanceof NotFoundException) {
         return noSpaceAccess;
@@ -127,6 +142,18 @@ export class PageAccessService {
 
     const restrictedPages =
       await this.pagePermissionRepo.findPagesBlockingAccess(user.id, page.id);
+    if (
+      assignedOnly &&
+      !(await this.pagePermissionRepo.canUserEditPage(user.id, page.id, true))
+        .canAccess &&
+      restrictedPages.length === 0
+    ) {
+      restrictedPages.push({
+        id: page.id,
+        title: page.title,
+        isAncestor: false,
+      });
+    }
     if (restrictedPages.length > 0) {
       return {
         canAccess: false,
@@ -140,14 +167,18 @@ export class PageAccessService {
   async validateCanReadCitationSourceWithPermissions(
     page: Page,
     user: User,
-  ): Promise<{ canEdit: boolean; hasRestriction: boolean }> {
+  ): Promise<{
+    canEdit: boolean;
+    hasRestriction: boolean;
+    assignedOnly?: true;
+  }> {
     return this.validateCanViewWithPermissions(page, user);
   }
 
   async validateCanEdit(
     page: Pick<Page, 'id' | 'spaceId' | 'workspaceId'>,
     user: User,
-  ): Promise<{ hasRestriction: boolean }> {
+  ): Promise<{ hasRestriction: boolean; assignedOnly?: true }> {
     this.assertSameWorkspace(page, user);
     if (user.role === UserRole.OWNER) {
       const hasRestriction =
@@ -157,14 +188,16 @@ export class PageAccessService {
 
     const ability = await this.spaceAbility.createForUser(user, page.spaceId);
 
-    if (ability.cannot(SpaceCaslAction.Read, SpaceCaslSubject.Page)) {
+    if (!canReadPageScope(ability)) {
       throw new ForbiddenException();
     }
 
-    const { hasAnyRestriction, canEdit } =
-      await this.pagePermissionRepo.canUserEditPage(user.id, page.id);
+    const assignedOnly = hasAssignedPageAccess(ability);
+    const { hasAnyRestriction, canEdit } = assignedOnly
+      ? await this.pagePermissionRepo.canUserEditPage(user.id, page.id, true)
+      : await this.pagePermissionRepo.canUserEditPage(user.id, page.id);
 
-    if (hasAnyRestriction) {
+    if (hasAnyRestriction || assignedOnly) {
       if (!canEdit) {
         throw new ForbiddenException();
       }
@@ -174,7 +207,20 @@ export class PageAccessService {
       }
     }
 
-    return { hasRestriction: hasAnyRestriction };
+    return {
+      hasRestriction: hasAnyRestriction,
+      ...(assignedOnly && { assignedOnly: true as const }),
+    };
+  }
+
+  async assertNotAssignedOnly(
+    page: Pick<Page, 'spaceId' | 'workspaceId'>,
+    user: User,
+  ) {
+    this.assertSameWorkspace(page, user);
+    if (user.role === UserRole.OWNER) return;
+    const ability = await this.spaceAbility.createForUser(user, page.spaceId);
+    if (hasAssignedPageAccess(ability)) throw new ForbiddenException();
   }
 
   async validateCanComment(

@@ -52,12 +52,13 @@ describe('PageService', () => {
         updateTable: jest.fn().mockReturnValue(query),
         deleteFrom: jest.fn().mockReturnValue(query),
       };
-      const eventEmitter = { emit: jest.fn() };
+      const eventEmitter = { emit: jest.fn(), emitAsync: jest.fn() };
       const db = {
         transaction: () => ({
           execute: async (callback) => {
             const result = await callback(trx);
             expect(eventEmitter.emit).not.toHaveBeenCalled();
+            expect(eventEmitter.emitAsync).not.toHaveBeenCalled();
             if (outcome === 'rollback') throw new Error('commit failed');
             return result;
           },
@@ -103,6 +104,13 @@ describe('PageService', () => {
         ['child'],
         'target',
         trx,
+      );
+      expect(eventEmitter.emitAsync).toHaveBeenCalledWith(
+        'space.access-changed',
+        {
+          spaceId: 'source',
+          pageIds: ['restricted-first', 'restricted-second', 'root', 'child'],
+        },
       );
       expect(eventEmitter.emit).toHaveBeenCalledTimes(1);
       expect(eventEmitter.emit).toHaveBeenCalledWith(EventName.PAGE_UPDATED, {
@@ -660,7 +668,7 @@ describe('PageService', () => {
         {} as any,
         {} as any,
         {} as any,
-        {} as any,
+        { emitAsync: jest.fn() } as any,
         {} as any,
         {} as any,
         {} as any,

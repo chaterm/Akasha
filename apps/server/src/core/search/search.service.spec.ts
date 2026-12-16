@@ -2,17 +2,14 @@ import { SearchService } from './search.service';
 import { UserRole } from '../../common/helpers/types/permission';
 
 describe('SearchService attachment search', () => {
-  it('returns only attachments whose pages the user can access', async () => {
-    const rows = [
-      attachmentRow('attachment-visible', 'page-visible'),
-      attachmentRow('attachment-hidden', 'page-hidden'),
-    ];
+  it('filters and paginates readable attachments in SQL', async () => {
+    const rows = [attachmentRow('attachment-visible', 'page-visible')];
     const query = fluentQuery(rows);
     const spaceMemberRepo = {
       getUserSpaceIdsQuery: jest.fn().mockReturnValue('readable-space-ids'),
     };
     const pagePermissionRepo = {
-      filterAccessiblePageIds: jest.fn().mockResolvedValue(['page-visible']),
+      readablePageListFilter: jest.fn().mockReturnValue('readable-page-filter'),
     };
     const service = new SearchService(
       { selectFrom: jest.fn().mockReturnValue(query) } as never,
@@ -26,7 +23,7 @@ describe('SearchService attachment search', () => {
 
     await expect(
       (service as any).searchAttachments(
-        { query: 'guide', limit: 10 },
+        { query: 'guide', limit: 10, offset: 3 },
         {
           userId: 'user-1',
           userRole: UserRole.MEMBER,
@@ -59,11 +56,12 @@ describe('SearchService attachment search', () => {
       ],
     });
     expect(spaceMemberRepo.getUserSpaceIdsQuery).toHaveBeenCalledWith('user-1');
-    expect(pagePermissionRepo.filterAccessiblePageIds).toHaveBeenCalledWith({
-      pageIds: ['page-visible', 'page-hidden'],
-      userId: 'user-1',
-      spaceId: undefined,
-    });
+    expect(pagePermissionRepo.readablePageListFilter).toHaveBeenCalledWith(
+      'user-1',
+    );
+    expect(query.where).toHaveBeenCalledWith('readable-page-filter');
+    expect(query.limit).toHaveBeenCalledWith(10);
+    expect(query.offset).toHaveBeenCalledWith(3);
   });
 
   it('lets the workspace owner search attachments in all spaces', async () => {
@@ -76,7 +74,7 @@ describe('SearchService attachment search', () => {
       getUserSpaceIdsQuery: jest.fn().mockReturnValue('readable-space-ids'),
     };
     const pagePermissionRepo = {
-      filterAccessiblePageIds: jest.fn().mockResolvedValue([]),
+      readablePageListFilter: jest.fn(),
     };
     const service = new SearchService(
       { selectFrom: jest.fn().mockReturnValue(query) } as never,
@@ -100,10 +98,10 @@ describe('SearchService attachment search', () => {
       'attachment-2',
     ]);
     expect(spaceMemberRepo.getUserSpaceIdsQuery).not.toHaveBeenCalled();
-    expect(pagePermissionRepo.filterAccessiblePageIds).not.toHaveBeenCalled();
+    expect(pagePermissionRepo.readablePageListFilter).not.toHaveBeenCalled();
   });
 
-  it('applies advanced filters to attachment candidates before permission filtering', async () => {
+  it('combines advanced filters with attachment page permissions', async () => {
     const query = fluentQuery([]);
     const service = new SearchService(
       { selectFrom: jest.fn().mockReturnValue(query) } as never,
@@ -112,7 +110,11 @@ describe('SearchService attachment search', () => {
       {
         getUserSpaceIdsQuery: jest.fn().mockReturnValue('readable-space-ids'),
       } as never,
-      { filterAccessiblePageIds: jest.fn().mockResolvedValue([]) } as never,
+      {
+        readablePageListFilter: jest
+          .fn()
+          .mockReturnValue('readable-page-filter'),
+      } as never,
     );
 
     await (service as any).searchAttachments(
@@ -145,6 +147,7 @@ describe('SearchService attachment search', () => {
       '<',
       new Date('2026-08-01'),
     );
+    expect(query.where).toHaveBeenCalledWith('readable-page-filter');
   });
 });
 
@@ -166,6 +169,8 @@ describe('SearchService page search', () => {
       filterAccessiblePageIds: jest
         .fn()
         .mockResolvedValue(['page-1', 'page-2', 'page-3']),
+      scopedPageListFilter: jest.fn().mockReturnValue('scope-filter'),
+      scopedParentPageId: jest.fn().mockReturnValue('safe-parent'),
     };
     const service = new SearchService(
       { selectFrom: jest.fn().mockReturnValue(query) } as never,
@@ -183,6 +188,8 @@ describe('SearchService page search', () => {
     );
 
     expect(query.limit).toHaveBeenCalledWith(500);
+    expect(query.where).toHaveBeenCalledWith('scope-filter');
+    expect(query.select).toHaveBeenCalledWith('safe-parent');
     expect(result.total).toBe(3);
     expect(result.items.map((item) => item.id)).toEqual(['page-2', 'page-3']);
     expect(result.items[0].highlight).toBe('a b');

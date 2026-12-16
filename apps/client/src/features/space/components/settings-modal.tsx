@@ -39,7 +39,10 @@ export default function SpaceSettingsModal({
   const isPrivateSpace = Boolean(
     space?.personalOwnerId && !space.isDefaultPersonal,
   );
-  const defaultTab = isPrivateSpace ? "general" : "members";
+  const showMembers =
+    !isPrivateSpace &&
+    spaceAbility.can(SpaceCaslAction.Read, SpaceCaslSubject.Member);
+  const defaultTab = showMembers ? "members" : "general";
 
   return (
     <>
@@ -73,7 +76,7 @@ export default function SpaceSettingsModal({
                   <Tabs.Tab fw={500} value="general">
                     {t("Settings")}
                   </Tabs.Tab>
-                  {!isPrivateSpace && (
+                  {showMembers && (
                     <Tabs.Tab fw={500} value="members">
                       {t("Members")}
                     </Tabs.Tab>
@@ -96,7 +99,7 @@ export default function SpaceSettingsModal({
                   </ScrollArea>
                 </Tabs.Panel>
 
-                {!isPrivateSpace && (
+                {showMembers && (
                   <>
                     <Tabs.Panel value="members">
                       <SpaceMembersList
@@ -108,7 +111,10 @@ export default function SpaceSettingsModal({
                         )}
                         action={
                           canInviteMembers ? (
-                            <AddSpaceMembersModal spaceId={space?.id} />
+                            <AddSpaceMembersModal
+                              spaceId={space?.id}
+                              allowCollaborator={!space?.personalOwnerId}
+                            />
                           ) : undefined
                         }
                       />

@@ -5,14 +5,12 @@ import { InjectKysely } from 'nestjs-kysely';
 import { KyselyDB } from '@akasha/db/types/kysely.types';
 import { executeTx } from '@akasha/db/utils';
 import { PaginationOptions } from '@akasha/db/pagination/pagination-options';
-import { PagePermissionRepo } from '@akasha/db/repos/page/page-permission.repo';
 import { normalizeLabelName } from './utils';
 
 @Injectable()
 export class LabelService {
   constructor(
     private readonly labelRepo: LabelRepo,
-    private readonly pagePermissionRepo: PagePermissionRepo,
     @InjectKysely() private readonly db: KyselyDB,
   ) {}
 
@@ -88,25 +86,7 @@ export class LabelService {
       pagination: PaginationOptions;
     },
   ) {
-    const result = await this.labelRepo.findPagesByLabelId(
-      labelId,
-      userId,
-      opts,
-    );
-    if (result.items.length === 0) return result;
-
-    const accessibleIds = await this.pagePermissionRepo.filterAccessiblePageIds(
-      {
-        pageIds: result.items.map((p) => p.id),
-        userId,
-        spaceId: opts.spaceId,
-      },
-    );
-    const accessible = new Set(accessibleIds);
-    return {
-      items: result.items.filter((p) => accessible.has(p.id)),
-      meta: result.meta,
-    };
+    return this.labelRepo.findPagesByLabelId(labelId, userId, opts);
   }
 
   async getLabelInfo(

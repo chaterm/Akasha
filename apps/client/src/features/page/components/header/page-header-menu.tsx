@@ -732,7 +732,7 @@ function PageActionMenu({ readOnly }: PageActionMenuProps) {
               {t("Print PDF")}
             </Menu.Item>
 
-            {!readOnly && (
+            {!readOnly && !page?.permissions?.assignedOnly && (
               <>
                 <Menu.Divider />
                 <Menu.Item

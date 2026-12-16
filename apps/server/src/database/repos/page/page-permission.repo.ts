@@ -11,7 +11,8 @@ import {
   PagePermission,
 } from '@akasha/db/types/entity.types';
 import { PaginationOptions } from '@akasha/db/pagination/pagination-options';
-import { ExpressionBuilder, sql, SqlBool } from 'kysely';
+import { ExpressionBuilder, RawBuilder, sql, SqlBool } from 'kysely';
+import { SpaceRole } from '../../../common/helpers/types/permission';
 import { GroupRepo } from '@akasha/db/repos/group/group.repo';
 import { DB } from '@akasha/db/types/db';
 import {
@@ -374,42 +375,58 @@ export class PagePermissionRepo {
   async canUserEditPage(
     userId: string,
     pageId: string,
+    requiresDirectGrant = false,
   ): Promise<{
     hasAnyRestriction: boolean;
     canAccess: boolean;
     canEdit: boolean;
   }> {
-    return withCache(
-      this.cacheManager,
-      CacheKey.PAGE_CAN_EDIT(userId, pageId),
-      PERMISSION_CACHE_TTL_MS,
-      async () => {
-        const result = await sql<{
-          canAccess: boolean | null;
-          canEdit: boolean | null;
-        }>`
+    const load = async () => {
+      const result = await sql<{
+        canAccess: boolean | null;
+        canEdit: boolean | null;
+        hasDirectGrant: boolean | null;
+      }>`
           SELECT
             bool_and(permission_id IS NOT NULL) AS "canAccess",
+            bool_or(depth = 0 AND permission_id IS NOT NULL) AS "hasDirectGrant",
             -- nearest restricted ancestor's highest role wins (DESC: 'writer' > 'reader', NULLS LAST: no-permission after real roles)
             (array_agg(role ORDER BY depth ASC, role DESC NULLS LAST))[1] = 'writer' AS "canEdit"
           FROM (${this.restrictedPageGrants(userId, pageId)}) AS grants
         `.execute(this.db);
 
-        const row = result.rows[0];
-        if (!row || row.canAccess === null) {
-          return { hasAnyRestriction: false, canAccess: true, canEdit: true };
-        }
+      const row = result.rows[0];
+      if (requiresDirectGrant && !row?.hasDirectGrant) {
         return {
-          hasAnyRestriction: true,
-          canAccess: row.canAccess,
-          canEdit: row.canAccess && (row.canEdit ?? false),
+          hasAnyRestriction: row?.canAccess != null,
+          canAccess: false,
+          canEdit: false,
         };
-      },
+      }
+      if (!row || row.canAccess === null) {
+        return { hasAnyRestriction: false, canAccess: true, canEdit: true };
+      }
+      return {
+        hasAnyRestriction: true,
+        canAccess: row.canAccess,
+        canEdit: row.canAccess && (row.canEdit ?? false),
+      };
+    };
+    if (requiresDirectGrant) return load();
+    return withCache(
+      this.cacheManager,
+      CacheKey.PAGE_CAN_EDIT(userId, pageId),
+      PERMISSION_CACHE_TTL_MS,
+      load,
     );
   }
 
   async findPagesBlockingAccess(userId: string, pageId: string) {
-    const { rows } = await sql<{ id: string; title: string | null; isAncestor: boolean }>`
+    const { rows } = await sql<{
+      id: string;
+      title: string | null;
+      isAncestor: boolean;
+    }>`
       SELECT p.id, p.title, (grants.depth > 0) AS "isAncestor"
       FROM (${this.restrictedPageGrants(userId, pageId)}) AS grants
       JOIN pages p ON p.id = grants.ancestor_id
@@ -419,12 +436,15 @@ export class PagePermissionRepo {
     return rows;
   }
 
-  private restrictedPageGrants(userId: string, pageId: string) {
+  private restrictedPageGrants(
+    userId: string | RawBuilder<unknown>,
+    pageId: string | RawBuilder<unknown>,
+  ) {
     return sql`
       WITH RECURSIVE ancestors AS (
-        SELECT id AS ancestor_id, parent_page_id, 0 AS depth
-        FROM pages
-        WHERE id = ${pageId}::uuid
+        SELECT target.id AS ancestor_id, target.parent_page_id, 0 AS depth
+        FROM pages AS target
+        WHERE target.id = ${pageId}::uuid
         UNION ALL
         SELECT p.id, p.parent_page_id, a.depth + 1
         FROM pages p
@@ -649,15 +669,8 @@ export class PagePermissionRepo {
     userId: string;
     spaceId?: string;
   }): Promise<string[]> {
-    const { pageIds, userId, spaceId } = opts;
+    const { pageIds, userId } = opts;
     if (pageIds.length === 0) return [];
-
-    if (spaceId) {
-      const hasRestrictions = await this.hasRestrictedPagesInSpace(spaceId);
-      if (!hasRestrictions) {
-        return pageIds;
-      }
-    }
 
     const results = await this.db
       .withRecursive('allAncestors', (qb) =>
@@ -687,6 +700,13 @@ export class PagePermissionRepo {
       .selectFrom('pages')
       .select('pages.id')
       .where(sql<SqlBool>`pages.id = ANY(${pageIds}::uuid[])`)
+      .where(
+        this.assignedPageScope(
+          sql`${userId}::uuid`,
+          sql.ref('pages.space_id'),
+          sql.ref('pages.id'),
+        ),
+      )
       .where(({ not, exists, selectFrom }) =>
         not(
           exists(
@@ -718,7 +738,8 @@ export class PagePermissionRepo {
       )
       .execute();
 
-    return results.map((r) => r.id);
+    const allowed = new Set(results.map((r) => r.id));
+    return pageIds.filter((id) => allowed.has(id));
   }
 
   async findRestrictedAncestorRequirementsForPages(
@@ -913,6 +934,13 @@ export class PagePermissionRepo {
           .as('canEdit'),
       )
       .where(sql<SqlBool>`pages.id = ANY(${pageIds}::uuid[])`)
+      .where(
+        this.assignedPageScope(
+          sql`${userId}::uuid`,
+          sql.ref('pages.space_id'),
+          sql.ref('pages.id'),
+        ),
+      )
       // view filter: no restricted ancestor without any permission
       .where(({ not, exists, selectFrom }) =>
         not(
@@ -1117,6 +1145,7 @@ export class PagePermissionRepo {
   async getUserIdsWithPageAccess(
     pageId: string,
     userIds: string[],
+    spaceId?: string,
   ): Promise<string[]> {
     if (userIds.length === 0) return [];
 
@@ -1145,9 +1174,110 @@ export class PagePermissionRepo {
           )
         WHERE pp.id IS NULL
       )
+      AND EXISTS (
+        SELECT 1 FROM pages p WHERE p.id = ${pageId}::uuid
+          ${spaceId ? sql`AND p.space_id = ${spaceId}::uuid` : sql``}
+          AND ${this.assignedPageScope(sql.ref('cu.user_id'), sql.ref('p.space_id'), sql.ref('p.id'))}
+      )
     `.execute(this.db);
 
     return results.rows.map((r) => r.userId);
+  }
+
+  // Check before LIMIT/cursor pagination. A grant on a parent is not a grant on this page.
+  directlyReadablePage(userId: string, pageId = sql.ref('pages.id')) {
+    return sql<SqlBool>`(${this.directPageGrant(sql`${userId}::uuid`, pageId)}
+      AND ${this.hasNoBlockingPageRestriction(userId, pageId)})`;
+  }
+
+  readablePageListFilter(userId: string) {
+    const pageId = sql.ref('pages.id');
+    return sql<SqlBool>`(${this.assignedPageScope(sql`${userId}::uuid`, sql.ref('pages.space_id'), pageId)}
+      AND ${this.hasNoBlockingPageRestriction(userId, pageId)})`;
+  }
+
+  private hasNoBlockingPageRestriction(
+    userId: string,
+    pageId: RawBuilder<unknown>,
+  ) {
+    return sql<SqlBool>`NOT EXISTS (
+      SELECT 1 FROM (${this.restrictedPageGrants(userId, pageId)}) AS grants
+      WHERE grants.permission_id IS NULL
+    )`;
+  }
+
+  scopedPageListFilter(userId: string) {
+    return sql<SqlBool>`CASE WHEN ${this.isAssignedOnly(sql`${userId}::uuid`, sql.ref('pages.space_id'))}
+      THEN ${this.directlyReadablePage(userId)} ELSE true END`;
+  }
+
+  scopedParentPageId(userId: string) {
+    return sql<
+      string | null
+    >`CASE WHEN ${this.isAssignedOnly(sql`${userId}::uuid`, sql.ref('pages.space_id'))}
+      THEN NULL ELSE pages.parent_page_id END`.as('parentPageId');
+  }
+
+  directPageGrant(userId: RawBuilder<unknown>, pageId: RawBuilder<unknown>) {
+    return sql<SqlBool>`EXISTS (
+      SELECT 1 FROM page_access pa
+      JOIN page_permissions pp ON pp.page_access_id = pa.id
+      WHERE pa.page_id = ${pageId} AND (
+        pp.user_id = ${userId} OR pp.group_id IN (
+          SELECT gu.group_id FROM group_users gu WHERE gu.user_id = ${userId}
+        )
+      )
+    )`;
+  }
+
+  // Apply the explicit grant requirement only when the user's highest space
+  // role is collaborator. Ordinary space roles and supplemental agent scopes
+  // keep using their existing space/ancestor authorization rules.
+  private assignedPageScope(
+    userId: RawBuilder<unknown>,
+    spaceId: RawBuilder<unknown>,
+    pageId: RawBuilder<unknown>,
+  ) {
+    return sql<SqlBool>`(
+      NOT ${this.isAssignedOnly(userId, spaceId)}
+      OR ${this.directPageGrant(userId, pageId)}
+    )`;
+  }
+
+  private isAssignedOnly(
+    userId: RawBuilder<unknown>,
+    spaceId: RawBuilder<unknown>,
+  ) {
+    return sql<SqlBool>`(
+      COALESCE((SELECT bool_or(sm.role = ${SpaceRole.COLLABORATOR})
+          AND NOT bool_or(sm.role IN (${SpaceRole.ADMIN}, ${SpaceRole.WRITER}, ${SpaceRole.READER}))
+        FROM space_members sm
+        WHERE sm.space_id = ${spaceId} AND (
+          sm.user_id = ${userId} OR sm.group_id IN (
+            SELECT gu.group_id FROM group_users gu WHERE gu.user_id = ${userId}
+          )
+        )), false)
+      AND NOT EXISTS (
+        SELECT 1 FROM users u
+        WHERE u.id = ${userId} AND u.role IN ('owner', 'admin')
+      )
+    )`;
+  }
+
+  async getSpaceSocketAccess(spaceId: string, userIds: string[]) {
+    if (!userIds.length) return [];
+    const { rows } = await sql<{ userId: string; assignedOnly: boolean }>`
+      SELECT u.id AS "userId", ${this.isAssignedOnly(sql.ref('u.id'), sql`${spaceId}::uuid`)} AS "assignedOnly"
+      FROM users u JOIN spaces s ON s.workspace_id = u.workspace_id
+      WHERE s.id = ${spaceId}::uuid AND u.id = ANY(${userIds}::uuid[])
+        AND (u.role IN ('owner', 'admin') OR EXISTS (
+          SELECT 1 FROM space_members sm WHERE sm.space_id = s.id
+            AND (sm.user_id = u.id OR sm.group_id IN (
+              SELECT gu.group_id FROM group_users gu WHERE gu.user_id = u.id
+            ))
+        ))
+    `.execute(this.db);
+    return rows;
   }
 
   private userGroupIdsSubquery(

@@ -167,6 +167,10 @@ export default function Spaces() {
                     { value: SpaceRole.ADMIN, label: t("Full access") },
                     { value: SpaceRole.WRITER, label: t("Can edit") },
                     { value: SpaceRole.READER, label: t("Can view") },
+                    {
+                      value: SpaceRole.COLLABORATOR,
+                      label: t("Collaborative access"),
+                    },
                   ]}
                 />
               </Group>

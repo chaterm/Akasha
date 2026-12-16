@@ -14,6 +14,7 @@ export enum UserRole {
 }
 
 export enum SpaceRole {
+  COLLABORATOR = "collaborator",
   ADMIN = "admin",
   WRITER = "writer",
   READER = "reader",

@@ -69,7 +69,8 @@ export function PageShareModal({ readOnly }: PageShareModalProps) {
     hasPagePermissions &&
     restrictionLoaded &&
     restrictionFetchStatus === "idle" &&
-    restrictionInfo?.userAccess.canEdit;
+    restrictionInfo?.userAccess.canEdit &&
+    !page?.permissions?.assignedOnly;
   const visibleTab = !showAccessTab
     ? "publish"
     : activeTab === "check-access" && !showAccessCheckTab
@@ -160,7 +161,7 @@ export function PageShareModal({ readOnly }: PageShareModalProps) {
             <PublishTab
               pageId={pageId}
               spaceSlug={page?.space?.slug}
-              readOnly={readOnly || !space}
+              readOnly={readOnly || !space || page?.permissions?.assignedOnly}
               isRestricted={isRestricted}
               workspaceSharingDisabled={workspaceSharingDisabled}
               spaceSharingDisabled={spaceSharingDisabled}

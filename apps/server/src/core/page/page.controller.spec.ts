@@ -126,6 +126,7 @@ describe('PageController', () => {
       };
       const spaceAbility = {
         createForUser: jest.fn().mockResolvedValue({
+          can: jest.fn().mockReturnValue(true),
           cannot: jest.fn().mockReturnValue(false),
         }),
       };
@@ -296,7 +297,7 @@ describe('PageController page permissions', () => {
       userRepo as never,
     );
     const controller = new PageController(
-      {} as never,
+      { notifyAccessChange: jest.fn() } as never,
       pageRepo as never,
       pagePermissionRepo as never,
       {} as never,
@@ -386,6 +387,7 @@ describe('PageController page permissions', () => {
       createSubject(publicSpace);
     pageRepo.findById.mockResolvedValue(page);
     spaceAbility.createForUser.mockResolvedValue({
+      can: jest.fn((action) => action === 'read'),
       cannot: jest.fn((action) => action === 'edit'),
     });
 
@@ -614,7 +616,10 @@ describe('PageController Agent space scope', () => {
         cannot: jest.fn().mockReturnValue(false),
       }),
     };
-    const pageAccessService = { validateCanEdit: jest.fn() };
+    const pageAccessService = {
+      validateCanEdit: jest.fn(),
+      assertNotAssignedOnly: jest.fn(),
+    };
     const controller = new PageController(
       pageService as never,
       pageRepo as never,

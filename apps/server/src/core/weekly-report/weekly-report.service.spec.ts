@@ -210,7 +210,7 @@ function fixture() {
   };
   const pageAccess = {
     validateCanView: jest.fn().mockResolvedValue(undefined),
-    validateCanEdit: jest.fn().mockResolvedValue(undefined),
+    validateCanEdit: jest.fn().mockResolvedValue({ hasRestriction: false }),
   };
   const spaceAbility = {
     createForUser: jest.fn().mockResolvedValue({ cannot: () => false }),

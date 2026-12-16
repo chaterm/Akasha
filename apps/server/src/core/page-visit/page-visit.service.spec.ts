@@ -1,6 +1,7 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PageVisitService } from './page-visit.service';
 import { UserRole } from '../../common/helpers/types/permission';
+import { SpaceCaslAction } from '../casl/interfaces/space-ability.type';
 
 describe('PageVisitService', () => {
   const page = {
@@ -29,7 +30,7 @@ describe('PageVisitService', () => {
     };
     const spaceAbility = {
       createForUser: jest.fn().mockResolvedValue({
-        cannot: jest.fn().mockReturnValue(false),
+        can: jest.fn().mockReturnValue(true),
       }),
     };
     const service = new PageVisitService(
@@ -88,59 +89,63 @@ describe('PageVisitService', () => {
     expect(pageVisitRepo.upsert).not.toHaveBeenCalled();
   });
 
-  it('filters recent visits using current space and page permissions', async () => {
-    const { service, pageVisitRepo, pagePermissionRepo, spaceAbility } =
-      createSubject();
-    const visible = {
-      id: 'visit-1',
-      pageId: 'page-1',
-      lastVisitedAt: new Date('2026-09-21T08:00:00.000Z'),
-      title: 'Visible page',
-      icon: null,
-      slugId: 'visible-abc',
-      spaceId: 'space-1',
-      spaceName: 'Product',
-      spaceSlug: 'product',
-      spaceLogo: null,
-    };
-    const revoked = {
-      ...visible,
-      id: 'visit-2',
-      pageId: 'page-2',
-      title: 'Revoked page',
-    };
-    const removedSpace = {
-      ...visible,
-      id: 'visit-3',
-      pageId: 'page-3',
-      spaceId: 'space-2',
-      title: 'Removed space page',
-    };
-    pageVisitRepo.findRecent.mockResolvedValue(
-      recentBatch([visible, revoked, removedSpace]),
-    );
-    spaceAbility.createForUser.mockImplementation(async (_user, spaceId) => ({
-      cannot: jest.fn().mockReturnValue(spaceId === 'space-2'),
-    }));
-    pagePermissionRepo.filterAccessiblePageIds.mockResolvedValue(['page-1']);
-
-    const result = await service.findRecent({
-      user,
-      workspace,
-      limit: 15,
-    });
-
-    expect(result.items).toEqual([
-      expect.objectContaining({
+  it.each([SpaceCaslAction.Read, SpaceCaslAction.ReadAssigned])(
+    'filters recent visits using %s space access and current page permissions',
+    async (allowedAction) => {
+      const { service, pageVisitRepo, pagePermissionRepo, spaceAbility } =
+        createSubject();
+      const visible = {
+        id: 'visit-1',
         pageId: 'page-1',
-        page: expect.objectContaining({ title: 'Visible page' }),
-      }),
-    ]);
-    expect(pagePermissionRepo.filterAccessiblePageIds).toHaveBeenCalledWith({
-      pageIds: ['page-1', 'page-2'],
-      userId: 'user-1',
-    });
-  });
+        lastVisitedAt: new Date('2026-09-21T08:00:00.000Z'),
+        title: 'Visible page',
+        icon: null,
+        slugId: 'visible-abc',
+        spaceId: 'space-1',
+        spaceName: 'Product',
+        spaceSlug: 'product',
+        spaceLogo: null,
+      };
+      const revoked = {
+        ...visible,
+        id: 'visit-2',
+        pageId: 'page-2',
+        title: 'Revoked page',
+      };
+      const removedSpace = {
+        ...visible,
+        id: 'visit-3',
+        pageId: 'page-3',
+        spaceId: 'space-2',
+        title: 'Removed space page',
+      };
+      pageVisitRepo.findRecent.mockResolvedValue(
+        recentBatch([visible, revoked, removedSpace]),
+      );
+      spaceAbility.createForUser.mockImplementation(async (_user, spaceId) => ({
+        can: (action: SpaceCaslAction) =>
+          spaceId === 'space-1' && action === allowedAction,
+      }));
+      pagePermissionRepo.filterAccessiblePageIds.mockResolvedValue(['page-1']);
+
+      const result = await service.findRecent({
+        user,
+        workspace,
+        limit: 15,
+      });
+
+      expect(result.items).toEqual([
+        expect.objectContaining({
+          pageId: 'page-1',
+          page: expect.objectContaining({ title: 'Visible page' }),
+        }),
+      ]);
+      expect(pagePermissionRepo.filterAccessiblePageIds).toHaveBeenCalledWith({
+        pageIds: ['page-1', 'page-2'],
+        userId: 'user-1',
+      });
+    },
+  );
 
   it('queries only visits from the last 30 days', async () => {
     const { service, pageVisitRepo } = createSubject();
@@ -180,7 +185,7 @@ describe('PageVisitService', () => {
       if (spaceId === 'space-revoked') {
         throw new NotFoundException('Space permissions not found');
       }
-      return { cannot: jest.fn().mockReturnValue(false) };
+      return { can: jest.fn().mockReturnValue(true) };
     });
 
     const result = await service.findRecent({ user, workspace, limit: 15 });
@@ -282,7 +287,7 @@ describe('PageVisitService', () => {
     spaceAbility.createForUser.mockImplementation(async (_user, spaceId) => {
       if (spaceId === 'space-revoked')
         throw new NotFoundException('Space permissions not found');
-      return { cannot: () => false };
+      return { can: () => true };
     });
     pagePermissionRepo.filterAccessiblePageIds.mockImplementation(
       async ({ pageIds }) => pageIds,

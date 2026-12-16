@@ -86,17 +86,23 @@ export class TemplateService {
   ) {}
 
   async list(user: User, workspace: Workspace, dto: ListTemplatesDto) {
-    const userSpaceIds = await this.spaceMemberRepo.getUserSpaceIds(user.id);
+    const userSpaceIds = await this.getTemplateSpaceIds(user);
     return this.listVisible(user, workspace, dto, userSpaceIds);
   }
 
   async listForMcp(user: User, workspace: Workspace, dto: ListTemplatesDto) {
-    const userSpaceIds = await this.spaceMemberRepo.getUserSpaceIds(user.id);
+    const userSpaceIds = await this.getTemplateSpaceIds(user);
     if (dto.spaceId) {
       await this.assertCanReadSpace(dto.spaceId, user, workspace);
       if (!userSpaceIds.includes(dto.spaceId)) userSpaceIds.push(dto.spaceId);
     }
     return this.listVisible(user, workspace, dto, userSpaceIds);
+  }
+
+  private getTemplateSpaceIds(user: User) {
+    return this.spaceMemberRepo.getUserSpaceIds(user.id, {
+      fullReadOnly: !isWorkspaceAdmin(user.role),
+    });
   }
 
   private async listVisible(
@@ -397,7 +403,11 @@ export class TemplateService {
       ) {
         throw new NotFoundException('Parent page not found');
       }
-      await this.pageAccessService.validateCanEdit(parent, user);
+      const { assignedOnly } = await this.pageAccessService.validateCanEdit(
+        parent,
+        user,
+      );
+      if (assignedOnly) throw new ForbiddenException();
     } else {
       await this.assertCanCreatePage(dto.spaceId, user);
     }
@@ -431,7 +441,7 @@ export class TemplateService {
   ): Promise<{ template: ResolvedTemplate; userSpaceIds: string[] }> {
     const builtin = findBuiltinTemplate(templateId);
     if (builtin) {
-      const userSpaceIds = await this.spaceMemberRepo.getUserSpaceIds(user.id);
+      const userSpaceIds = await this.getTemplateSpaceIds(user);
       return {
         template: this.builtinRow(builtin, workspace, user),
         userSpaceIds,
@@ -448,7 +458,7 @@ export class TemplateService {
     if (!template || template.deletedAt) {
       throw new NotFoundException('Template not found');
     }
-    const userSpaceIds = await this.spaceMemberRepo.getUserSpaceIds(user.id);
+    const userSpaceIds = await this.getTemplateSpaceIds(user);
     const visible =
       isWorkspaceAdmin(user.role) ||
       template.creatorId === user.id ||

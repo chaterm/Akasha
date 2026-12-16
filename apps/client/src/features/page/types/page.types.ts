@@ -27,6 +27,7 @@ export interface IPage {
   space: Partial<ISpace>;
   permissions?: {
     canEdit: boolean;
+    assignedOnly?: true;
     hasRestriction: boolean;
   };
 }

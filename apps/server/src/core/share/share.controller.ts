@@ -271,7 +271,11 @@ export class ShareController {
       throw new NotFoundException('Page not found');
     }
 
-    await this.pageAccessService.validateCanEdit(page, user);
+    const { assignedOnly } = await this.pageAccessService.validateCanEdit(
+      page,
+      user,
+    );
+    if (assignedOnly) throw new ForbiddenException();
     return share;
   }
 

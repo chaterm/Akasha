@@ -46,6 +46,35 @@ describe('SpaceMemberService personal space owner protection', () => {
     },
   );
 
+  it('does not allow collaborative access in a default personal space', async () => {
+    const service = createService();
+    service.spaceRepo.findById.mockResolvedValue({
+      personalOwnerId,
+      isDefaultPersonal: true,
+    });
+    await expect(
+      service.addMembersToSpaceBatch(
+        {
+          userIds: ['user-2'],
+          spaceId: 'personal-1',
+          role: SpaceRole.COLLABORATOR,
+        },
+        { id: personalOwnerId },
+        workspaceId,
+      ),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      service.updateSpaceMemberRole(
+        {
+          userId: 'user-2',
+          spaceId: 'personal-1',
+          role: SpaceRole.COLLABORATOR,
+        },
+        workspaceId,
+      ),
+    ).rejects.toThrow(BadRequestException);
+  });
+
   it('rejects removing the owner from a personal space', async () => {
     const service = createService();
 

@@ -58,7 +58,7 @@ describePostgres('space list ordering', () => {
       db,
     );
     spaceRepo = new SpaceRepo(db, undefined);
-    spaceMemberRepo = new SpaceMemberRepo(db, undefined, spaceRepo, undefined);
+    spaceMemberRepo = new SpaceMemberRepo(db, undefined, spaceRepo);
   });
 
   afterAll(async () => {

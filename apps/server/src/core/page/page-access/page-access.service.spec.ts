@@ -1,7 +1,8 @@
 import { withApiKeyAccess } from '../../../common/auth/api-key-access';
 import { UserRole } from '../../../common/helpers/types/permission';
 import { PageAccessService } from './page-access.service';
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { SpaceCaslAction } from '../../casl/interfaces/space-ability.type';
 import { UserType } from '../../../common/auth/user-type';
 
 describe('PageAccessService API key policy', () => {
@@ -49,6 +50,48 @@ describe('PageAccessService API key policy', () => {
       userRepo,
     };
   };
+
+  it('rejects an unshared page for an assigned-only member, even without restrictions', async () => {
+    const { service, spaceAbility, pagePermissionRepo } = createService();
+    spaceAbility.createForUser.mockResolvedValue({
+      can: (action: SpaceCaslAction) => action === SpaceCaslAction.ReadAssigned,
+    });
+    pagePermissionRepo.canUserEditPage.mockResolvedValue({
+      hasAnyRestriction: false,
+      canAccess: false,
+      canEdit: false,
+    });
+    await expect(service.validateCanView(page, apiUser)).rejects.toThrow(
+      ForbiddenException,
+    );
+    await expect(
+      service.validateCanViewWithPermissions(page, apiUser),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(service.validateCanEdit(page, apiUser)).rejects.toThrow(
+      ForbiddenException,
+    );
+    expect(pagePermissionRepo.canUserEditPage).toHaveBeenCalledWith(
+      apiUser.id,
+      page.id,
+      true,
+    );
+  });
+
+  it('allows an assigned-only member to edit a directly granted page but not manage it', async () => {
+    const { service, spaceAbility } = createService();
+    spaceAbility.createForUser.mockResolvedValue({
+      can: (action: SpaceCaslAction) => action === SpaceCaslAction.ReadAssigned,
+    });
+    await expect(
+      service.validateCanViewWithPermissions(page, apiUser),
+    ).resolves.toMatchObject({ canEdit: true, assignedOnly: true });
+    await expect(service.validateCanEdit(page, apiUser)).resolves.toMatchObject(
+      { hasRestriction: true },
+    );
+    await expect(service.assertNotAssignedOnly(page, apiUser)).rejects.toThrow(
+      ForbiddenException,
+    );
+  });
 
   it('checks access as the selected workspace user and returns every blocking page', async () => {
     const { service, pagePermissionRepo, userRepo } = createService();
