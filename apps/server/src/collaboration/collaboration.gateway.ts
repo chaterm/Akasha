@@ -4,6 +4,8 @@ import WebSocket from 'ws';
 import { AuthenticationExtension } from './extensions/authentication.extension';
 import { PersistenceExtension } from './extensions/persistence.extension';
 import { Injectable, Logger } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
+import { SPACE_ACCESS_CHANGED } from '../common/events/space-access-events';
 import { EnvironmentService } from '../integrations/environment/environment.service';
 import {
   createRetryStrategy,
@@ -16,6 +18,7 @@ import {
 } from './extensions/redis-sync';
 import { WsSocketWrapper } from './extensions/redis-sync/ws-socket-wrapper';
 import RedisClient from 'ioredis';
+import type { CollabAccessChange } from './extensions/redis-sync/redis-sync.types';
 import { pack, unpack } from 'msgpackr';
 import { nanoid } from 'nanoid';
 import * as os from 'node:os';
@@ -66,6 +69,9 @@ export class CollaborationGateway {
         unpack,
         // @ts-ignore
         customEvents: this.collabEventsService.getHandlers(this.hocuspocus),
+        onAccessChange: (change: CollabAccessChange) => {
+          void this.recheckSpaceConnections(change);
+        },
       });
       this.hocuspocus.configuration.extensions.push(this.redisSync);
       // @ts-ignore
@@ -117,6 +123,45 @@ export class CollaborationGateway {
     } else {
       this.hocuspocus.handleConnection(client, request);
     }
+  }
+
+  @OnEvent(SPACE_ACCESS_CHANGED)
+  async notifyAccessChange(change: CollabAccessChange): Promise<void> {
+    await this.recheckSpaceConnections(change);
+    if (this.redisSync) {
+      try {
+        await this.redisSync.publishAccessChange(change);
+      } catch (err) {
+        this.logger.error(
+          { err, spaceId: change.spaceId },
+          'Failed to broadcast collaboration access change',
+        );
+      }
+    }
+  }
+
+  private async recheckSpaceConnections(change: CollabAccessChange) {
+    const pending: Promise<void>[] = [];
+    const affected = change.userIds && new Set(change.userIds);
+    const pages =
+      change.pageIds && new Set(change.pageIds.map((id) => `page.${id}`));
+    for (const document of this.hocuspocus.documents.values()) {
+      if (pages && !pages.has(document.name)) continue;
+      for (const connection of document.getConnections()) {
+        const context = connection.context;
+        if (
+          !context?.user ||
+          (change.spaceId && context.spaceId !== change.spaceId)
+        )
+          continue;
+        if (affected && !affected.has(context.user.id)) continue;
+        if (!affected && !pages && !context.assignedOnly) continue;
+        pending.push(
+          this.authenticationExtension.recheckConnection(connection),
+        );
+      }
+    }
+    await Promise.all(pending);
   }
 
   getConnectionCount() {

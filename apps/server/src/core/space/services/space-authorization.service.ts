@@ -27,6 +27,7 @@ export class SpaceAuthorizationService {
       SpaceRole.ADMIN,
       SpaceRole.WRITER,
       SpaceRole.READER,
+      SpaceRole.COLLABORATOR,
     ]);
     const readableSpaceIds = new Set(
       roles

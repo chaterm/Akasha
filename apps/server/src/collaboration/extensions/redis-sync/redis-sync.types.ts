@@ -74,7 +74,11 @@ export type RSAMessageCustomEventComplete = {
   payload: unknown;
 };
 
+import type { SpaceAccessChange as CollabAccessChange } from '../../../common/events/space-access-events';
+export type { CollabAccessChange };
+
 export type RSAMessage =
+  | { type: 'accessChange'; change: CollabAccessChange; sender: string }
   | RSAMessageProxy
   | RSAMessageCloseProxy
   | RSAMessageUnload
@@ -111,6 +115,7 @@ export interface Configuration<TCE> {
   customEventTTL?: number;
   prefix?: string;
   customEvents?: TCE;
+  onAccessChange?: (change: CollabAccessChange) => void;
 }
 
 export type BaseWebSocket = EventEmitter & {

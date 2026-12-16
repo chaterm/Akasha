@@ -35,7 +35,12 @@ export class SpacePaginationOptions {
   adminView: boolean;
 
   @IsOptional()
-  @IsIn([SpaceRole.ADMIN, SpaceRole.WRITER, SpaceRole.READER])
+  @IsIn([
+    SpaceRole.ADMIN,
+    SpaceRole.WRITER,
+    SpaceRole.READER,
+    SpaceRole.COLLABORATOR,
+  ])
   role?: SpaceRole;
 
   @IsOptional()

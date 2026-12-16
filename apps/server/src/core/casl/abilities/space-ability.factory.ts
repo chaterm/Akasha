@@ -91,6 +91,8 @@ export default class SpaceAbilityFactory {
         return buildSpaceWriterAbility();
       case SpaceRole.READER:
         return buildSpaceReaderAbility();
+      case SpaceRole.COLLABORATOR:
+        return buildSpaceCollaboratorAbility();
       default:
         throw new NotFoundException('Space permissions not found');
     }
@@ -127,5 +129,14 @@ function buildSpaceReaderAbility() {
   can(SpaceCaslAction.Read, SpaceCaslSubject.Member);
   can(SpaceCaslAction.Read, SpaceCaslSubject.Page);
   can(SpaceCaslAction.Read, SpaceCaslSubject.Share);
+  return build();
+}
+
+function buildSpaceCollaboratorAbility() {
+  const { can, build } = new AbilityBuilder<MongoAbility<ISpaceAbility>>(
+    createMongoAbility,
+  );
+  can(SpaceCaslAction.Read, SpaceCaslSubject.Settings);
+  can(SpaceCaslAction.ReadAssigned, SpaceCaslSubject.Page);
   return build();
 }

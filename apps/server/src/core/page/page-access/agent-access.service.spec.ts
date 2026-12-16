@@ -28,6 +28,7 @@ function subject(overrides: Record<string, any> = {}) {
       .fn()
       .mockResolvedValue({ canEdit: true, hasRestriction: false }),
     validateCanEdit: jest.fn().mockResolvedValue({ hasRestriction: false }),
+    assertNotAssignedOnly: jest.fn().mockResolvedValue(undefined),
     ...overrides.pageAccessService,
   };
   const service = new AgentAccessService(

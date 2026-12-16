@@ -10,10 +10,7 @@ import { PageAccessService } from '../page/page-access/page-access.service';
 import SpaceAbilityFactory from '../casl/abilities/space-ability.factory';
 import { User, Workspace } from '@akasha/db/types/entity.types';
 import { UserRole } from '../../common/helpers/types/permission';
-import {
-  SpaceCaslAction,
-  SpaceCaslSubject,
-} from '../casl/interfaces/space-ability.type';
+import { canReadPageScope } from '../casl/interfaces/space-ability.type';
 import { WithJobContext } from '../../common/logger/with-job-context.decorator';
 
 const RETENTION_DAYS = 30;
@@ -91,10 +88,7 @@ export class PageVisitService {
                 input.user,
                 spaceId,
               );
-              spaceAccess.set(
-                spaceId,
-                !ability.cannot(SpaceCaslAction.Read, SpaceCaslSubject.Page),
-              );
+              spaceAccess.set(spaceId, canReadPageScope(ability));
             } catch (error) {
               if (!(error instanceof NotFoundException)) throw error;
               spaceAccess.set(spaceId, false);

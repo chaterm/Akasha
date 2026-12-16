@@ -10,6 +10,8 @@ import { KyselyDB, KyselyTransaction } from '@akasha/db/types/kysely.types';
 import { SpaceMemberRepo } from '@akasha/db/repos/space/space-member.repo';
 import { SpaceListOptions } from '@akasha/db/repos/space/types';
 import { GroupUserRepo } from '@akasha/db/repos/group/group-user.repo';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { SPACE_ACCESS_CHANGED } from '../../../common/events/space-access-events';
 import { AddSpaceMembersDto } from '../dto/add-space-members.dto';
 import { InjectKysely } from 'nestjs-kysely';
 import { Space, SpaceMember, User } from '@akasha/db/types/entity.types';
@@ -39,6 +41,7 @@ export class SpaceMemberService {
     private favoriteRepo: FavoriteRepo,
     @InjectKysely() private readonly db: KyselyDB,
     @Inject(AUDIT_SERVICE) private readonly auditService: IAuditService,
+    private readonly events: EventEmitter2,
   ) {}
 
   async addUserToSpace(
@@ -112,6 +115,7 @@ export class SpaceMemberService {
     if (!space) {
       throw new NotFoundException('Space not found');
     }
+    this.assertRoleAvailable(space, dto.role);
     if (space.personalOwnerId && !space.isDefaultPersonal) {
       throw new ForbiddenException(
         'Members cannot be invited to a self-created personal space',
@@ -305,6 +309,13 @@ export class SpaceMemberService {
       );
     });
 
+    if (affectedUserIds.length) {
+      await this.events.emitAsync(SPACE_ACCESS_CHANGED, {
+        spaceId: dto.spaceId,
+        userIds: affectedUserIds,
+      });
+    }
+
     this.auditService.log({
       event: AuditEvent.SPACE_MEMBER_REMOVED,
       resourceType: AuditResource.SPACE_MEMBER,
@@ -331,6 +342,7 @@ export class SpaceMemberService {
     if (!space) {
       throw new NotFoundException('Space not found');
     }
+    this.assertRoleAvailable(space, dto.role);
     if (
       dto.userId &&
       space.personalOwnerId === dto.userId &&
@@ -387,6 +399,15 @@ export class SpaceMemberService {
       dto.spaceId,
     );
 
+    const userIds = dto.userId
+      ? [dto.userId]
+      : await this.groupUserRepo.getUserIdsByGroupId(dto.groupId);
+    if (userIds.length)
+      await this.events.emitAsync(SPACE_ACCESS_CHANGED, {
+        spaceId: dto.spaceId,
+        userIds,
+      });
+
     this.auditService.log({
       event: AuditEvent.SPACE_MEMBER_ROLE_CHANGED,
       resourceType: AuditResource.SPACE_MEMBER,
@@ -417,6 +438,14 @@ export class SpaceMemberService {
           ErrorCode.SPACE_LAST_ADMIN,
           'There must be at least one space admin with full access',
         ),
+      );
+    }
+  }
+
+  private assertRoleAvailable(space: Space, role: string) {
+    if (role === SpaceRole.COLLABORATOR && space.personalOwnerId) {
+      throw new BadRequestException(
+        'Collaborative access is only available in public spaces',
       );
     }
   }

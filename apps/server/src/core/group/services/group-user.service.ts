@@ -22,6 +22,8 @@ import {
 } from '../../../integrations/audit/audit.service';
 import { dbOrTx } from '@akasha/db/utils';
 import { UserType } from '../../../common/auth/user-type';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { SPACE_ACCESS_CHANGED } from '../../../common/events/space-access-events';
 import { ErrorCode, errorBody } from '../../../common/errors/error-codes';
 
 @Injectable()
@@ -36,6 +38,7 @@ export class GroupUserService {
     private readonly favoriteRepo: FavoriteRepo,
     @InjectKysely() private readonly db: KyselyDB,
     @Inject(AUDIT_SERVICE) private readonly auditService: IAuditService,
+    private readonly events: EventEmitter2,
   ) {}
 
   async getGroupUsers(
@@ -160,6 +163,8 @@ export class GroupUserService {
         );
       }
     });
+
+    await this.events.emitAsync(SPACE_ACCESS_CHANGED, { userIds: [userId] });
 
     this.auditService.log({
       event: AuditEvent.GROUP_MEMBER_REMOVED,

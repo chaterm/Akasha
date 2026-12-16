@@ -22,7 +22,7 @@ import { IRemoveSpaceMember } from "@/features/space/types/space.types.ts";
 import RoleSelectMenu from "@/components/ui/role-select-menu.tsx";
 import {
   getSpaceRoleLabel,
-  spaceRoleData,
+  getSpaceRoles,
 } from "@/features/space/types/space-role-data.ts";
 import { formatMemberCount } from "@/lib";
 import { useTranslation } from "react-i18next";
@@ -204,7 +204,7 @@ export default function SpaceMembersList({
                         <Text fz="sm">{t(getSpaceRoleLabel(member.role))}</Text>
                       ) : (
                         <RoleSelectMenu
-                          roles={spaceRoleData}
+                          roles={getSpaceRoles(!personalOwnerId)}
                           roleName={getSpaceRoleLabel(member.role)}
                           onChange={(newRole) =>
                             handleRoleChange(

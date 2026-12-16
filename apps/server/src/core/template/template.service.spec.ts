@@ -176,7 +176,14 @@ describe('TemplateService', () => {
       db as any,
       spaceRepo as any,
     );
-    return { service, templateRepo, pageService, pageAccessService, spaceRepo };
+    return {
+      service,
+      templateRepo,
+      pageService,
+      pageAccessService,
+      spaceRepo,
+      spaceMemberRepo,
+    };
   };
 
   describe('MCP template reads', () => {
@@ -445,6 +452,26 @@ describe('TemplateService', () => {
   });
 
   describe('可见性与管理', () => {
+    it('excludes collaborator-only spaces when listing or reading templates', async () => {
+      const { service, templateRepo, spaceMemberRepo } = createSubject({
+        template: row({ creatorId: 'other' }),
+      });
+      spaceMemberRepo.getUserSpaceIds.mockImplementation(
+        async (_userId, options) =>
+          options?.fullReadOnly ? ['space-2'] : ['space-1', 'space-2'],
+      );
+
+      await service.list(member, ws(), { limit: 10 });
+      await service.listForMcp(member, ws(), { limit: 10 });
+      expect(templateRepo.findTemplates).toHaveBeenCalledTimes(2);
+      for (const call of templateRepo.findTemplates.mock.calls) {
+        expect(call[1]).toEqual(['space-2']);
+      }
+      await expect(service.getById('t1', member, ws())).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
     it('模板创建者可以看到自己的模板，即使指定的空间不在访问范围内', async () => {
       const { service } = createSubject({
         template: row({
@@ -887,6 +914,25 @@ describe('TemplateService', () => {
       });
       await expect(
         service.use({ templateId: 't1', spaceId: 'space-1' }, member, ws()),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(pageService.create).not.toHaveBeenCalled();
+    });
+
+    it('不允许仅持有父页编辑授权的协作者使用模板新建子页', async () => {
+      const { service, pageAccessService, pageService } = createSubject({
+        template: row({ allSpaces: true, spaceIds: [] }),
+        page: { id: 'p1', workspaceId: 'ws-1', spaceId: 'space-1' },
+      });
+      pageAccessService.validateCanEdit.mockResolvedValue({
+        assignedOnly: true,
+        hasRestriction: true,
+      });
+      await expect(
+        service.use(
+          { templateId: 't1', spaceId: 'space-1', parentPageId: 'p1' },
+          member,
+          ws(),
+        ),
       ).rejects.toBeInstanceOf(ForbiddenException);
       expect(pageService.create).not.toHaveBeenCalled();
     });

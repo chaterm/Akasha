@@ -42,7 +42,11 @@ export class AgentAccessService {
     context: AgentAccessContext,
     page: Page,
     user: User,
-  ): Promise<{ canEdit: boolean; hasRestriction: boolean }> {
+  ): Promise<{
+    canEdit: boolean;
+    hasRestriction: boolean;
+    assignedOnly?: true;
+  }> {
     if (page.deletedAt) {
       throw new ForbiddenException();
     }
@@ -55,7 +59,7 @@ export class AgentAccessService {
     context: AgentAccessContext,
     page: Page,
     user: User,
-  ): Promise<{ hasRestriction: boolean }> {
+  ): Promise<{ hasRestriction: boolean; assignedOnly?: true }> {
     if (page.deletedAt) {
       throw new ForbiddenException();
     }
@@ -80,5 +84,6 @@ export class AgentAccessService {
       throw new ForbiddenException();
     }
     await this.assertPageWritable(context, parentPage, user);
+    await this.pageAccessService.assertNotAssignedOnly(parentPage, user);
   }
 }

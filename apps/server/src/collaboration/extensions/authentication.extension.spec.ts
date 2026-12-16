@@ -110,6 +110,55 @@ describe('AuthenticationExtension', () => {
     ).rejects.toThrow(UnauthorizedException);
   });
 
+  it('requires a direct page grant for a collaborator and closes a revoked connection', async () => {
+    const { extension, spaceMemberRepo, pagePermissionRepo } = createSubject(
+      UserRole.MEMBER,
+    );
+    spaceMemberRepo.getUserSpaceRoles.mockResolvedValue([
+      { userId: 'user-1', role: SpaceRole.COLLABORATOR },
+    ]);
+    pagePermissionRepo.canUserEditPage.mockResolvedValue({
+      hasAnyRestriction: true,
+      canAccess: true,
+      canEdit: true,
+    });
+    const data = payload(false);
+    const context = await extension.onAuthenticate(data as any);
+    expect(context.assignedOnly).toBe(true);
+    expect(data.connectionConfig.readOnly).toBe(false);
+    expect(pagePermissionRepo.canUserEditPage).toHaveBeenCalledWith(
+      'user-1',
+      'page-1',
+      true,
+    );
+
+    const connection = {
+      context,
+      document: { name: 'page.page-1' },
+      readOnly: false,
+      close: jest.fn(),
+    };
+    pagePermissionRepo.canUserEditPage.mockResolvedValue({
+      hasAnyRestriction: true,
+      canAccess: true,
+      canEdit: false,
+    });
+    await extension.recheckConnection(connection as any);
+    expect(connection.readOnly).toBe(true);
+    expect(connection.close).not.toHaveBeenCalled();
+
+    pagePermissionRepo.canUserEditPage.mockResolvedValue({
+      hasAnyRestriction: false,
+      canAccess: false,
+      canEdit: false,
+    });
+    await extension.recheckConnection(connection as any);
+    expect(connection.close).toHaveBeenCalledTimes(1);
+    await expect(
+      extension.onAuthenticate(payload(false) as any),
+    ).rejects.toThrow(UnauthorizedException);
+  });
+
   it('keeps ordinary space readers read-only', async () => {
     const { extension, spaceMemberRepo } = createSubject(UserRole.MEMBER);
     spaceMemberRepo.getUserSpaceRoles.mockResolvedValue([

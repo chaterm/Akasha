@@ -201,7 +201,13 @@ export class ShareRepo {
       .select((eb) => this.withSpace(eb, userId))
       .select((eb) => this.withCreator(eb))
       .where(activeShare())
-      .where('spaceId', 'in', this.spaceMemberRepo.getUserSpaceIdsQuery(userId));
+      .where(
+        'spaceId',
+        'in',
+        this.spaceMemberRepo.getUserSpaceIdsQuery(userId, {
+          fullReadOnly: true,
+        }),
+      );
 
     return executeWithCursorPagination(query, {
       perPage: pagination.limit,

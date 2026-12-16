@@ -81,7 +81,7 @@ describePostgres(
       validateCanView: jest.fn(async (page: { id: string }) => {
         if (denied.has(page.id)) throw new ForbiddenException();
       }),
-      validateCanEdit: jest.fn().mockResolvedValue(undefined),
+      validateCanEdit: jest.fn().mockResolvedValue({ hasRestriction: false }),
     };
     const template = {
       id: BUILTIN_WEEKLY_REPORT_ID,

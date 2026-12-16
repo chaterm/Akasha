@@ -173,7 +173,11 @@ export class WeeklyReportService {
 
   private async writable(ctx: McpToolContext, target: Target) {
     if (target.parent) {
-      await this.pageAccess.validateCanEdit(target.parent, ctx.user);
+      const { assignedOnly } = await this.pageAccess.validateCanEdit(
+        target.parent,
+        ctx.user,
+      );
+      if (assignedOnly) throw new ForbiddenException();
       if (target.parent.isLocked)
         this.error(
           'PARENT_LOCKED',

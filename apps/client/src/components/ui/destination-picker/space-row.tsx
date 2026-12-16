@@ -31,7 +31,8 @@ export function SpaceRow({
   const [expanded, setExpanded] = useState(false);
 
   const writable =
-    !!space.membership?.role && space.membership.role !== SpaceRole.READER;
+    space.membership?.role === SpaceRole.ADMIN ||
+    space.membership?.role === SpaceRole.WRITER;
   const isSelected = space.id === selectedId;
 
   const rowClasses = [
@@ -92,12 +93,7 @@ export function SpaceRow({
 
       <div className={classes.pageTitle}>{space.name}</div>
 
-      {!writable && (
-        <IconLock
-          size={14}
-          color="var(--mantine-color-gray-5)"
-        />
-      )}
+      {!writable && <IconLock size={14} color="var(--mantine-color-gray-5)" />}
     </div>
   );
 

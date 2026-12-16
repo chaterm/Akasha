@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Inject,
   Injectable,
@@ -30,6 +31,9 @@ import {
   AUDIT_SERVICE,
   IAuditService,
 } from '../../integrations/audit/audit.service';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { SPACE_ACCESS_CHANGED } from '../../common/events/space-access-events';
+import { SpaceRole } from '../../common/helpers/types/permission';
 import { ErrorCode, errorBody } from '../../common/errors/error-codes';
 
 @Injectable()
@@ -41,6 +45,7 @@ export class SsoGroupService {
     private readonly groupService: GroupService,
     private readonly spaceRepo: SpaceRepo,
     @Inject(AUDIT_SERVICE) private readonly auditService: IAuditService,
+    private readonly events: EventEmitter2,
   ) {}
 
   private async lockGroupNames(
@@ -254,8 +259,8 @@ export class SsoGroupService {
   async DeleteGroupUser(dto: GroupMembersDto): Promise<void> {
     const { group, workspaceId } = await this.externalGroup(dto.groupName);
     const emails = dto.emails.map((email) => email.toLowerCase());
-    await executeTx(this.db, async (trx) => {
-      await trx
+    const removed = await executeTx(this.db, async (trx) => {
+      return trx
         .deleteFrom('groupUsers')
         .where('groupId', '=', group.id)
         .where(
@@ -267,8 +272,13 @@ export class SsoGroupService {
             .where('workspaceId', '=', workspaceId)
             .where(sql`LOWER(email)`, 'in', emails),
         )
+        .returning('userId')
         .execute();
     });
+    if (removed.length)
+      await this.events.emitAsync(SPACE_ACCESS_CHANGED, {
+        userIds: removed.map(({ userId }) => userId),
+      });
     this.auditService.log({
       event: AuditEvent.GROUP_MEMBER_REMOVED,
       resourceType: AuditResource.GROUP,
@@ -295,10 +305,35 @@ export class SsoGroupService {
       .execute();
   }
 
+  private assertSpaceRoleAvailable(
+    space: { personalOwnerId: string | null },
+    role: SpaceRole,
+  ) {
+    if (role === SpaceRole.COLLABORATOR && space.personalOwnerId) {
+      throw new BadRequestException(
+        'Collaborative access is only available in public spaces',
+      );
+    }
+  }
+
+  private async notifyGroupSpaceAccessChange(spaceId: string, groupId: string) {
+    const members = await this.db
+      .selectFrom('groupUsers')
+      .select('userId')
+      .where('groupId', '=', groupId)
+      .execute();
+    if (members.length)
+      await this.events.emitAsync(SPACE_ACCESS_CHANGED, {
+        spaceId,
+        userIds: members.map(({ userId }) => userId),
+      });
+  }
+
   async CreateGroupSpacePermission(dto: CreateGroupSpacePermissionDto) {
     const { group, workspaceId } = await this.externalGroup(dto.groupName);
     const space = await this.spaceRepo.findBySlug(dto.spaceSlug, workspaceId);
     if (!space) throw new NotFoundException('Space not found');
+    this.assertSpaceRoleAvailable(space, dto.role);
     await executeTx(this.db, async (trx) => {
       await trx
         .insertInto('spaceMembers')
@@ -320,6 +355,7 @@ export class SsoGroupService {
     const { group, workspaceId } = await this.externalGroup(dto.groupName);
     const space = await this.spaceRepo.findBySlug(dto.spaceSlug, workspaceId);
     if (!space) throw new NotFoundException('Space not found');
+    this.assertSpaceRoleAvailable(space, dto.role);
     const result = await this.db
       .updateTable('spaceMembers')
       .set({ role: dto.role, updatedAt: new Date() })
@@ -329,6 +365,7 @@ export class SsoGroupService {
     if (Number(result.numUpdatedRows) === 0) {
       throw new NotFoundException('Group space permission not found');
     }
+    await this.notifyGroupSpaceAccessChange(space.id, group.id);
     this.auditService.log({
       event: AuditEvent.SPACE_MEMBER_ROLE_CHANGED,
       resourceType: AuditResource.SPACE_MEMBER,
@@ -352,6 +389,7 @@ export class SsoGroupService {
         .where('spaceId', '=', space.id)
         .execute();
     });
+    await this.notifyGroupSpaceAccessChange(space.id, group.id);
     this.auditService.log({
       event: AuditEvent.SPACE_MEMBER_REMOVED,
       resourceType: AuditResource.SPACE_MEMBER,
