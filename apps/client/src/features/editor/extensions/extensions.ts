@@ -8,7 +8,6 @@ import { Placeholder, CharacterCount, UndoRedo } from "@tiptap/extensions";
 import { Superscript } from "@tiptap/extension-superscript";
 import SubScript from "@tiptap/extension-subscript";
 import { Typography } from "@tiptap/extension-typography";
-import { TextStyle } from "@tiptap/extension-text-style";
 import { Color } from "@tiptap/extension-color";
 import { Youtube } from "@tiptap/extension-youtube";
 import SlashCommand, {
@@ -54,6 +53,7 @@ import {
   Subpages,
   Heading,
   Highlight,
+  TextStyle,
   Indent,
   ListItem,
   TaskItem,

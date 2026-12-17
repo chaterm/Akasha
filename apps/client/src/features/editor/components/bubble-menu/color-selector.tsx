@@ -1,4 +1,4 @@
-import React, { Dispatch, FC, SetStateAction } from "react";
+import React, { Dispatch, FC, SetStateAction, useState } from "react";
 import { IconCheck, IconChevronDown } from "@tabler/icons-react";
 import {
   Button,
@@ -176,6 +176,14 @@ export const ColorSelector: FC<ColorSelectorProps> = ({
   setIsOpen,
 }) => {
   const { t } = useTranslation();
+  const [trapFocus, setTrapFocus] = useState(false);
+
+  const togglePanel = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const nextOpen = !isOpen;
+    const fromPointer = event.detail !== 0;
+    setTrapFocus(nextOpen && !fromPointer);
+    setIsOpen(nextOpen);
+  };
 
   const editorState = useEditorState({
     editor,
@@ -217,7 +225,7 @@ export const ColorSelector: FC<ColorSelectorProps> = ({
       width={220}
       opened={isOpen}
       onChange={setIsOpen}
-      trapFocus
+      trapFocus={trapFocus}
       withArrow
     >
       <Popover.Target>
@@ -227,7 +235,7 @@ export const ColorSelector: FC<ColorSelectorProps> = ({
             radius="0"
             rightSection={<IconChevronDown size={16} />}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => setIsOpen(!isOpen)}
+            onClick={togglePanel}
             data-text-color={activeColorItem?.color || ""}
             data-highlight-color={activeHighlightItem?.color || ""}
             className={clsx(["color-selector-trigger", classes.buttonRoot])}
@@ -254,7 +262,7 @@ export const ColorSelector: FC<ColorSelectorProps> = ({
                 {TEXT_COLORS.map(({ name, color }, index) => {
                   const applyTextColor = () => {
                     if (name === "Default") {
-                      editor.commands.unsetColor();
+                      editor.chain().focus().unsetColor().run();
                     } else {
                       editor
                         .chain()
@@ -269,7 +277,9 @@ export const ColorSelector: FC<ColorSelectorProps> = ({
                     <Box
                       role="button"
                       tabIndex={0}
-                      data-autofocus={index === 0 ? true : undefined}
+                      data-autofocus={
+                        trapFocus && index === 0 ? true : undefined
+                      }
                       data-color-grid="text"
                       data-color-index={index}
                       className={classes.colorSwatch}
@@ -317,7 +327,7 @@ export const ColorSelector: FC<ColorSelectorProps> = ({
                 {HIGHLIGHT_COLORS.map(({ name, color }, index) => {
                   const applyHighlight = () => {
                     if (name === "Default") {
-                      editor.commands.unsetHighlight();
+                      editor.chain().focus().unsetHighlight().run();
                     } else {
                       editor
                         .chain()
@@ -386,8 +396,7 @@ export const ColorSelector: FC<ColorSelectorProps> = ({
               data-color-grid="remove"
               className={classes.removeColor}
               onClick={() => {
-                editor.commands.unsetColor();
-                editor.commands.unsetHighlight();
+                editor.chain().focus().unsetColor().unsetHighlight().run();
                 setIsOpen(false);
               }}
               onKeyDown={(e) => {
