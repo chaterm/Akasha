@@ -24,6 +24,7 @@ export * from "./lib/subpages";
 export * from "./lib/transclusion";
 export * from "./lib/highlight";
 export * from "./lib/text-style";
+export * from "./lib/color-value";
 export * from "./lib/indent";
 export * from "./lib/list-item";
 export * from "./lib/heading/heading";

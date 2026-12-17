@@ -1,6 +1,15 @@
 /* Highlight colors with dark mode support */
 
 .ProseMirror {
+  /* Custom colors picked from the palette. Listed first so the tuned preset
+     rules below override it; presets keep their hand-picked dark values. */
+  mark[data-color] {
+    background-color: light-dark(
+      var(--highlight-color),
+      color-mix(in srgb, var(--highlight-color) 35%, transparent)
+    ) !important;
+  }
+
   /* Blue */
   mark[data-color="#98d8f2"] {
     background-color: light-dark(
@@ -75,103 +84,33 @@
 }
 
 
-/* Color selector trigger button styles */
-.color-selector-trigger[data-text-color="#2563EB"] {
-    color: #2563EB !important;
+/* Color selector trigger button styles.
+   Driven by CSS variables so any picked color works, not just the presets. */
+.color-selector-trigger[data-has-text-color="true"] {
+  color: var(--trigger-text-color) !important;
 }
 
-.color-selector-trigger[data-text-color="#008A00"] {
-    color: #008A00 !important;
+.color-selector-trigger[data-has-highlight="true"] {
+  background-color: light-dark(
+    var(--trigger-highlight-color),
+    color-mix(in srgb, var(--trigger-highlight-color) 55%, transparent)
+  ) !important;
 }
 
-.color-selector-trigger[data-text-color="#9333EA"] {
-    color: #9333EA !important;
-}
-
-.color-selector-trigger[data-text-color="#E00000"] {
-    color: #E00000 !important;
-}
-
-.color-selector-trigger[data-text-color="#EAB308"] {
-    color: #EAB308 !important;
-}
-
-.color-selector-trigger[data-text-color="#FFA500"] {
-    color: #FFA500 !important;
-}
-
-.color-selector-trigger[data-text-color="#BA4081"] {
-    color: #BA4081 !important;
-}
-
-.color-selector-trigger[data-text-color="#A8A29E"] {
-    color: #A8A29E !important;
-}
-
-.color-selector-trigger[data-text-color="#92400E"] {
-    color: #92400E !important;
-}
-
-/* Highlight background colors with light-dark support - solid colors for trigger button */
-.color-selector-trigger[data-highlight-color="#98d8f2"] {
-    background-color: light-dark(
-            rgb(224 242 254),
-            rgb(30 64 175)
-    ) !important;
-}
-
-.color-selector-trigger[data-highlight-color="#7edb6c"] {
-    background-color: light-dark(
-            rgb(220 252 231),
-            rgb(21 128 61)
-    ) !important;
-}
-
-.color-selector-trigger[data-highlight-color="#e0d6ed"] {
-    background-color: light-dark(
-            rgb(243 232 255),
-            rgb(107 33 168)
-    ) !important;
-}
-
-.color-selector-trigger[data-highlight-color="#ffc6c2"] {
-    background-color: light-dark(
-            rgb(255 228 230),
-            rgb(185 28 28)
-    ) !important;
-}
-
-.color-selector-trigger[data-highlight-color="#faf594"] {
-    background-color: light-dark(
-            rgb(254 249 195),
-            rgb(161 98 7)
-    ) !important;
-}
-
-.color-selector-trigger[data-highlight-color="#f5c8a9"] {
-    background-color: light-dark(
-            rgb(251 236 221),
-            rgb(194 65 12)
-    ) !important;
-}
-
-.color-selector-trigger[data-highlight-color="#f5cfe0"] {
-    background-color: light-dark(
-            rgb(252 241 246),
-            rgb(157 23 77)
-    ) !important;
-}
-
-.color-selector-trigger[data-highlight-color="#dfdfd7"] {
-    background-color: light-dark(
-            rgb(238 238 235),
-            rgb(115 115 115)
-    ) !important;
-}
-
-.color-selector-trigger[data-highlight-color="#d7c4b7"] {
-    background-color: light-dark(
-            rgb(215 196 183),
-            rgb(120 53 15)
-    ) !important;
+/* Selection spans several colors, so no single one can tint the "A".
+   A gradient makes the mixed state visible without implying a specific color.
+   Scoped to the letter span so the chevron icon keeps its own color. */
+.color-selector-trigger[data-mixed="true"] .color-selector-letter {
+  background-image: linear-gradient(
+    90deg,
+    #2563eb,
+    #9333ea,
+    #e00000,
+    #eab308,
+    #008a00
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
 }
