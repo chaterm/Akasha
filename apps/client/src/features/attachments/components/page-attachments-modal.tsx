@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActionIcon,
+  Badge,
+  SegmentedControl,
   Anchor,
   Center,
   Group,
@@ -68,6 +70,7 @@ type PageAttachmentsListProps = {
 function PageAttachmentsList({ pageId, readOnly }: PageAttachmentsListProps) {
   const { t } = useTranslation();
   const [search, setSearch] = useState("");
+  const [archived, setArchived] = useState(false);
   const {
     data,
     isLoading,
@@ -76,19 +79,23 @@ function PageAttachmentsList({ pageId, readOnly }: PageAttachmentsListProps) {
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
-  } = usePageAttachmentsQuery(pageId, search);
+  } = usePageAttachmentsQuery(pageId, search, archived);
   const deleteAttachmentMutation = useDeleteAttachmentMutation(pageId);
 
   const { spaceSlug } = useParams();
   const { data: space } = useSpaceQuery(spaceSlug);
   const spaceAbility = useSpaceAbility(space?.membership?.permissions);
   const canDelete =
+    !archived &&
     !readOnly &&
     spaceAbility.can(SpaceCaslAction.Manage, SpaceCaslSubject.Settings);
 
   const attachments = useMemo(
-    () => data?.pages.flatMap((page) => page.items) ?? [],
-    [data],
+    () =>
+      data?.pages
+        .flatMap((page) => page.items)
+        .filter((file) => (file.confluenceVersion != null) === archived) ?? [],
+    [data, archived],
   );
 
   const loadMoreRef = useRef<HTMLDivElement>(null);
@@ -132,6 +139,16 @@ function PageAttachmentsList({ pageId, readOnly }: PageAttachmentsListProps) {
 
   return (
     <>
+      <SegmentedControl
+        mb="sm"
+        aria-label={t("Attachments")}
+        value={archived ? "history" : "current"}
+        onChange={(value) => setArchived(value === "history")}
+        data={[
+          { value: "current", label: t("Current attachments") },
+          { value: "history", label: t("Historical attachments") },
+        ]}
+      />
       <SearchInput
         onSearch={handleSearch}
         placeholder={t("Search attachments...")}
@@ -152,7 +169,9 @@ function PageAttachmentsList({ pageId, readOnly }: PageAttachmentsListProps) {
           <Text size="sm" c="dimmed">
             {search
               ? t("No results found")
-              : t("No attachments on this page yet.")}
+              : archived
+                ? t("No historical attachments on this page.")
+                : t("No attachments on this page yet.")}
           </Text>
         </Center>
       ) : (
@@ -212,7 +231,10 @@ function AttachmentRow({ attachment, onDelete }: AttachmentRowProps) {
         </Text>
       </div>
 
-      {attachment.creator && (
+      {attachment.confluenceVersion != null && (
+        <Badge variant="light">v{attachment.confluenceVersion}</Badge>
+      )}
+      {attachment.confluenceVersion == null && attachment.creator && (
         <Tooltip
           label={t("Uploaded by {{name}}", { name: attachment.creator.name })}
           withArrow

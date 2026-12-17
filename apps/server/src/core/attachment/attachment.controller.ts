@@ -226,7 +226,7 @@ export class AttachmentController {
       }
 
       const page = await this.pageRepo.findById(attachment.pageId);
-      if (!page) {
+      if (!page || (attachment.confluenceVersion != null && page.deletedAt)) {
         throw new NotFoundException();
       }
 
@@ -468,8 +468,34 @@ export class AttachmentController {
     @AuthUser() user: User,
     @AuthWorkspace() workspace: Workspace,
   ) {
+    return this.listPageAttachments(dto, pagination, user, workspace, false);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @Post('pages/attachments/history')
+  async getHistoricalAttachments(
+    @Body() dto: PageIdDto,
+    @Body() pagination: PaginationOptions,
+    @AuthUser() user: User,
+    @AuthWorkspace() workspace: Workspace,
+  ) {
+    return this.listPageAttachments(dto, pagination, user, workspace, true);
+  }
+
+  private async listPageAttachments(
+    dto: PageIdDto,
+    pagination: PaginationOptions,
+    user: User,
+    workspace: Workspace,
+    archived: boolean,
+  ) {
     const page = await this.pageRepo.findById(dto.pageId);
-    if (!page || page.workspaceId !== workspace.id) {
+    if (
+      !page ||
+      page.workspaceId !== workspace.id ||
+      (archived && page.deletedAt)
+    ) {
       throw new NotFoundException('Page not found');
     }
 
@@ -478,6 +504,7 @@ export class AttachmentController {
     const result = await this.attachmentRepo.findPageAttachments(
       page.id,
       pagination,
+      archived,
     );
 
     return {
@@ -505,6 +532,12 @@ export class AttachmentController {
       attachment.type !== AttachmentType.File
     ) {
       throw new NotFoundException('File not found');
+    }
+
+    if (attachment.confluenceVersion != null) {
+      throw new ForbiddenException(
+        'Confluence historical attachments cannot be deleted separately',
+      );
     }
 
     const page = await this.pageRepo.findById(attachment.pageId);
@@ -567,7 +600,10 @@ export class AttachmentController {
         user,
         spaceId,
       );
-      await this.attachmentService.removeSpaceIcon(authorizedSpaceId, workspace.id);
+      await this.attachmentService.removeSpaceIcon(
+        authorizedSpaceId,
+        workspace.id,
+      );
       return;
     }
 

@@ -10,8 +10,12 @@ import { IPagination, QueryParams } from "@/lib/types.ts";
 export async function getPageAttachments(
   pageId: string,
   params?: QueryParams,
+  archived = false,
 ): Promise<IPagination<IPageAttachment>> {
-  const req = await api.post("/pages/attachments", { pageId, ...params });
+  const req = await api.post(
+    archived ? "/pages/attachments/history" : "/pages/attachments",
+    { pageId, ...params },
+  );
   return req.data;
 }
 

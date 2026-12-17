@@ -102,6 +102,7 @@ export interface ApiKeySpaces {
 
 export interface Attachments {
   aiChatId: string | null;
+  confluenceVersion: number | null;
   createdAt: Generated<Timestamp>;
   creatorId: string;
   deletedAt: Timestamp | null;
@@ -828,6 +829,7 @@ export interface PageAccess {
 }
 
 export interface PageHistory {
+  confluenceHistoryKey: string | null;
   content: Json | null;
   contributorIds: Generated<string[] | null>;
   coverPhoto: string | null;

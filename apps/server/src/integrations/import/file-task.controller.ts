@@ -24,6 +24,7 @@ import { AuthWorkspace } from '../../common/decorators/auth-workspace.decorator'
 import { InjectKysely } from 'nestjs-kysely';
 import { KyselyDB } from '@akasha/db/types/kysely.types';
 import { AuthUser } from '../../common/decorators/auth-user.decorator';
+import { FileImportSource } from './utils/file.utils';
 import { FileTaskIdDto } from './dto/file-task-dto';
 import { SpaceMemberRepo } from '@akasha/db/repos/space/space-member.repo';
 import { PaginationOptions } from '@akasha/db/pagination/pagination-options';
@@ -56,7 +57,11 @@ export class FileTaskController {
     const query = this.db
       .selectFrom('fileTasks')
       .selectAll()
-      .where('spaceId', 'in', this.spaceMemberRepo.getUserSpaceIdsQuery(user.id));
+      .where(
+        'spaceId',
+        'in',
+        this.spaceMemberRepo.getUserSpaceIdsQuery(user.id),
+      );
 
     return executeWithCursorPagination(query, {
       perPage: pagination.limit,
@@ -70,11 +75,16 @@ export class FileTaskController {
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
   @Post('info')
-  async getFileTask(@Body() dto: FileTaskIdDto, @AuthUser() user: User) {
+  async getFileTask(
+    @Body() dto: FileTaskIdDto,
+    @AuthUser() user: User,
+    @AuthWorkspace() workspace: Workspace,
+  ) {
     const fileTask = await this.db
       .selectFrom('fileTasks')
       .selectAll()
       .where('id', '=', dto.fileTaskId)
+      .where('workspaceId', '=', workspace.id)
       .executeTakeFirst();
 
     if (!fileTask || !fileTask.spaceId) {
@@ -85,7 +95,12 @@ export class FileTaskController {
       user,
       fileTask.spaceId,
     );
-    if (ability.cannot(SpaceCaslAction.Read, SpaceCaslSubject.Page)) {
+    if (
+      fileTask.source === FileImportSource.ConfluenceXml
+        ? fileTask.creatorId !== user.id ||
+          ability.cannot(SpaceCaslAction.Manage, SpaceCaslSubject.Settings)
+        : ability.cannot(SpaceCaslAction.Read, SpaceCaslSubject.Page)
+    ) {
       throw new ForbiddenException();
     }
 
