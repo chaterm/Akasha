@@ -14,7 +14,7 @@ export const spaceRoleData: IRoleData[] = [
   {
     label: "Collaborative access",
     value: SpaceRole.COLLABORATOR,
-    description: "Can only access pages explicitly shared with them",
+    description: "Can access shared pages and their permitted subpages",
   },
   {
     label: "Can view",

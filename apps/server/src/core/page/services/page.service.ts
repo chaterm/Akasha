@@ -398,9 +398,10 @@ export class PageService {
       .where('spaceId', '=', spaceId);
 
     if (assignedOnly && userId) {
-      // Show independently shared pages as flat roots, without revealing their parents.
-      query = query.where(this.pagePermissionRepo.directlyReadablePage(userId));
-      if (pageId) query = query.where('parentPageId', '=', pageId);
+      query = query.where(this.pagePermissionRepo.assignedReadablePage(userId));
+      query = pageId
+        ? query.where('parentPageId', '=', pageId)
+        : query.where(this.pagePermissionRepo.assignedPageRootFilter(userId));
     } else if (pageId) {
       query = query.where('parentPageId', '=', pageId);
     } else {
@@ -427,10 +428,10 @@ export class PageService {
     });
 
     if (userId && result.items.length > 0) {
-      const hasRestrictions =
-        await this.pagePermissionRepo.hasRestrictedPagesInSpace(spaceId);
-
-      if (!assignedOnly && !hasRestrictions) {
+      if (
+        !assignedOnly &&
+        !(await this.pagePermissionRepo.hasRestrictedPagesInSpace(spaceId))
+      ) {
         result.items = result.items.map((p: any) => ({
           ...p,
           canEdit: spaceCanEdit ?? true,
@@ -455,10 +456,7 @@ export class PageService {
             canEdit:
               permissionMap.get(p.id) &&
               (assignedOnly || (spaceCanEdit ?? true)),
-            ...(assignedOnly && {
-              parentPageId: pageId ?? null,
-              ...(pageId ? {} : { hasChildren: false }),
-            }),
+            ...(assignedOnly && { parentPageId: pageId ?? null }),
           }));
 
         const pagesWithChildren = result.items.filter(
@@ -466,21 +464,11 @@ export class PageService {
         );
         if (pagesWithChildren.length > 0) {
           const parentIds = pagesWithChildren.map((p: any) => p.id);
-          const parentsWithAccessibleChildren = assignedOnly
-            ? (
-                await this.db
-                  .selectFrom('pages')
-                  .select('parentPageId')
-                  .distinct()
-                  .where('parentPageId', 'in', parentIds)
-                  .where('deletedAt', 'is', null)
-                  .where(this.pagePermissionRepo.directlyReadablePage(userId))
-                  .execute()
-              ).map((p) => p.parentPageId)
-            : await this.pagePermissionRepo.getParentIdsWithAccessibleChildren(
-                parentIds,
-                userId,
-              );
+          const parentsWithAccessibleChildren =
+            await this.pagePermissionRepo.getParentIdsWithAccessibleChildren(
+              parentIds,
+              userId,
+            );
           const hasAccessibleChildrenSet = new Set(
             parentsWithAccessibleChildren,
           );
@@ -947,7 +935,7 @@ export class PageService {
     }
   }
 
-  async getPageBreadCrumbs(childPageId: string) {
+  async getPageBreadCrumbs(childPageId: string, assignedUserId?: string) {
     const ancestors = await this.db
       .withRecursive('page_ancestors', (db) =>
         db
@@ -996,7 +984,29 @@ export class PageService {
       )
       .execute();
 
-    return ancestors.reverse();
+    ancestors.reverse();
+    if (!assignedUserId) return ancestors;
+
+    const readableIds = new Set(
+      await this.pagePermissionRepo.filterAccessiblePageIds({
+        pageIds: ancestors.map(({ id }) => id),
+        userId: assignedUserId,
+      }),
+    );
+    const readableAncestors = ancestors.filter(({ id }) => readableIds.has(id));
+    const parentsWithChildren = new Set(
+      await this.pagePermissionRepo.getParentIdsWithAccessibleChildren(
+        readableAncestors.map(({ id }) => id),
+        assignedUserId,
+      ),
+    );
+    return readableAncestors.map((page) => ({
+      ...page,
+      parentPageId: readableIds.has(page.parentPageId)
+        ? page.parentPageId
+        : null,
+      hasChildren: parentsWithChildren.has(page.id),
+    }));
   }
 
   private scopedPageListQuery(userId: string) {

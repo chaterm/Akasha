@@ -985,8 +985,14 @@ export class McpService {
         ctx.user,
       );
 
+    const parentPageId = permissions.assignedOnly
+      ? await this.pagePermissionRepo.getAssignedPageParentId(
+          ctx.user.id,
+          page.parentPageId,
+        )
+      : page.parentPageId;
     return this.formatPageContent(
-      permissions.assignedOnly ? { ...page, parentPageId: null } : page,
+      { ...page, parentPageId },
       args.format,
       permissions,
     );
@@ -1089,8 +1095,14 @@ export class McpService {
       format: this.contentFormatFor(args.content, args.format),
     };
     const updatedPage = await this.pageService.update(page, dto, ctx.user);
+    const parentPageId = assignedOnly
+      ? await this.pagePermissionRepo.getAssignedPageParentId(
+          ctx.user.id,
+          updatedPage.parentPageId,
+        )
+      : updatedPage.parentPageId;
     return this.formatPageContent(
-      assignedOnly ? { ...updatedPage, parentPageId: null } : updatedPage,
+      { ...updatedPage, parentPageId },
       args.format,
       {
         canEdit: true,

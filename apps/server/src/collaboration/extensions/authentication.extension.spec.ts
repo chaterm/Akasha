@@ -110,7 +110,7 @@ describe('AuthenticationExtension', () => {
     ).rejects.toThrow(UnauthorizedException);
   });
 
-  it('requires a direct page grant for a collaborator and closes a revoked connection', async () => {
+  it('honors page grants for a collaborator and closes a revoked connection', async () => {
     const { extension, spaceMemberRepo, pagePermissionRepo } = createSubject(
       UserRole.MEMBER,
     );

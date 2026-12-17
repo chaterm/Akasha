@@ -36,9 +36,13 @@ function subject() {
     create: jest.fn(),
     getSidebarPages: jest.fn().mockResolvedValue({ items: [] }),
   };
+  const pagePermissionRepo = {
+    getAssignedPageParentId: jest.fn().mockResolvedValue(null),
+  };
   Object.assign(service, {
     pageAccessService,
     pageService,
+    pagePermissionRepo,
     pageRepo: { findById: jest.fn().mockResolvedValue(parentPage) },
     spaceAbility: {
       createForUser: jest.fn().mockResolvedValue({
@@ -47,7 +51,7 @@ function subject() {
       }),
     },
   });
-  return { service, pageService, pageAccessService };
+  return { service, pageService, pageAccessService, pagePermissionRepo };
 }
 
 describe('MCP collaborative access', () => {
@@ -62,6 +66,22 @@ describe('MCP collaborative access', () => {
     expect(
       pageAccessService.validateCanViewWithPermissions,
     ).toHaveBeenCalledWith(parentPage, user);
+  });
+
+  it('keeps the parent link when the page inherits access from its parent', async () => {
+    const { service, pagePermissionRepo } = subject();
+    pagePermissionRepo.getAssignedPageParentId.mockResolvedValue(
+      parentPage.parentPageId,
+    );
+    await expect(
+      service.getPage(ctx, { pageId: parentPage.id }),
+    ).resolves.toMatchObject({
+      parentPageId: parentPage.parentPageId,
+    });
+    expect(pagePermissionRepo.getAssignedPageParentId).toHaveBeenCalledWith(
+      user.id,
+      parentPage.parentPageId,
+    );
   });
 
   it('uses the scoped child listing only after authorizing the parent', async () => {

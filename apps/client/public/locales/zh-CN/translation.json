@@ -41,7 +41,7 @@
   "Can manage workspace": "可以管理工作区",
   "Can manage workspace but cannot delete it": "可以管理工作区但不能删除它",
   "Collaborative access": "协作访问",
-  "Can only access pages explicitly shared with them": "只能访问明确授权的页面",
+  "Can access shared pages and their permitted subpages": "可访问已授权的页面及其继承授权的子页面",
   "Can view": "可以查看",
   "Can view pages in space but not edit.": "能够在空间中读取页面，但不允许编辑",
   "Cancel": "取消",
