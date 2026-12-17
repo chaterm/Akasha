@@ -18,11 +18,16 @@ import { IPagination } from "@/lib/types.ts";
 export function usePageAttachmentsQuery(
   pageId: string,
   search?: string,
+  archived = false,
 ): UseInfiniteQueryResult<InfiniteData<IPagination<IPageAttachment>, unknown>> {
   return useInfiniteQuery({
-    queryKey: ["page-attachments", pageId, search],
+    queryKey: ["page-attachments", pageId, archived, search],
     queryFn: ({ pageParam }) =>
-      getPageAttachments(pageId, { cursor: pageParam, query: search }),
+      getPageAttachments(
+        pageId,
+        { cursor: pageParam, query: search },
+        archived,
+      ),
     enabled: !!pageId,
     gcTime: 0,
     placeholderData: keepPreviousData,

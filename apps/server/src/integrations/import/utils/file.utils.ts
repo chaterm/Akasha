@@ -14,6 +14,7 @@ export enum FileImportSource {
   Generic = 'generic',
   Notion = 'notion',
   Confluence = 'confluence',
+  ConfluenceXml = 'confluence-xml',
 }
 
 export enum FileTaskStatus {
@@ -37,14 +38,16 @@ export function getFileTaskFolderPath(
 export async function extractZip(
   source: string,
   target: string,
+  limits?: { maxEntries: number; maxBytes: number; maxEntryBytes: number },
 ): Promise<void> {
-  return extractZipInternal(source, target, true);
+  return extractZipInternal(source, target, !limits, limits);
 }
 
 function extractZipInternal(
   source: string,
   target: string,
   allowNested: boolean,
+  limits?: { maxEntries: number; maxBytes: number; maxEntryBytes: number },
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     yauzl.open(
@@ -52,6 +55,13 @@ function extractZipInternal(
       { lazyEntries: true, decodeStrings: false, autoClose: true },
       (err, zipfile) => {
         if (err) return reject(err);
+
+        if (limits && zipfile.entryCount > limits.maxEntries) {
+          zipfile.close();
+          return reject(new Error('Confluence ZIP contains too many entries'));
+        }
+        let extractedBytes = 0;
+        const seen = limits ? new Set<string>() : undefined;
 
         if (allowNested && zipfile.entryCount === 1) {
           zipfile.readEntry();
@@ -103,6 +113,25 @@ function extractZipInternal(
             );
             zipfile.readEntry();
             return;
+          }
+
+          if (limits) {
+            extractedBytes += entry.uncompressedSize;
+            if (
+              extractedBytes > limits.maxBytes ||
+              entry.uncompressedSize > limits.maxEntryBytes ||
+              (path.basename(safe) === 'entities.xml' &&
+                entry.uncompressedSize > 64 * 1024 ** 2) ||
+              seen.has(path.normalize(safe))
+            ) {
+              zipfile.close();
+              return reject(
+                new Error(
+                  'Confluence ZIP exceeds extraction limits or has duplicate entries',
+                ),
+              );
+            }
+            seen.add(path.normalize(safe));
           }
 
           if (safe.startsWith('__MACOSX/')) {

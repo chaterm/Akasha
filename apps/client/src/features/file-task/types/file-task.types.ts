@@ -7,6 +7,7 @@ export interface IFileTask {
   filePath: string;
   fileSize: number;
   fileExt: string;
+  metadata?: { report?: ConfluenceXmlImportReport };
   errorMessage: string | null;
   creatorId: string;
   spaceId: string;
@@ -14,4 +15,21 @@ export interface IFileTask {
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
+}
+
+export interface ConfluenceXmlImportReport {
+  sourcePages: number;
+  matchedPages: number;
+  restrictedPages: number;
+  unmatchedPageIds: string[];
+  pageVersions: number;
+  missingBodies: number;
+  draftsSkipped: number;
+  attachmentVersions: number;
+  snapshotFiles: number;
+  missingFiles: number;
+  unresolvedReferences: number;
+  deletedAttachmentsSkipped: number;
+  insertedVersions: number;
+  insertedFiles: number;
 }
