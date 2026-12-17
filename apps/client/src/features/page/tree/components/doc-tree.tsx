@@ -12,6 +12,7 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { autoScrollForElements } from "@atlaskit/pragmatic-drag-and-drop-auto-scroll/element";
 import type { TreeNode, DropOp } from "../model/tree-model.types";
+import { flattenVisible } from "../model/flatten-visible";
 import { treeModel } from "../model/tree-model";
 import { DocTreeRow } from "./doc-tree-row";
 import styles from "../styles/tree.module.css";
@@ -52,6 +53,8 @@ export type DocTreeProps<T extends object> = {
   onMove: (sourceId: string, op: DropOp) => void | Promise<void>;
   onToggle: (id: string, isOpen: boolean) => void;
   onSelect?: (id: string) => void;
+  /** All expanded rows in tree order, including rows outside the viewport. */
+  onExpandedRowsChange?: (rows: readonly { node: TreeNode<T> }[]) => void;
 
   readOnly?: boolean;
   disableDrag?: (node: TreeNode<T>) => boolean;
@@ -72,30 +75,6 @@ export type DocTreeApi = {
   focus: (id: string) => void;
 };
 
-type FlatRow<T extends object> = {
-  node: TreeNode<T>;
-  level: number;
-  isLastSibling: boolean;
-};
-
-function flattenVisible<T extends object>(
-  data: TreeNode<T>[],
-  openIds: ReadonlySet<string>,
-): FlatRow<T>[] {
-  const out: FlatRow<T>[] = [];
-  const walk = (nodes: TreeNode<T>[], level: number) => {
-    for (let i = 0; i < nodes.length; i++) {
-      const node = nodes[i];
-      out.push({ node, level, isLastSibling: i === nodes.length - 1 });
-      if (openIds.has(node.id) && node.children?.length) {
-        walk(node.children, level + 1);
-      }
-    }
-  };
-  walk(data, 0);
-  return out;
-}
-
 type RowElementMap = Map<string, HTMLElement>;
 
 function DocTreeInner<T extends object>(
@@ -112,6 +91,7 @@ function DocTreeInner<T extends object>(
     onMove,
     onToggle,
     onSelect,
+    onExpandedRowsChange,
     readOnly = false,
     disableDrag,
     disableDrop,
@@ -152,6 +132,12 @@ function DocTreeInner<T extends object>(
   const getRootData = useCallback(() => rootDataRef.current, []);
 
   const flat = useMemo(() => flattenVisible(data, openIds), [data, openIds]);
+
+  useEffect(() => {
+    onExpandedRowsChange?.(flat);
+  }, [flat, onExpandedRowsChange]);
+
+  useEffect(() => () => onExpandedRowsChange?.([]), [onExpandedRowsChange]);
 
   const flatIds = useMemo(() => new Set(flat.map((r) => r.node.id)), [flat]);
 

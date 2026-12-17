@@ -16,18 +16,27 @@ import {
   IconSearch,
   IconX,
 } from "@tabler/icons-react";
-import { useEditor } from "@tiptap/react";
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { searchAndReplaceStateAtom } from "@/features/editor/components/search-and-replace/atoms/search-and-replace-state-atom.ts";
-import { useAtom } from "jotai";
+import type { Editor } from "@tiptap/react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useAtomValue, useSetAtom } from "jotai";
+import {
+  sidebarFindHighlightAtom,
+  sidebarFindSourceAtom,
+} from "@/features/page/tree/atoms/sidebar-find-atoms";
 import { useTranslation } from "react-i18next";
 import { getHotkeyHandler, useToggle } from "@mantine/hooks";
-import { useLocation } from "react-router-dom";
+import { useLocation, useParams } from "react-router-dom";
 import { isEditorReady } from "@docmost/editor-ext";
 import classes from "./search-replace.module.css";
 
 interface PageFindDialogDialogProps {
-  editor: ReturnType<typeof useEditor>;
+  editor: Editor;
   editable?: boolean;
 }
 
@@ -38,9 +47,21 @@ function SearchAndReplaceDialog({
   const { t } = useTranslation();
   const [searchText, setSearchText] = useState("");
   const [replaceText, setReplaceText] = useState("");
-  const [pageFindState, setPageFindState] = useAtom(searchAndReplaceStateAtom);
-  const inputRef = useRef(null);
-  const [resultState, setResultState] = useState({ index: 0, total: 0 });
+  const [isOpen, setIsOpen] = useState(false);
+  const { spaceSlug } = useParams();
+  const source = useAtomValue(sidebarFindSourceAtom);
+  const sidebarSource = source?.spaceSlug === spaceSlug ? source : null;
+  const setSidebarHighlight = useSetAtom(sidebarFindHighlightAtom);
+  const [selectedSidebarId, setSelectedSidebarId] = useState<string | null>(
+    null,
+  );
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [resultState, setResultState] = useState({
+    index: 0,
+    total: 0,
+    query: "",
+    caseSensitive: false,
+  });
 
   const [replaceButton, replaceButtonToggle] = useToggle([
     { isReplaceShow: false, color: "gray" },
@@ -60,143 +81,180 @@ function SearchAndReplaceDialog({
     setReplaceText(event.target.value);
   };
 
-  const closeDialog = () => {
+  const closeDialog = useCallback(() => {
     setSearchText("");
     setReplaceText("");
-    setPageFindState({ isOpen: false });
+    setSelectedSidebarId(null);
+    setIsOpen(false);
     if (replaceButton.isReplaceShow) {
       replaceButtonToggle();
     }
     if (isEditorReady(editor)) {
       editor.commands.setSearchTerms([""]);
     }
+  }, [editor, replaceButton.isReplaceShow, replaceButtonToggle]);
+
+  const scrollToBodyMatch = () => {
+    editor.view.dom
+      .querySelector(".search-result-current")
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
 
-  const goToSelection = () => {
-    if (!editor) return;
+  const sidebarMatches = useMemo(() => {
+    if (!isOpen || !sidebarSource || !searchText.trim()) return [];
+    const literal = searchText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern = new RegExp(
+      literal,
+      caseSensitive.isCaseSensitive ? "u" : "iu",
+    );
+    return sidebarSource.pages
+      .filter(({ label }) => pattern.test(label))
+      .map(({ id }) => id);
+  }, [isOpen, sidebarSource, searchText, caseSensitive.isCaseSensitive]);
 
-    const { results, resultIndex } = editor.storage.searchAndReplace;
-    //@ts-ignore
-    const position: Range = results[resultIndex];
+  const selectedSidebarIndex = selectedSidebarId
+    ? sidebarMatches.indexOf(selectedSidebarId)
+    : -1;
+  // Don't jump to the sidebar before the editor has evaluated the new query.
+  const bodyResultsReady =
+    resultState.query === searchText &&
+    resultState.caseSensitive === caseSensitive.isCaseSensitive;
+  const sidebarIndex =
+    selectedSidebarIndex >= 0
+      ? selectedSidebarIndex
+      : bodyResultsReady && resultState.total === 0 && sidebarMatches.length > 0
+        ? 0
+        : -1;
+  const activeSidebarId = sidebarMatches[sidebarIndex] ?? null;
+  const total = resultState.total + sidebarMatches.length;
+  const index =
+    activeSidebarId !== null
+      ? resultState.total + sidebarIndex
+      : Math.max(0, Math.min(resultState.index, resultState.total - 1));
 
-    if (!position) return;
+  useEffect(() => {
+    if (selectedSidebarId !== null && selectedSidebarIndex < 0) {
+      setSelectedSidebarId(null);
+    }
+  }, [selectedSidebarId, selectedSidebarIndex]);
 
-    // @ts-ignore
-    editor.commands.setTextSelection(position);
+  useEffect(() => {
+    if (sidebarMatches.length === 0) return;
+    setSidebarHighlight({
+      matchIds: new Set(sidebarMatches),
+      activeId: activeSidebarId,
+    });
+    return () => setSidebarHighlight(null);
+  }, [sidebarMatches, activeSidebarId, setSidebarHighlight]);
 
-    const element = document.querySelector(".search-result-current");
-    if (element)
-      element.scrollIntoView({ behavior: "smooth", block: "center" });
+  useEffect(() => {
+    if (activeSidebarId !== null) sidebarSource?.scrollTo(activeSidebarId);
+  }, [activeSidebarId, sidebarSource]);
 
-    editor.commands.setTextSelection(0);
+  const move = (delta: number) => {
+    if (total === 0 || !isEditorReady(editor)) return;
+    const target = (index + delta + total) % total;
+    if (target >= resultState.total) {
+      const id = sidebarMatches[target - resultState.total];
+      if (id === activeSidebarId) sidebarSource?.scrollTo(id);
+      setSelectedSidebarId(id);
+    } else {
+      setSelectedSidebarId(null);
+      editor.commands.setSearchResultIndex(target);
+      scrollToBodyMatch();
+    }
   };
-
-  const next = () => {
-    editor.commands.nextSearchResult();
-    goToSelection();
-  };
-
-  const previous = () => {
-    editor.commands.previousSearchResult();
-    goToSelection();
-  };
+  const next = () => move(1);
+  const previous = () => move(-1);
 
   const replace = () => {
+    if (!isEditorReady(editor) || activeSidebarId !== null) return;
+    if (!editor.commands.setSearchResultIndex(index)) return;
     editor.commands.setReplaceTerm(replaceText);
     editor.commands.replace();
-    goToSelection();
+    scrollToBodyMatch();
   };
 
   const replaceAll = () => {
+    if (!isEditorReady(editor)) return;
     editor.commands.setReplaceTerm(replaceText);
     editor.commands.replaceAll();
   };
 
   useEffect(() => {
-    if (!isEditorReady(editor)) return;
-    editor.commands.setSearchTerms([searchText]);
-    editor.commands.resetIndex();
-    editor.commands.selectCurrentItem();
-  }, [searchText]);
-
-  useEffect(() => {
-    if (!editor) return;
-
     const syncResults = () => {
-      const storage = editor.storage?.searchAndReplace;
-      setResultState({
-        index: storage?.resultIndex ?? 0,
-        total: storage?.results?.length ?? 0,
-      });
+      const storage = editor.storage.searchAndReplace;
+      const index = storage.resultIndex;
+      const total = storage.results.length;
+      const query = storage.searchTerms[0] ?? "";
+      const caseSensitive = storage.caseSensitive;
+      setResultState((current) =>
+        current.index === index &&
+        current.total === total &&
+        current.query === query &&
+        current.caseSensitive === caseSensitive
+          ? current
+          : { index, total, query, caseSensitive },
+      );
     };
 
     syncResults();
     editor.on("transaction", syncResults);
-
     return () => {
       editor.off("transaction", syncResults);
     };
   }, [editor]);
 
-  const handleOpenEvent = (e) => {
-    setPageFindState({ isOpen: true });
-    const selectedText = editor.state.doc.textBetween(
-      editor.state.selection.from,
-      editor.state.selection.to,
-    );
-    if (selectedText !== "") {
-      setSearchText(selectedText);
-    }
+  useEffect(() => {
+    if (!isOpen || !isEditorReady(editor)) return;
+    setSelectedSidebarId(null);
+    editor
+      .chain()
+      .setSearchTerms([searchText])
+      .setCaseSensitive(caseSensitive.isCaseSensitive)
+      .resetIndex()
+      .run();
+    editor.commands.selectCurrentItem();
+  }, [editor, isOpen, searchText, caseSensitive.isCaseSensitive]);
+
+  const handleOpenEvent = useCallback(() => {
+    if (!isEditorReady(editor)) return;
+    setIsOpen(true);
+    const { from, to } = editor.state.selection;
+    const selectedText = editor.state.doc.textBetween(from, to);
+    if (selectedText) setSearchText(selectedText);
     inputRef.current?.focus();
     inputRef.current?.select();
-  };
-
-  const handleCloseEvent = (e) => {
-    closeDialog();
-  };
+  }, [editor]);
 
   useEffect(() => {
-    !pageFindState.isOpen && closeDialog();
-
     document.addEventListener("openFindDialogFromEditor", handleOpenEvent);
-    document.addEventListener("closeFindDialogFromEditor", handleCloseEvent);
-
+    document.addEventListener("closeFindDialogFromEditor", closeDialog);
     return () => {
       document.removeEventListener("openFindDialogFromEditor", handleOpenEvent);
-      document.removeEventListener(
-        "closeFindDialogFromEditor",
-        handleCloseEvent,
-      );
+      document.removeEventListener("closeFindDialogFromEditor", closeDialog);
     };
-  }, [pageFindState.isOpen]);
+  }, [handleOpenEvent, closeDialog]);
 
+  const { pathname } = useLocation();
+  const previousPathname = useRef(pathname);
   useEffect(() => {
-    editor.commands.setCaseSensitive(caseSensitive.isCaseSensitive);
-    editor.commands.resetIndex();
-    goToSelection();
-  }, [caseSensitive]);
-
-  const resultsCount = useMemo(
-    () =>
-      searchText.trim() === ""
-        ? ""
-        : resultState.total > 0
-          ? resultState.index + 1 + "/" + resultState.total
-          : t("Not found"),
-    [searchText, resultState.index, resultState.total, t],
-  );
-
-  const location = useLocation();
-  useEffect(() => {
-    if (pageFindState.isOpen) {
+    if (previousPathname.current !== pathname && isOpen) {
       closeDialog();
     }
-  }, [location.pathname]);
+    previousPathname.current = pathname;
+  }, [pathname, isOpen, closeDialog]);
+
+  const resultsCount = !searchText.trim()
+    ? ""
+    : total > 0
+      ? `${index + 1}/${total}`
+      : t("Not found");
 
   return (
     <Dialog
       className={classes.findDialog}
-      opened={pageFindState.isOpen}
+      opened={isOpen}
       size="lg"
       radius="md"
       w={"auto"}
@@ -227,9 +285,16 @@ function SearchAndReplaceDialog({
             onKeyDown={getHotkeyHandler([
               ["Enter", next],
               ["shift+Enter", previous],
-              ["alt+C", caseSensitiveToggle],
-              //@ts-ignore
-              ...(editable ? [["alt+R", replaceButtonToggle]] : []),
+              ["Escape", closeDialog],
+              ["alt+C", () => caseSensitiveToggle()],
+              ...(editable
+                ? [
+                    ["alt+R", () => replaceButtonToggle()] satisfies [
+                      string,
+                      () => void,
+                    ],
+                  ]
+                : []),
             ])}
           />
 
@@ -317,6 +382,7 @@ function SearchAndReplaceDialog({
               value={replaceText}
               onKeyDown={getHotkeyHandler([
                 ["Enter", replace],
+                ["Escape", closeDialog],
                 ["ctrl+alt+Enter", replaceAll],
               ])}
             />
@@ -327,6 +393,7 @@ function SearchAndReplaceDialog({
                   variant="subtle"
                   color="gray"
                   onClick={replace}
+                  disabled={activeSidebarId !== null || resultState.total === 0}
                 >
                   {t("Replace")}
                 </Button>
@@ -337,6 +404,7 @@ function SearchAndReplaceDialog({
                   variant="subtle"
                   color="gray"
                   onClick={replaceAll}
+                  disabled={resultState.total === 0}
                 >
                   {t("Replace all")}
                 </Button>
