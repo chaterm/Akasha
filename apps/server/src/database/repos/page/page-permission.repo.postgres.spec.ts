@@ -11,6 +11,8 @@ import { LabelRepo, LabelType } from '../label/label.repo';
 import { SpaceMemberRepo } from '../space/space-member.repo';
 import { SearchService } from '../../../core/search/search.service';
 import { McpService } from '../../../core/mcp/mcp.service';
+import { PageService } from '../../../core/page/services/page.service';
+import { PageRepo } from './page.repo';
 import SpaceAbilityFactory from '../../../core/casl/abilities/space-ability.factory';
 import { UserRole } from '../../../common/helpers/types/permission';
 
@@ -78,7 +80,7 @@ describePostgres('PagePermissionRepo PostgreSQL recursive access', () => {
     ).resolves.toEqual([ids.standalone, ids.root]);
   });
 
-  it('requires a direct page grant for collaborator-only members, even in an unrestricted space', async () => {
+  it('inherits personal and group grants with their respective roles', async () => {
     await sql`
       insert into space_members values (${ids.space}::uuid, ${ids.userA}::uuid, null, 'collaborator'),
         (${ids.space}::uuid, null, ${ids.group}::uuid, 'collaborator')
@@ -97,19 +99,46 @@ describePostgres('PagePermissionRepo PostgreSQL recursive access', () => {
     const pageIds = [ids.standalone, ids.leaf, ids.parent];
     await expect(
       repo.filterAccessiblePageIdsWithPermissions(pageIds, ids.userA),
-    ).resolves.toEqual([{ id: ids.parent, canEdit: false }]);
+    ).resolves.toEqual(
+      expect.arrayContaining([
+        { id: ids.parent, canEdit: false },
+        { id: ids.leaf, canEdit: false },
+      ]),
+    );
     await expect(
       repo.filterAccessiblePageIdsWithPermissions(pageIds, ids.userB),
-    ).resolves.toEqual([{ id: ids.parent, canEdit: true }]);
+    ).resolves.toEqual(
+      expect.arrayContaining([
+        { id: ids.parent, canEdit: true },
+        { id: ids.leaf, canEdit: true },
+      ]),
+    );
+    await expect(filter(repo, ids.standalone, ids.userB)).resolves.toEqual([]);
     await expect(
       repo.canUserEditPage(ids.userB, ids.leaf, true),
-    ).resolves.toMatchObject({ canAccess: false, canEdit: false });
+    ).resolves.toMatchObject({ canAccess: true, canEdit: true });
     await expect(
       repo.canUserEditPage(ids.userB, ids.parent, true),
     ).resolves.toMatchObject({ canAccess: true, canEdit: true });
     await expect(
       repo.getUserIdsWithPageAccess(ids.leaf, [ids.userA, ids.userB]),
-    ).resolves.toEqual([]);
+    ).resolves.toEqual([ids.userA, ids.userB]);
+
+    await restrictPage(db, ids.standaloneAccess, ids.leaf);
+    await expect(filter(repo, ids.leaf, ids.userB)).resolves.toEqual([]);
+    await expect(
+      repo.canUserEditPage(ids.userB, ids.leaf, true),
+    ).resolves.toMatchObject({
+      canAccess: false,
+      canEdit: false,
+    });
+    await grantGroup(db, ids.standaloneAccess, ids.group, 'reader');
+    await expect(
+      repo.canUserEditPage(ids.userB, ids.leaf, true),
+    ).resolves.toMatchObject({
+      canAccess: true,
+      canEdit: false,
+    });
 
     // A higher role via another membership preserves existing inheritance.
     await sql`insert into space_members values (${ids.space}::uuid, ${ids.userB}::uuid, null, 'reader')`.execute(
@@ -174,16 +203,74 @@ describePostgres('PagePermissionRepo PostgreSQL recursive access', () => {
     // A restriction on the actual parent does block the child until granted.
     await restrictPage(db, ids.rootAccess, ids.parent);
     const blocked =
-      await sql`select id from pages where ${repo.directlyReadablePage(ids.userA)}`.execute(
+      await sql`select id from pages where ${repo.assignedReadablePage(ids.userA)}`.execute(
         db,
       );
     expect(blocked.rows).toEqual([]);
     await grantUser(db, ids.rootAccess, ids.userA);
-    const children = await sql<{ id: string }>`select id from pages
-      where pages.parent_page_id = ${ids.parent}::uuid and ${repo.directlyReadablePage(ids.userA)}`.execute(
+    const children = await sql<{ id: string; parentPageId: string }>`
+      select pages.id, ${repo.scopedParentPageId(ids.userA)} from pages
+      where pages.parent_page_id = ${ids.parent}::uuid and ${repo.assignedReadablePage(ids.userA)}`.execute(
       db,
     );
-    expect(children.rows).toEqual([{ id: ids.leaf }]);
+    expect(children.rows).toEqual([{ id: ids.leaf, parentPageId: ids.parent }]);
+  });
+
+  it('shows the authorized subtree and hides ancestors above its shared root', async () => {
+    const service: PageService = Object.create(PageService.prototype);
+    Object.assign(service, {
+      db,
+      pageRepo: new PageRepo(db as never, undefined, undefined),
+      pagePermissionRepo: repo,
+    });
+    await sql`insert into space_members values (${ids.space}::uuid, ${ids.userA}::uuid, null, 'collaborator')`.execute(
+      db,
+    );
+    await insertPage(db, ids.root);
+    await insertPage(db, ids.parent, ids.root);
+    await insertPage(db, ids.leaf, ids.parent);
+    await insertPage(db, ids.standalone, ids.leaf);
+    await restrictPage(db, ids.parentAccess, ids.parent);
+    await grantUser(db, ids.parentAccess, ids.userA);
+    await restrictPage(db, ids.standaloneAccess, ids.standalone);
+
+    const pagination = { limit: 10, query: '', adminView: false };
+    const list = (pageId?: string) =>
+      service.getSidebarPages(
+        ids.space,
+        pagination,
+        pageId,
+        ids.userA,
+        false,
+        true,
+      );
+    const sidebarItems = (items: Awaited<ReturnType<typeof list>>['items']) =>
+      items.map(({ id, parentPageId, hasChildren }) => ({
+        id,
+        parentPageId,
+        hasChildren,
+      }));
+    const parent = { id: ids.parent, parentPageId: null, hasChildren: true };
+    const leaf = { id: ids.leaf, parentPageId: ids.parent, hasChildren: false };
+    expect(sidebarItems((await list()).items)).toEqual([parent]);
+    expect(sidebarItems((await list(ids.parent)).items)).toEqual([leaf]);
+    expect((await list(ids.leaf)).items).toEqual([]);
+    expect(
+      sidebarItems(await service.getPageBreadCrumbs(ids.leaf, ids.userA)),
+    ).toEqual([parent, leaf]);
+    await expect(
+      repo.getAssignedPageParentId(ids.userA, ids.root),
+    ).resolves.toBeNull();
+    await expect(
+      repo.getAssignedPageParentId(ids.userA, ids.parent),
+    ).resolves.toBe(ids.parent);
+    await sql`delete from page_permissions where page_access_id = ${ids.parentAccess}::uuid`.execute(
+      db,
+    );
+    expect((await list()).items).toEqual([]);
+    await expect(
+      repo.canUserEditPage(ids.userA, ids.leaf, true),
+    ).resolves.toMatchObject({ canAccess: false });
   });
 
   it('rechecks the effective role of existing space sockets', async () => {
@@ -277,9 +364,10 @@ describePostgres('PagePermissionRepo PostgreSQL recursive access', () => {
     await sql`insert into space_members values (${ids.space}::uuid, ${ids.userA}::uuid, null, 'collaborator')`.execute(
       db,
     );
+    await insertPage(db, ids.root);
     await insertPage(db, ids.parent);
     await insertPage(db, ids.leaf, ids.parent);
-    await restrictPage(db, ids.parentAccess, ids.leaf);
+    await restrictPage(db, ids.parentAccess, ids.parent);
     await grantUser(db, ids.parentAccess, ids.userA);
     await sql`
       insert into labels (id, name, type, workspace_id) values
@@ -288,7 +376,7 @@ describePostgres('PagePermissionRepo PostgreSQL recursive access', () => {
     `.execute(db);
     await sql`
       insert into page_labels (page_id, label_id) values
-        (${ids.parent}::uuid, ${ids.rootAccess}::uuid),
+        (${ids.root}::uuid, ${ids.rootAccess}::uuid),
         (${ids.leaf}::uuid, ${ids.standaloneAccess}::uuid)
     `.execute(db);
 
@@ -336,13 +424,14 @@ describePostgres('PagePermissionRepo PostgreSQL recursive access', () => {
       await sql`insert into space_members values (${ids.space}::uuid, ${ids.userA}::uuid, null, 'collaborator')`.execute(
         db,
       );
+      await insertPage(db, ids.root);
       await insertPage(db, ids.parent);
       await insertPage(db, ids.leaf, ids.parent);
-      await restrictPage(db, ids.parentAccess, ids.leaf);
+      await restrictPage(db, ids.parentAccess, ids.parent);
       await grantUser(db, ids.parentAccess, ids.userA);
       await sql`
       insert into attachments (file_name, page_id, space_id, workspace_id)
-      select 'a-guide-' || n || '.pdf', ${ids.parent}::uuid, ${ids.space}::uuid, ${ids.space}::uuid
+      select 'a-guide-' || n || '.pdf', ${ids.root}::uuid, ${ids.space}::uuid, ${ids.space}::uuid
       from generate_series(1, 12) as n
     `.execute(db);
       await sql`
@@ -479,6 +568,7 @@ async function createFixture(db: Kysely<unknown>): Promise<void> {
       title text,
       slug_id text,
       icon text,
+      position text not null default 'a0',
       creator_id uuid,
       created_at timestamptz,
       updated_at timestamptz not null default '2026-01-01',

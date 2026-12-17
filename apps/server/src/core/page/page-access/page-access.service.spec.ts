@@ -77,7 +77,7 @@ describe('PageAccessService API key policy', () => {
     );
   });
 
-  it('allows an assigned-only member to edit a directly granted page but not manage it', async () => {
+  it('allows a collaborator to edit a granted page but not manage it', async () => {
     const { service, spaceAbility } = createService();
     spaceAbility.createForUser.mockResolvedValue({
       can: (action: SpaceCaslAction) => action === SpaceCaslAction.ReadAssigned,

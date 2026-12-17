@@ -150,9 +150,13 @@ export class PageController {
       hasRestriction,
       ...(assignedOnly && { assignedOnly }),
     };
-    const displayPage = resolvePageAuthorDisplay(
-      assignedOnly ? { ...page, parentPageId: null } : page,
-    );
+    const parentPageId = assignedOnly
+      ? await this.pagePermissionRepo.getAssignedPageParentId(
+          user.id,
+          page.parentPageId,
+        )
+      : page.parentPageId;
+    const displayPage = resolvePageAuthorDisplay({ ...page, parentPageId });
 
     if (dto.format && dto.format !== 'json' && page.content) {
       const contentOutput =
@@ -205,7 +209,7 @@ export class PageController {
       query: dto.query,
       limit: dto.limit,
       ...(hasAssignedPageAccess(ability) && {
-        pageFilter: this.pagePermissionRepo.directlyReadablePage(user.id),
+        pageFilter: this.pagePermissionRepo.assignedReadablePage(user.id),
       }),
     });
     const accessiblePageIds =
@@ -305,11 +309,7 @@ export class PageController {
     let inheritedFrom:
       | { id: string; slugId: string; title: string }
       | undefined;
-    if (
-      !permissions.assignedOnly &&
-      restrictedAncestor &&
-      restrictedAncestor.depth > 0
-    ) {
+    if (restrictedAncestor && restrictedAncestor.depth > 0) {
       const ancestor = await this.pageRepo.findById(restrictedAncestor.pageId, {
         workspaceId: workspace.id,
       });
@@ -914,9 +914,13 @@ export class PageController {
 
     const updated = await this.pageService.update(page, updatePageDto, user);
 
-    const updatedPage = assignedOnly
-      ? { ...updated, parentPageId: null }
-      : updated;
+    const parentPageId = assignedOnly
+      ? await this.pagePermissionRepo.getAssignedPageParentId(
+          user.id,
+          updated.parentPageId,
+        )
+      : updated.parentPageId;
+    const updatedPage = { ...updated, parentPageId };
     const permissions = {
       canEdit: true,
       hasRestriction,
@@ -1460,15 +1464,9 @@ export class PageController {
 
     const permissions =
       await this.pageAccessService.validateCanViewWithPermissions(page, user);
-    const crumbs = await this.pageService.getPageBreadCrumbs(page.id);
-    return permissions.assignedOnly
-      ? crumbs
-          .filter((crumb) => crumb.id === page.id)
-          .map((crumb) => ({
-            ...crumb,
-            parentPageId: null,
-            hasChildren: false,
-          }))
-      : crumbs;
+    return this.pageService.getPageBreadCrumbs(
+      page.id,
+      permissions.assignedOnly ? user.id : undefined,
+    );
   }
 }

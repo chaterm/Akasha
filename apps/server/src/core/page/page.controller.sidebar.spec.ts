@@ -72,7 +72,7 @@ describe('PageController getSidebarPages', () => {
     );
   });
 
-  it('asks for a flattened listing for assigned-only members', async () => {
+  it('asks for the authorized subtree roots for collaborators', async () => {
     const { controller, pageService, spaceAbility } = makeController();
     spaceAbility.createForUser.mockResolvedValue({
       can: (action?: SpaceCaslAction) =>
