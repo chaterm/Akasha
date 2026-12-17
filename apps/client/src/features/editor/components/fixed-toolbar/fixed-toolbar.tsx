@@ -42,7 +42,14 @@ export const FixedToolbar: FC<FixedToolbarProps> = ({
         data-fixed-toolbar="true"
         role="toolbar"
         aria-label={t("Editor toolbar")}
-        onMouseDown={(e) => e.preventDefault()}
+        onMouseDown={(e) => {
+          // React events bubble along the React tree, so this also sees
+          // mousedown from portaled popovers rendered by the groups below.
+          // Canceling those would stop inputs inside them from taking focus.
+          if (!(e.target as HTMLElement).closest("input, textarea")) {
+            e.preventDefault();
+          }
+        }}
       >
         <div className={classes.inner}>
           {/* {isGenerativeAiEnabled && (
