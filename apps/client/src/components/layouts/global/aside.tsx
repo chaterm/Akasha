@@ -20,15 +20,16 @@ import { PageDetailsAside } from "@/features/page-details/components/page-detail
 import { ASIDE_PANEL_ID } from "@/hooks/use-toggle-aside.tsx";
 
 export default function Aside() {
-  const [{ tab, isAsideOpen }, setAsideState] = useAtom(asideStateAtom);
+  const [{ tab, isAsideOpen, focusOnOpen }, setAsideState] =
+    useAtom(asideStateAtom);
   const { t } = useTranslation();
   const pageEditor = useAtomValue(pageEditorAtom);
   const closeAside = () => setAsideState((s) => ({ ...s, isAsideOpen: false }));
 
   useEffect(() => {
-    if (!isAsideOpen) return;
+    if (!isAsideOpen || focusOnOpen === false) return;
     document.getElementById(ASIDE_PANEL_ID)?.focus();
-  }, [isAsideOpen, tab]);
+  }, [isAsideOpen, tab, focusOnOpen]);
 
   let title: string;
   let component: ReactNode;

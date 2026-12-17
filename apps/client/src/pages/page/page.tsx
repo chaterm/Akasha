@@ -13,8 +13,7 @@ import { useGetSpaceBySlugQuery } from "@/features/space/queries/space-query.ts"
 import { useCommentDeepLink } from "@/features/comment/hooks/use-comment-deep-link";
 import { useTranslation } from "react-i18next";
 import React, { useEffect } from "react";
-import { useSetAtom } from "jotai";
-import { asideStateAtom } from "@/components/layouts/global/hooks/atoms/sidebar-atom";
+import { useInitialPageAside } from "@/features/page/hooks/use-initial-page-aside";
 import { EmptyState } from "@/components/ui/empty-state.tsx";
 import { IconAlertTriangle, IconFileOff } from "@tabler/icons-react";
 import { Button, Center, Loader } from "@mantine/core";
@@ -76,11 +75,7 @@ function PageContent({ pageSlug }: { pageSlug: string | undefined }) {
   const { data: space } = useGetSpaceBySlugQuery(
     embedded ? undefined : page?.space?.slug,
   );
-  const setAsideState = useSetAtom(asideStateAtom);
-
-  useEffect(() => {
-    if (!embedded) setAsideState({ tab: "", isAsideOpen: false });
-  }, [page?.id, setAsideState, embedded]);
+  useInitialPageAside(isError || page?.deletedAt ? undefined : page?.id, embedded);
 
   useCommentDeepLink(embedded ? undefined : page?.id);
 
