@@ -19,6 +19,7 @@ export interface IUser {
   deactivatedAt: Date;
   deletedAt: Date;
   fullPageWidth: boolean;
+  openPageTocByDefault?: boolean;
   editorToolbar: boolean;
   notificationPageUpdates: boolean;
   notificationPageUserMention: boolean;
@@ -39,6 +40,7 @@ export interface ICurrentUser {
 export interface IUserSettings {
   preferences: {
     fullPageWidth: boolean;
+    openPageTocByDefault?: boolean;
     editorToolbar: boolean;
     generalKnowledge: boolean;
   };

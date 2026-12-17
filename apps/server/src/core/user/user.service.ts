@@ -56,6 +56,14 @@ export class UserService {
       );
     }
 
+    if (typeof updateUserDto.openPageTocByDefault !== 'undefined') {
+      return this.userRepo.updatePreference(
+        userId,
+        'openPageTocByDefault',
+        updateUserDto.openPageTocByDefault,
+      );
+    }
+
     if (typeof updateUserDto.pageEditMode !== 'undefined') {
       return this.userRepo.updatePreference(
         userId,

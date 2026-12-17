@@ -1204,6 +1204,8 @@
   "Fixed editor toolbar": "固定编辑器工具栏",
   "Show a formatting toolbar above the editor with quick access to common actions.": "在编辑器上方显示格式工具栏，便于快速访问常用操作。",
   "Toggle fixed editor toolbar": "切换固定编辑器工具栏",
+  "Open page table of contents by default": "默认打开正文目录",
+  "Open the table of contents on the right when viewing a page.": "打开页面时，自动显示右侧按正文标题生成的目录。",
   "General knowledge mode": "通用知识模式",
   "Answer with general AI knowledge when no usable workspace knowledge is found.": "未检索到可用的企业知识时，使用通用 AI 知识回答。",
   "Toggle general knowledge mode": "切换通用知识模式",
