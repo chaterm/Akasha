@@ -1,26 +1,14 @@
-import {
-  Injectable,
-  Logger,
-  Optional,
-  UnauthorizedException,
-} from '@nestjs/common';
-import { ApiKeyRepo } from '@akasha/db/repos/api-key/api-key.repo';
+import { Injectable, Optional, UnauthorizedException } from '@nestjs/common';
 import { UserRepo } from '@akasha/db/repos/user/user.repo';
-import { WorkspaceRepo } from '@akasha/db/repos/workspace/workspace.repo';
-import { SpaceRepo } from '@akasha/db/repos/space/space.repo';
 import { User, Workspace } from '@akasha/db/types/entity.types';
-import { TokenService } from '../auth/services/token.service';
-import { JwtApiKeyPayload, JwtType } from '../auth/dto/jwt-payload';
 import {
   extractBearerTokenFromHeader,
   isUserDisabled,
 } from '../../common/helpers';
-import { withApiKeyAccess } from '../../common/auth/api-key-access';
-import { ApiKeyType } from '../../common/auth/api-key-type';
-import { UserType } from '../../common/auth/user-type';
 import { FastifyRequest } from 'fastify';
 import { EnvironmentService } from '../../integrations/environment/environment.service';
 import { ModuleRef } from '@nestjs/core';
+import { ApiKeyService } from '../../features/api-key/api-key.service';
 
 export type McpAuthContext = {
   user: User;
@@ -29,14 +17,9 @@ export type McpAuthContext = {
 
 @Injectable()
 export class McpAuthService {
-  private readonly logger = new Logger(McpAuthService.name);
-
   constructor(
-    private readonly apiKeyRepo: ApiKeyRepo,
-    private readonly tokenService: TokenService,
+    private readonly apiKeyService: ApiKeyService,
     private readonly userRepo: UserRepo,
-    private readonly workspaceRepo: WorkspaceRepo,
-    private readonly spaceRepo: SpaceRepo,
     @Optional() private readonly environmentService?: EnvironmentService,
     @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
@@ -63,69 +46,10 @@ export class McpAuthService {
       throw new UnauthorizedException('Missing bearer token');
     }
 
-    let payload: JwtApiKeyPayload;
-    try {
-      payload = await this.tokenService.verifyJwt(token, JwtType.API_KEY);
-    } catch {
-      throw new UnauthorizedException('Invalid API key');
-    }
-
-    const requestWorkspaceId = (request.raw as any)?.workspaceId;
-    if (requestWorkspaceId && requestWorkspaceId !== payload.workspaceId) {
-      throw new UnauthorizedException('Workspace does not match');
-    }
-
-    const key = await this.apiKeyRepo.findById(
-      payload.apiKeyId,
-      payload.workspaceId,
+    return this.apiKeyService.validatePersonalApiKey(
+      token,
+      (request.raw as any)?.workspaceId,
     );
-    if (!key) {
-      throw new UnauthorizedException('API key not found or revoked');
-    }
-    const workspace = await this.workspaceRepo.findById(payload.workspaceId);
-    if (!workspace) {
-      throw new UnauthorizedException('Workspace not found');
-    }
-
-    if (key.keyType === ApiKeyType.AGENT) {
-      throw new UnauthorizedException(
-        'Agent API keys cannot be used for MCP; use a personal API key',
-      );
-    }
-
-    if (key.expiresAt && key.expiresAt <= new Date()) {
-      throw new UnauthorizedException('API key has expired');
-    }
-    const user = await this.userRepo.findById(payload.sub, workspace.id);
-    if (!user || user.userType === UserType.AGENT || isUserDisabled(user)) {
-      throw new UnauthorizedException('User not found');
-    }
-    const personalSpaceOptions = {
-      userId: user.id,
-      workspaceId: workspace.id,
-    };
-    const personalSpaces =
-      await this.spaceRepo.findPersonalSpacesForUser(personalSpaceOptions);
-    const authenticatedUser = withApiKeyAccess(user, {
-      apiKeyId: key.id,
-      personalSpaceId:
-        personalSpaces.find((space) => space.isDefaultPersonal)?.id ?? null,
-      personalSpaceIds: personalSpaces.filter(Boolean).map((space) => space.id),
-      keyType: ApiKeyType.PERSONAL,
-    });
-    this.trackLastUsed(key.id);
-    return { user: authenticatedUser, workspace };
-  }
-
-  private trackLastUsed(apiKeyId: string): void {
-    this.apiKeyRepo
-      .updateLastUsed(apiKeyId)
-      .catch((err) =>
-        this.logger.warn(
-          { apiKeyId, err },
-          'Failed to update API key lastUsedAt',
-        ),
-      );
   }
 
   private async authenticateSso(

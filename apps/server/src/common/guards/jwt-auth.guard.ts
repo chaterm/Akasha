@@ -19,6 +19,8 @@ import { setAgentAccessContext } from '../auth/agent-access-context';
 import { getApiKeyAccess } from '../auth/api-key-access';
 import { ApiKeyType } from '../auth/api-key-type';
 import { ErrorCode, errorBody } from '../errors/error-codes';
+import { isApiKeyCredential } from '../auth/api-key-credential';
+import type { ApiKeyService } from '../../features/api-key/api-key.service';
 
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
@@ -80,6 +82,12 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     if (ssoToken) {
       await this.authenticateSso(request, ssoToken, isAgentRequest);
       ssoAuthenticated = true;
+    } else if (isApiKeyCredential(bearerToken)) {
+      const principal = await this.getApiKeyService().validatePersonalApiKey(
+        bearerToken,
+        (request.raw as any).workspaceId,
+      );
+      (request as any).user = this.handleRequest(null, principal, null, context);
     } else {
       await (super.canActivate(context) as Promise<boolean>);
     }
@@ -127,40 +135,27 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
       throw new UnauthorizedException();
     }
 
-    let apiKeyService: {
-      validateAgentApiKeyScope: (
-        token: string,
-        workspaceId: string,
-      ) => Promise<{
-        apiKeyId: string;
-        credentialVersion: number;
-        agentUser: any;
-        workspace: any;
-        spaceIds: string[];
-      }>;
-    };
+    const scope = await this.getApiKeyService().validateAgentApiKeyScope(
+      token,
+      principal.workspace.id,
+    );
+    setAgentAccessContext(request as any, scope);
+  }
+
+  private getApiKeyService(): ApiKeyService {
     try {
       const {
         ApiKeyService,
         // eslint-disable-next-line @typescript-eslint/no-require-imports
       } = require('../../features/api-key/api-key.service');
-      apiKeyService = this.moduleRef.get(ApiKeyService, { strict: false });
+      const service = this.moduleRef.get<ApiKeyService>(ApiKeyService, {
+        strict: false,
+      });
+      if (service) return service;
     } catch {
-      throw new UnauthorizedException(
-        'Agent API key authentication unavailable',
-      );
+      // API key support may be unavailable in this build.
     }
-    if (!apiKeyService) {
-      throw new UnauthorizedException(
-        'Agent API key authentication unavailable',
-      );
-    }
-
-    const scope = await apiKeyService.validateAgentApiKeyScope(
-      token,
-      principal.workspace.id,
-    );
-    setAgentAccessContext(request as any, scope);
+    throw new UnauthorizedException('API key authentication unavailable');
   }
 
   private async authenticateSso(

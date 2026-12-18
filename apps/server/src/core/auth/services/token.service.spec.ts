@@ -2,7 +2,7 @@ import { TokenService } from './token.service';
 
 it('links public share attachments to their share records', async () => {
   const jwt = { sign: jest.fn() };
-  const service = new TokenService(jwt as never, undefined);
+  const service = new TokenService(jwt as never);
   const attachment = {
     attachmentId: 'file-1',
     pageId: 'page-1',

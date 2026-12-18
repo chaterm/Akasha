@@ -2,8 +2,7 @@ import { Module } from '@nestjs/common';
 import { McpController } from './mcp.controller';
 import { McpService } from './mcp.service';
 import { McpAuthService } from './mcp-auth.service';
-import { ApiKeyRepo } from '@akasha/db/repos/api-key/api-key.repo';
-import { TokenModule } from '../auth/token.module';
+import { ApiKeyModule } from '../../features/api-key/api-key.module';
 import { PageModule } from '../page/page.module';
 import { SearchModule } from '../search/search.module';
 import { SpaceModule } from '../space/space.module';
@@ -16,7 +15,7 @@ import { AttachmentModule } from '../attachment/attachment.module';
 
 @Module({
   imports: [
-    TokenModule,
+    ApiKeyModule,
     PageModule,
     SearchModule,
     SpaceModule,
@@ -27,7 +26,7 @@ import { AttachmentModule } from '../attachment/attachment.module';
     WeeklyReportModule,
   ],
   controllers: [McpController],
-  providers: [McpService, McpAuthService, ApiKeyRepo, McpToolRegistry],
+  providers: [McpService, McpAuthService, McpToolRegistry],
   exports: [McpToolRegistry],
 })
 export class McpModule {}

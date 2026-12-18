@@ -10,7 +10,7 @@ authentication:
   agent:
     header: x-akasha-public-key
     type: string
-    description: agent API Key JWT。只提供空间范围，不构成身份，须与人类凭据同时提供。
+    description: Agent API Key。用于提供空间范围，须与用户凭据同时提供。
   platform:
     header: x-iself-secret
     type: string
@@ -36,7 +36,7 @@ endpoints:
     path: /api/iself/space-api-key/update
     auth: agent + 用户凭证（会话、SSO Token 或个人 API Key）
     headers:
-      x-akasha-public-key: agent API Key JWT
+      x-akasha-public-key: Agent API Key
       x-token: 使用 SSO 时提供
       Authorization: 使用个人 API Key 时提供 Bearer 凭证
       Cookie: 使用登录会话时提供

@@ -5,6 +5,10 @@ import {
 } from '@nestjs/common';
 import { getApiKeyAccess } from '../../common/auth/api-key-access';
 import { ApiKeyType } from '../../common/auth/api-key-type';
+import {
+  generateApiKeyCredential,
+  hashApiKeyCredential,
+} from '../../common/auth/api-key-credential';
 import { UserType } from '../../common/auth/user-type';
 import { UserRole } from '../../common/helpers/types/permission';
 import { ApiKeyService } from './api-key.service';
@@ -13,17 +17,13 @@ describe('ApiKeyService', () => {
   const makeService = (overrides: Record<string, any> = {}) => {
     const apiKeyRepo = {
       findById: jest.fn(),
+      findByCredentialHash: jest.fn(),
       updateLastUsed: jest.fn().mockResolvedValue(undefined),
       transaction: jest.fn((work) => work({})),
       findActiveAgentByName: jest.fn().mockResolvedValue(undefined),
       create: jest.fn(),
       findSpaceIdsByApiKeyId: jest.fn().mockResolvedValue([]),
       ...overrides.apiKeyRepo,
-    };
-    const tokenService = {
-      verifyJwt: jest.fn(),
-      generateApiToken: jest.fn(),
-      ...overrides.tokenService,
     };
     const userRepo = {
       findById: jest.fn(),
@@ -51,12 +51,10 @@ describe('ApiKeyService', () => {
     };
     return {
       apiKeyRepo,
-      tokenService,
       userRepo,
       agentUserService,
       service: new ApiKeyService(
         apiKeyRepo as any,
-        tokenService as any,
         userRepo as any,
         workspaceRepo as any,
         spaceRepo as any,
@@ -75,8 +73,10 @@ describe('ApiKeyService', () => {
           .mockResolvedValue([{ id: 'personal-1', isDefaultPersonal: true }]),
       },
     });
-    apiKeyRepo.findById.mockResolvedValue({
+    apiKeyRepo.findByCredentialHash.mockResolvedValue({
       id: 'key-1',
+      creatorId: 'user-1',
+      workspaceId: 'workspace-1',
       keyType: ApiKeyType.PERSONAL,
       expiresAt: null,
     });
@@ -88,12 +88,13 @@ describe('ApiKeyService', () => {
       deactivatedAt: null,
     });
 
-    const result = await service.validateApiKey({
-      sub: 'user-1',
-      workspaceId: 'workspace-1',
-      apiKeyId: 'key-1',
-      type: 'api_key',
-    });
+    const token = generateApiKeyCredential();
+    const result = await service.validatePersonalApiKey(token, 'workspace-1');
+    expect(apiKeyRepo.findByCredentialHash).toHaveBeenCalledWith(
+      hashApiKeyCredential(token),
+      'workspace-1',
+    );
+    expect(userRepo.findById).toHaveBeenCalledWith('user-1', 'workspace-1');
     expect(getApiKeyAccess(result.user)).toEqual({
       apiKeyId: 'key-1',
       personalSpaceId: 'personal-1',
@@ -104,7 +105,7 @@ describe('ApiKeyService', () => {
 
   it('拒绝用智能体密钥作为 Bearer 凭证认证请求', async () => {
     const { service, apiKeyRepo } = makeService();
-    apiKeyRepo.findById.mockResolvedValue({
+    apiKeyRepo.findByCredentialHash.mockResolvedValue({
       id: 'agent-key-1',
       keyType: ApiKeyType.AGENT,
       agentUserId: 'agent-user-1',
@@ -112,88 +113,118 @@ describe('ApiKeyService', () => {
     });
 
     await expect(
-      service.validateApiKey({
-        sub: 'agent-user-1',
-        workspaceId: 'workspace-1',
-        apiKeyId: 'agent-key-1',
-        credentialVersion: 2000,
-        type: 'api_key',
-      }),
+      service.validatePersonalApiKey(generateApiKeyCredential(), 'workspace-1'),
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
-  it('以范围凭证解析智能体密钥并拒绝轮换前的旧值', async () => {
-    const { service, apiKeyRepo, userRepo, tokenService } = makeService({
-      apiKeyRepo: {
-        findSpaceIdsByApiKeyId: jest.fn().mockResolvedValue(['space-1']),
-      },
-    });
-    apiKeyRepo.findById.mockResolvedValue({
+  it('轮换智能体密钥时只保留新值，保留智能体身份和空间范围', async () => {
+    const workspaceId = 'workspace-1';
+    const oldToken = generateApiKeyCredential();
+    let currentHash = hashApiKeyCredential(oldToken);
+    const key = {
       id: 'agent-key-1',
       keyType: ApiKeyType.AGENT,
       agentUserId: 'agent-user-1',
-      credentialVersion: '2000',
+      credentialVersion: 2000,
+    };
+    const { service, apiKeyRepo, userRepo } = makeService({
+      apiKeyRepo: {
+        findByIdForUpdate: jest.fn().mockResolvedValue(key),
+        findSpaceIdsByApiKeyId: jest.fn().mockResolvedValue(['space-1']),
+        rotateAgentCredential: jest.fn(async (_id, _workspaceId, credential) => {
+          currentHash = credential.credentialHash;
+          key.credentialVersion = credential.credentialVersion;
+          return key;
+        }),
+      },
     });
-    userRepo.findById.mockResolvedValue({
-      id: 'agent-user-1',
-      workspaceId: 'workspace-1',
-      userType: UserType.AGENT,
+    apiKeyRepo.findByCredentialHash.mockImplementation(async (hash, workspace) =>
+      hash === currentHash && workspace === workspaceId ? key : undefined,
+    );
+    userRepo.findById.mockImplementation(async (id) => ({
+      id,
+      userType: id === 'owner-1' ? UserType.NORMAL : UserType.AGENT,
+      role: UserRole.OWNER,
       deletedAt: null,
       deactivatedAt: null,
-    });
+    }));
 
-    tokenService.verifyJwt.mockResolvedValue({
-      sub: 'agent-user-1',
-      workspaceId: 'workspace-1',
-      apiKeyId: 'agent-key-1',
-      credentialVersion: 1000,
-      type: 'api_key',
+    const result = await service.rotatePublicApiKey({
+      apiKeyId: key.id,
+      workspaceId,
+      userId: 'owner-1',
     });
+    expect(result.token).not.toBe(oldToken);
+    expect(result).not.toHaveProperty('credentialHash');
     await expect(
-      service.validateAgentApiKeyScope('token', 'workspace-1'),
+      service.validateAgentApiKeyScope(oldToken, workspaceId),
     ).rejects.toBeInstanceOf(UnauthorizedException);
-
-    tokenService.verifyJwt.mockResolvedValue({
-      sub: 'agent-user-1',
-      workspaceId: 'workspace-1',
-      apiKeyId: 'agent-key-1',
-      credentialVersion: 2000,
-      type: 'api_key',
-    });
-    const scope = await service.validateAgentApiKeyScope(
-      'token',
-      'workspace-1',
-    );
-    expect(scope).toEqual({
-      apiKeyId: 'agent-key-1',
-      credentialVersion: 2000,
+    await expect(
+      service.validateAgentApiKeyScope(result.token, 'other-workspace'),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(
+      service.validateAgentApiKeyScope(result.token, workspaceId),
+    ).resolves.toEqual({
+      apiKeyId: key.id,
+      credentialVersion: key.credentialVersion,
       agentUser: expect.objectContaining({ id: 'agent-user-1' }),
-      workspace: { id: 'workspace-1' },
+      workspace: { id: workspaceId },
       spaceIds: ['space-1'],
     });
   });
 
   it('拒绝把个人密钥当作范围凭证', async () => {
-    const { service, apiKeyRepo, tokenService } = makeService();
-    tokenService.verifyJwt.mockResolvedValue({
-      sub: 'user-1',
-      workspaceId: 'workspace-1',
-      apiKeyId: 'personal-key-1',
-      type: 'api_key',
-    });
-    apiKeyRepo.findById.mockResolvedValue({
+    const { service, apiKeyRepo } = makeService();
+    apiKeyRepo.findByCredentialHash.mockResolvedValue({
       id: 'personal-key-1',
       keyType: ApiKeyType.PERSONAL,
       agentUserId: null,
     });
 
     await expect(
-      service.validateAgentApiKeyScope('token', 'workspace-1'),
+      service.validateAgentApiKeyScope(generateApiKeyCredential(), 'workspace-1'),
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
+  it('已过期的个人密钥不能认证', async () => {
+    const { service, apiKeyRepo } = makeService();
+    apiKeyRepo.findByCredentialHash.mockResolvedValue({
+      keyType: ApiKeyType.PERSONAL,
+      expiresAt: new Date(0),
+    });
+
+    await expect(
+      service.validatePersonalApiKey(generateApiKeyCredential()),
+    ).rejects.toThrow('API key has expired');
+  });
+
+  it('新签发的个人密钥只在持久层保存哈希', async () => {
+    const { service, apiKeyRepo, userRepo } = makeService();
+    userRepo.findById.mockResolvedValue({ id: 'user-1', userType: UserType.NORMAL });
+    apiKeyRepo.create.mockResolvedValue({ id: 'key-1' });
+
+    const result = await service.createApiKey({
+      name: 'integration',
+      creatorId: 'user-1',
+      workspaceId: 'workspace-1',
+    });
+
+    expect(result.token).toMatch(/^ak_[A-Za-z0-9_-]{43}$/);
+    expect(result).not.toHaveProperty('credentialHash');
+    expect(apiKeyRepo.create).toHaveBeenCalledWith({
+      name: 'integration',
+      creatorId: 'user-1',
+      workspaceId: 'workspace-1',
+      keyType: ApiKeyType.PERSONAL,
+      expiresAt: null,
+      agentUserId: null,
+      credentialVersion: null,
+      credentialHash: hashApiKeyCredential(result.token),
+    });
+  });
+
   it('由工作区所有者创建永久且初始无空间的智能体密钥', async () => {
-    const { service, userRepo, agentUserService, apiKeyRepo, tokenService } =
+    const { service, userRepo, agentUserService, apiKeyRepo } =
       makeService();
     userRepo.findById.mockResolvedValue({
       id: 'owner-1',
@@ -206,11 +237,7 @@ describe('ApiKeyService', () => {
       id: 'agent-user-1',
       userType: UserType.AGENT,
     });
-    apiKeyRepo.create.mockImplementation(async (value) => ({
-      id: 'agent-key-1',
-      ...value,
-    }));
-    tokenService.generateApiToken.mockResolvedValue('agent-token');
+    apiKeyRepo.create.mockResolvedValue({ id: 'agent-key-1' });
 
     const result = await service.createPublicApiKey({
       name: '检索智能体',
@@ -220,7 +247,7 @@ describe('ApiKeyService', () => {
     expect(result).toEqual(
       expect.objectContaining({
         id: 'agent-key-1',
-        token: 'agent-token',
+        token: expect.stringMatching(/^ak_[A-Za-z0-9_-]{43}$/),
         spaces: [],
       }),
     );
@@ -229,13 +256,14 @@ describe('ApiKeyService', () => {
         keyType: ApiKeyType.AGENT,
         expiresAt: null,
         agentUserId: 'agent-user-1',
+        credentialHash: hashApiKeyCredential(result.token),
       }),
       expect.anything(),
     );
   });
 
   it('平台间接口自动解析工作区所有者并用 agent_id 作为邮箱标识', async () => {
-    const { service, userRepo, agentUserService, apiKeyRepo, tokenService } =
+    const { service, userRepo, agentUserService, apiKeyRepo } =
       makeService();
     userRepo.findWorkspaceOwner.mockResolvedValue({
       id: 'owner-1',
@@ -246,11 +274,7 @@ describe('ApiKeyService', () => {
       id: 'agent-user-1',
       userType: UserType.AGENT,
     });
-    apiKeyRepo.create.mockImplementation(async (value) => ({
-      id: 'agent-key-1',
-      ...value,
-    }));
-    tokenService.generateApiToken.mockResolvedValue('agent-token');
+    apiKeyRepo.create.mockResolvedValue({ id: 'agent-key-1' });
 
     const result = await service.createAgentApiKeyForPlatform({
       agentId: 'ext-agent-42',
@@ -268,7 +292,7 @@ describe('ApiKeyService', () => {
     expect(result).toEqual(
       expect.objectContaining({
         id: 'agent-key-1',
-        token: 'agent-token',
+        token: expect.stringMatching(/^ak_[A-Za-z0-9_-]{43}$/),
         spaces: [],
         creator: expect.objectContaining({ id: 'owner-1' }),
       }),

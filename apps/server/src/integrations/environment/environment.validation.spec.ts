@@ -1,5 +1,7 @@
 import 'reflect-metadata';
 import { validate } from './environment.validation';
+import { EnvironmentService } from './environment.service';
+import { ConfigService } from '@nestjs/config';
 
 const baseEnvironment = {
   DATABASE_URL: 'postgresql://localhost:5432/akasha',
@@ -8,6 +10,25 @@ const baseEnvironment = {
 };
 
 describe('environment validation', () => {
+  it('uses the separate JWT signing secret when configured', () => {
+    const signingSecret = 'b'.repeat(32);
+    const config = validate({
+      ...baseEnvironment,
+      JWT_SIGNING_SECRET: signingSecret,
+    });
+    const service = new EnvironmentService(new ConfigService(config));
+
+    expect(service.getJwtSigningSecret()).toBe(signingSecret);
+    expect(service.getAppSecret()).toBe(baseEnvironment.APP_SECRET);
+  });
+
+  it('keeps existing JWT signing configuration when no dedicated secret is set', () => {
+    const config = validate({ ...baseEnvironment, JWT_SIGNING_SECRET: '' });
+    const service = new EnvironmentService(new ConfigService(config));
+
+    expect(service.getJwtSigningSecret()).toBe(baseEnvironment.APP_SECRET);
+  });
+
   it.each(['10000', '120000', '300000', '270000'])(
     'accepts knowledge compiler timeout %s',
     (timeout) => {

@@ -62,6 +62,14 @@ export class EnvironmentVariables {
   @IsNotIn(['REPLACE_WITH_LONG_SECRET'])
   APP_SECRET: string;
 
+  @ValidateIf(
+    (obj) => obj.JWT_SIGNING_SECRET !== '' && obj.JWT_SIGNING_SECRET != null,
+  )
+  @IsString()
+  @MinLength(32)
+  @IsNotIn(['REPLACE_WITH_LONG_SECRET'])
+  JWT_SIGNING_SECRET?: string;
+
   @IsOptional()
   @IsIn(['smtp', 'postmark'])
   MAIL_DRIVER: string;

@@ -9,7 +9,7 @@ import { TokenService } from './services/token.service';
     JwtModule.registerAsync({
       useFactory: async (environmentService: EnvironmentService) => {
         return {
-          secret: environmentService.getAppSecret(),
+          secret: environmentService.getJwtSigningSecret(),
           signOptions: {
             expiresIn: environmentService.getJwtTokenExpiresIn() as StringValue,
             issuer: 'Akasha',

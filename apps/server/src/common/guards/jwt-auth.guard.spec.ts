@@ -10,6 +10,7 @@ import { IselfAgentSpaceController } from '../../features/api-key/iself-agent-sp
 import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { AuthCredentialPolicy } from '../auth/auth-credential-policy';
+import { generateApiKeyCredential } from '../auth/api-key-credential';
 
 jest.mock('../../core/auth/services/auth.service', () => ({
   AuthService: class {},
@@ -350,10 +351,13 @@ describe('personal key HTTP endpoint policy', () => {
     workspace,
     spaceIds: [],
   });
+  const validatePersonalApiKey = jest
+    .fn()
+    .mockResolvedValue({ user, workspace });
   const guard = new JwtAuthGuard(
     new Reflector(),
     { isCloud: () => false } as any,
-    { get: () => ({ validateAgentApiKeyScope }) } as any,
+    { get: () => ({ validateAgentApiKeyScope, validatePersonalApiKey }) } as any,
     {} as any,
   );
 
@@ -362,9 +366,14 @@ describe('personal key HTTP endpoint policy', () => {
     handler: Function,
     principal: typeof user,
     agent = false,
+    bearer?: string,
   ) {
     const request = {
-      headers: agent ? { 'x-akasha-public-key': 'agent-token' } : {},
+      headers: {
+        ...(agent && { 'x-akasha-public-key': 'agent-token' }),
+        ...(bearer && { authorization: `Bearer ${bearer}` }),
+      },
+      raw: { workspaceId: workspace.id },
       user: { user: principal, workspace },
     };
     const context = {
@@ -381,6 +390,30 @@ describe('personal key HTTP endpoint policy', () => {
       .mockResolvedValue(true);
   });
   afterEach(() => jest.restoreAllMocks());
+
+  it('routes a random Bearer key to personal API key validation and enforces credential policy', async () => {
+    const token = generateApiKeyCredential();
+    await expect(
+      authorize(
+        SessionController,
+        SessionController.prototype.listSessions,
+        sessionUser,
+        false,
+        token,
+      ),
+    ).resolves.toBe(true);
+    await expect(
+      authorize(
+        ApiKeyController,
+        ApiKeyController.prototype.createApiKey,
+        sessionUser,
+        false,
+        token,
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(validatePersonalApiKey).toHaveBeenCalledWith(token, workspace.id);
+    expect(AuthGuard('jwt').prototype.canActivate).not.toHaveBeenCalled();
+  });
 
   it.each([
     [ApiKeyController, ApiKeyController.prototype.createApiKey],

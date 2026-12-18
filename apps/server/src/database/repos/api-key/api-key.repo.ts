@@ -2,11 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectKysely } from 'nestjs-kysely';
 import { KyselyDB, KyselyTransaction } from '@akasha/db/types/kysely.types';
 import { dbOrTx } from '@akasha/db/utils';
-import {
-  ApiKey,
-  InsertableApiKey,
-  UpdatableApiKey,
-} from '@akasha/db/types/entity.types';
+import { ApiKey, InsertableApiKey } from '@akasha/db/types/entity.types';
 import { PaginationOptions } from '@akasha/db/pagination/pagination-options';
 import {
   CursorPaginationResult,
@@ -16,6 +12,25 @@ import { jsonObjectFrom } from 'kysely/helpers/postgres';
 import { ApiKeyType } from '../../../common/auth/api-key-type';
 import { sql } from 'kysely';
 import { SpaceRole } from '../../../common/helpers/types/permission';
+
+const API_KEY_COLUMNS = [
+  'id',
+  'name',
+  'creatorId',
+  'workspaceId',
+  'expiresAt',
+  'lastUsedAt',
+  'createdAt',
+  'updatedAt',
+  'deletedAt',
+  'keyType',
+  'agentUserId',
+  'credentialVersion',
+] as const satisfies readonly (keyof ApiKey)[];
+
+const ALIASED_API_KEY_COLUMNS = API_KEY_COLUMNS.map(
+  (column) => `ak.${column}` as const,
+);
 
 @Injectable()
 export class ApiKeyRepo {
@@ -33,11 +48,26 @@ export class ApiKeyRepo {
     const db = dbOrTx(this.db, trx);
     return db
       .selectFrom('apiKeys')
-      .selectAll()
+      .select(API_KEY_COLUMNS)
       .where('id', '=', id)
       .where('workspaceId', '=', workspaceId)
       .where('deletedAt', 'is', null)
       .executeTakeFirst();
+  }
+
+  async findByCredentialHash(
+    credentialHash: string,
+    workspaceId?: string,
+  ): Promise<ApiKey | undefined> {
+    let query = this.db
+      .selectFrom('apiKeys')
+      .select(API_KEY_COLUMNS)
+      .where('credentialHash', '=', credentialHash)
+      .where('deletedAt', 'is', null);
+    if (workspaceId) {
+      query = query.where('workspaceId', '=', workspaceId);
+    }
+    return query.executeTakeFirst();
   }
 
   async findByIdForUpdate(
@@ -47,7 +77,7 @@ export class ApiKeyRepo {
   ): Promise<ApiKey | undefined> {
     return trx
       .selectFrom('apiKeys')
-      .selectAll()
+      .select(API_KEY_COLUMNS)
       .where('id', '=', id)
       .where('workspaceId', '=', workspaceId)
       .where('deletedAt', 'is', null)
@@ -63,7 +93,7 @@ export class ApiKeyRepo {
     const db = dbOrTx(this.db, trx);
     return db
       .selectFrom('apiKeys')
-      .selectAll()
+      .select(API_KEY_COLUMNS)
       .where('workspaceId', '=', workspaceId)
       .where('keyType', '=', ApiKeyType.AGENT)
       .where('deletedAt', 'is', null)
@@ -91,7 +121,7 @@ export class ApiKeyRepo {
     const db = dbOrTx(this.db, trx);
     const query = db
       .selectFrom('apiKeys as ak')
-      .selectAll('ak')
+      .select(ALIASED_API_KEY_COLUMNS)
       .select((eb) =>
         jsonObjectFrom(
           eb
@@ -141,7 +171,7 @@ export class ApiKeyRepo {
     const db = dbOrTx(this.db, trx);
     const query = db
       .selectFrom('apiKeys as ak')
-      .selectAll('ak')
+      .select(ALIASED_API_KEY_COLUMNS)
       .select((eb) =>
         jsonObjectFrom(
           eb
@@ -177,7 +207,7 @@ export class ApiKeyRepo {
     return db
       .insertInto('apiKeys')
       .values(data)
-      .returningAll()
+      .returning(API_KEY_COLUMNS)
       .executeTakeFirstOrThrow();
   }
 
@@ -297,7 +327,7 @@ export class ApiKeyRepo {
   async findPublicKeys(workspaceId: string, pagination: PaginationOptions) {
     const query = this.db
       .selectFrom('apiKeys as ak')
-      .selectAll('ak')
+      .select(ALIASED_API_KEY_COLUMNS)
       .select((eb) =>
         jsonObjectFrom(
           eb
@@ -374,24 +404,24 @@ export class ApiKeyRepo {
       .where('id', '=', id)
       .where('workspaceId', '=', workspaceId)
       .where('deletedAt', 'is', null)
-      .returningAll()
+      .returning(API_KEY_COLUMNS)
       .executeTakeFirst();
   }
 
-  async updateCredentialVersion(
+  async rotateAgentCredential(
     id: string,
     workspaceId: string,
-    credentialVersion: number,
+    credential: { credentialHash: string; credentialVersion: number },
     trx: KyselyTransaction,
   ): Promise<ApiKey> {
     return trx
       .updateTable('apiKeys')
-      .set({ credentialVersion, updatedAt: new Date() })
+      .set({ ...credential, updatedAt: new Date() })
       .where('id', '=', id)
       .where('workspaceId', '=', workspaceId)
       .where('keyType', '=', ApiKeyType.AGENT)
       .where('deletedAt', 'is', null)
-      .returningAll()
+      .returning(API_KEY_COLUMNS)
       .executeTakeFirstOrThrow();
   }
 
