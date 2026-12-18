@@ -534,9 +534,12 @@ export class AttachmentController {
       throw new NotFoundException('File not found');
     }
 
-    if (attachment.confluenceVersion != null) {
+    if (
+      attachment.confluenceVersion != null ||
+      attachment.archivedAt != null
+    ) {
       throw new ForbiddenException(
-        'Confluence historical attachments cannot be deleted separately',
+        'Historical attachments cannot be deleted separately',
       );
     }
 

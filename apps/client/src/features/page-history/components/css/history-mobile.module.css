@@ -43,9 +43,11 @@
 .editorArea {
   flex: 1;
   min-height: 0;
+  min-width: 0;
 }
 
 .editorContent {
+  min-width: 0;
   padding: var(--mantine-spacing-md);
   padding-bottom: rem(60px);
 }
@@ -66,4 +68,14 @@
   z-index: 100;
   background-color: light-dark(var(--mantine-color-white), var(--mantine-color-dark-6));
   white-space: nowrap;
+}
+
+.statAdd {
+  color: light-dark(#0f766e, var(--mantine-color-teal-4));
+  font-weight: 650;
+}
+
+.statDel {
+  color: light-dark(#b91c1c, var(--mantine-color-red-4));
+  font-weight: 650;
 }

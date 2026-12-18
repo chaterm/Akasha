@@ -14,12 +14,21 @@ describe('Confluence XML space export', () => {
         version: 1,
         body: '<p>formerly published</p>',
         date: new Date('2019-01-02T03:04:05.001Z'),
+        modifier: {
+          key: 'u1',
+          name: 'Editor',
+          email: 'editor@example.com',
+        },
       },
-      { objectId: '21', pageId: '10', version: 2 },
+      { objectId: '21', pageId: '10', version: 2, modifier: null },
       { objectId: '22', pageId: '10', version: 3, body: undefined },
     ]);
     expect(parsed.attachments).toMatchObject([
-      { historical: false, relativePath: 'attachments/10/30/2' },
+      {
+        historical: false,
+        relativePath: 'attachments/10/30/2',
+        creator: { key: 'u2', email: 'uploader@example.com' },
+      },
       { historical: true, relativePath: 'attachments/10/30/1' },
     ]);
     expect(parsed.drafts).toBe(1);

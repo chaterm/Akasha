@@ -32,6 +32,7 @@ export class AttachmentRepo {
     'aiChatId',
     'workspaceId',
     'createdAt',
+    'archivedAt',
     'confluenceVersion',
     'updatedAt',
     'deletedAt',
@@ -106,8 +107,20 @@ export class AttachmentRepo {
       .select((eb) => this.withCreator(eb))
       .where('pageId', '=', pageId)
       .where('type', '=', AttachmentType.File)
-      .where('deletedAt', 'is', null)
-      .where('confluenceVersion', archived ? 'is not' : 'is', null);
+      .where('deletedAt', 'is', null);
+
+    if (archived) {
+      query = query.where((eb) =>
+        eb.or([
+          eb('confluenceVersion', 'is not', null),
+          eb('archivedAt', 'is not', null),
+        ]),
+      );
+    } else {
+      query = query
+        .where('confluenceVersion', 'is', null)
+        .where('archivedAt', 'is', null);
+    }
 
     if (pagination.query) {
       query = query.where(
@@ -124,12 +137,10 @@ export class AttachmentRepo {
         beforeCursor: pagination.beforeCursor,
         fields: [
           { expression: 'fileName', direction: 'asc' },
-          { expression: 'confluenceVersion', direction: 'desc' },
           { expression: 'id', direction: 'desc' },
         ],
         parseCursor: (cursor) => ({
           fileName: cursor.fileName,
-          confluenceVersion: Number(cursor.confluenceVersion),
           id: cursor.id,
         }),
       });
@@ -184,6 +195,42 @@ export class AttachmentRepo {
       .where('workspaceId', '=', workspaceId)
       .where('deletedAt', 'is', null)
       .where('confluenceVersion', 'is', null)
+      .where('archivedAt', 'is', null)
+      .execute();
+  }
+
+  async findCurrentPageFileAttachments(
+    pageId: string,
+    opts?: {
+      trx?: KyselyTransaction;
+    },
+  ): Promise<Pick<Attachment, 'id' | 'archivedAt'>[]> {
+    const db = dbOrTx(this.db, opts?.trx);
+
+    return db
+      .selectFrom('attachments')
+      .select(['id', 'archivedAt'])
+      .where('pageId', '=', pageId)
+      .where('type', '=', AttachmentType.File)
+      .where('deletedAt', 'is', null)
+      .where('confluenceVersion', 'is', null)
+      .execute();
+  }
+
+  async updateAttachmentsArchivedAt(
+    attachmentIds: string[],
+    archivedAt: Date | null,
+    opts?: {
+      trx?: KyselyTransaction;
+    },
+  ): Promise<void> {
+    if (attachmentIds.length === 0) return;
+    const db = dbOrTx(this.db, opts?.trx);
+
+    await db
+      .updateTable('attachments')
+      .set({ archivedAt })
+      .where('id', 'in', attachmentIds)
       .execute();
   }
 

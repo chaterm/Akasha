@@ -2,79 +2,119 @@ import {
   ActionIcon,
   Box,
   Button,
+  ComboboxItem,
   Group,
   Paper,
   ScrollArea,
   Select,
-  Switch,
+  SegmentedControl,
   Text,
 } from "@mantine/core";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import {
-  activeHistoryIdAtom,
-  activeHistoryPrevIdAtom,
+  browseHistoryIdAtom,
+  compareBaseIdAtom,
+  compareTargetIdAtom,
+  currentVersionId,
   diffCountsAtom,
-  highlightChangesAtom,
-  historyAtoms,
+  historyModeAtom,
+  HistoryMode,
 } from "@/features/page-history/atoms/history-atoms";
 import HistoryView from "@/features/page-history/components/history-view";
-import { useCallback, useEffect, useMemo, useRef } from "react";
-import { IconCheck, IconChevronDown, IconChevronUp } from "@tabler/icons-react";
+import { useMemo, useRef } from "react";
+import {
+  IconArrowsExchange,
+  IconChevronDown,
+  IconChevronUp,
+} from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import { usePageHistoryListQuery } from "@/features/page-history/queries/page-history-query";
 import { formattedDate } from "@/lib/time";
 import {
+  useCurrentPageVersion,
   useDiffNavigation,
   useHistoryReset,
   useHistoryRestore,
+  useHistorySelection,
 } from "@/features/page-history/hooks";
 import classes from "./css/history-mobile.module.css";
+import {
+  canSetAsBase,
+  canSetAsTarget,
+  isReverseComparison,
+  swapCompareSelection,
+} from "@/features/page-history/utils/compare-roles";
 
 interface Props {
   pageId: string;
-  pageTitle?: string;
 }
 
-export default function HistoryModalMobile({ pageId, pageTitle }: Props) {
-  const { t } = useTranslation();
+type VersionSelectOption = ComboboxItem & { userName?: string };
 
-  const [activeHistoryId, setActiveHistoryId] = useAtom(activeHistoryIdAtom);
-  const setActiveHistoryPrevId = useSetAtom(activeHistoryPrevIdAtom);
-  const [highlightChanges, setHighlightChanges] = useAtom(highlightChangesAtom);
+export default function HistoryModalMobile({ pageId }: Props) {
+  const { t } = useTranslation();
+  const currentVersion = useCurrentPageVersion(pageId);
+
+  const [mode, setMode] = useAtom(historyModeAtom);
+  const [, setBrowseHistoryId] = useAtom(browseHistoryIdAtom);
+  const {
+    browseHistoryId,
+    baseId,
+    targetId,
+    historyItems,
+    orderedIds,
+    isLoading,
+    isCompare,
+    pairReady,
+    targetRef,
+    baseRef,
+  } = useHistorySelection(pageId);
+  const setBaseId = useSetAtom(compareBaseIdAtom);
+  const setTargetId = useSetAtom(compareTargetIdAtom);
   const diffCounts = useAtomValue(diffCountsAtom);
-  const setHistoryModalOpen = useSetAtom(historyAtoms);
+  const setDiffCounts = useSetAtom(diffCountsAtom);
 
   const scrollViewportRef = useRef<HTMLDivElement>(null);
-  const dropdownViewportRef = useRef<HTMLDivElement>(null);
 
-  const {
-    data: pageHistoryData,
-    isLoading,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-  } = usePageHistoryListQuery(pageId);
-
-  const historyItems = useMemo(
-    () => pageHistoryData?.pages.flatMap((page) => page.items) ?? [],
-    [pageHistoryData],
-  );
-
-  const selectData = useMemo(
-    () =>
-      historyItems.map((item) => {
+  const selectData = useMemo(() => {
+    const items = [
+      {
+        value: currentVersionId,
+        label: t("Current version"),
+        userName: currentVersion.author?.name ?? "",
+      },
+      ...historyItems.map((item, index) => {
         const contributors = item.contributors;
         const hasContributors = contributors && contributors.length > 0;
         const names = hasContributors
           ? contributors.map((c) => c.name).join(", ")
-          : item.lastUpdatedBy?.name;
+          : (item.lastUpdatedBy?.name ?? "");
+        const date = formattedDate(new Date(item.createdAt));
         return {
           value: item.id,
-          label: formattedDate(new Date(item.createdAt)),
-          userName: names,
+          label: `V${historyItems.length - index}`,
+          userName: names ? `${date} · ${names}` : date,
         };
       }),
-    [historyItems],
+    ];
+    return items;
+  }, [historyItems, currentVersion.author?.name, t]);
+
+  const baseSelectData = useMemo(
+    () =>
+      selectData.map((item) => ({
+        ...item,
+        disabled: !canSetAsBase(orderedIds, item.value) || item.value === targetId,
+      })),
+    [selectData, orderedIds, targetId],
+  );
+
+  const targetSelectData = useMemo(
+    () =>
+      selectData.map((item) => ({
+        ...item,
+        disabled: !canSetAsTarget(orderedIds, baseId, item.value),
+      })),
+    [selectData, orderedIds, baseId],
   );
 
   useHistoryReset(pageId);
@@ -82,73 +122,145 @@ export default function HistoryModalMobile({ pageId, pageTitle }: Props) {
   const { currentChangeIndex, handlePrevChange, handleNextChange } =
     useDiffNavigation(scrollViewportRef);
 
-  useEffect(() => {
-    if (historyItems.length > 0 && !activeHistoryId) {
-      setActiveHistoryId(historyItems[0].id);
-      setActiveHistoryPrevId(historyItems[1]?.id ?? "");
-    }
-  }, [
-    historyItems,
-    activeHistoryId,
-    setActiveHistoryId,
-    setActiveHistoryPrevId,
-  ]);
-
-  const handleDropdownScroll = useCallback(() => {
-    const viewport = dropdownViewportRef.current;
-    if (!viewport || !hasNextPage || isFetchingNextPage) return;
-
-    const { scrollTop, scrollHeight, clientHeight } = viewport;
-    const isNearBottom = scrollTop + clientHeight >= scrollHeight - 50;
-
-    if (isNearBottom) {
-      fetchNextPage();
-    }
-  }, [fetchNextPage, hasNextPage, isFetchingNextPage]);
-
-  const handleSelectVersion = useCallback(
-    (value: string | null) => {
-      if (!value) return;
-      const index = historyItems.findIndex((item) => item.id === value);
-      if (index >= 0) {
-        setActiveHistoryId(value);
-        setActiveHistoryPrevId(historyItems[index + 1]?.id ?? "");
-      }
-    },
-    [historyItems, setActiveHistoryId, setActiveHistoryPrevId],
-  );
+  const renderOption = ({
+    option,
+    checked,
+  }: {
+    option: ComboboxItem;
+    checked?: boolean;
+  }) => {
+    const { userName } = option as VersionSelectOption;
+    return (
+      <Group justify="space-between" wrap="nowrap" w="100%">
+        <div>
+          <Text size="sm">{option.label}</Text>
+          <Text size="xs" c="dimmed">
+            {userName}
+          </Text>
+        </div>
+        {checked && <Text size="sm">✓</Text>}
+      </Group>
+    );
+  };
 
   if (isLoading) {
     return null;
   }
 
+  const selectedBrowseId = browseHistoryId || currentVersionId;
+  const restoreTargetId =
+    !isCompare && selectedBrowseId !== currentVersionId
+      ? selectedBrowseId
+      : null;
+  const isReverse =
+    pairReady && isReverseComparison(orderedIds, { baseId, targetId });
+
+  const handleSwapCompare = () => {
+    const next = swapCompareSelection({ baseId, targetId });
+    setBaseId(next.baseId);
+    setTargetId(next.targetId);
+    setDiffCounts(null);
+  };
+
+  const handleModeChange = (value: string | null) => {
+    const next = (value === "compare" ? "compare" : "browse") as HistoryMode;
+    setMode(next);
+    if (next === "compare" && !baseId && !targetId) {
+      setBaseId(historyItems[0]?.id ?? "");
+      setTargetId(currentVersionId);
+    }
+    if (next === "browse" && !browseHistoryId) {
+      setBrowseHistoryId(currentVersionId);
+    }
+    setDiffCounts(null);
+  };
+
+  const labelFor = (id: string) =>
+    selectData.find((item) => item.value === id)?.label ?? t("Select a version");
+
+  const chipList = (
+    <>
+      <Group gap="xs" wrap="nowrap" mb="xs">
+        <Text size="xs" c="dimmed" style={{ whiteSpace: "nowrap" }}>
+          {t("Baseline A")}
+        </Text>
+        <Select
+          size="xs"
+          data={baseSelectData}
+          value={baseId}
+          onChange={(value) => {
+            setBaseId(value ?? "");
+            setDiffCounts(null);
+          }}
+          renderOption={renderOption}
+          comboboxProps={{ withinPortal: false }}
+          style={{ flex: 1 }}
+        />
+        <ActionIcon
+          variant="subtle"
+          size="sm"
+          onClick={handleSwapCompare}
+          disabled={!pairReady}
+          aria-label={t("Swap comparison direction")}
+          title={t("Swap comparison direction")}
+        >
+          <IconArrowsExchange size={14} />
+        </ActionIcon>
+        <Text size="xs" c="dimmed" style={{ whiteSpace: "nowrap" }}>
+          {t("Comparison target B")}
+        </Text>
+        <Select
+          size="xs"
+          data={targetSelectData}
+          value={targetId}
+          onChange={(value) => {
+            setTargetId(value ?? "");
+            setDiffCounts(null);
+          }}
+          renderOption={renderOption}
+          comboboxProps={{ withinPortal: false }}
+          style={{ flex: 1 }}
+        />
+      </Group>
+      {pairReady && isReverse && (
+        <Text size="xs" c="dimmed" mb="xs">
+          {t(
+            "Reverse comparison: baseline A ({{base}}) is newer than comparison target B ({{target}}). Highlights show changes from the newer version back to the older version.",
+            { base: labelFor(baseId), target: labelFor(targetId) },
+          )}
+        </Text>
+      )}
+    </>
+  );
+
   return (
     <Box className={classes.container}>
       <Box className={classes.selectorWrapper}>
-        <Select
-          data={selectData}
-          value={activeHistoryId}
-          onChange={handleSelectVersion}
-          placeholder={t("Select version")}
-          checkIconPosition="right"
-          maxDropdownHeight={300}
-          renderOption={({ option, checked }) => (
-            <Group justify="space-between" wrap="nowrap" w="100%">
-              <div>
-                <Text size="sm">{option.label}</Text>
-                <Text size="xs" c="dimmed">
-                  {(option as { userName?: string }).userName}
-                </Text>
-              </div>
-              {checked && <IconCheck size={16} />}
-            </Group>
-          )}
-          comboboxProps={{ withinPortal: false }}
-          scrollAreaProps={{
-            viewportRef: dropdownViewportRef,
-            onScrollPositionChange: handleDropdownScroll,
-          }}
+        <SegmentedControl
+          fullWidth
+          value={mode}
+          onChange={handleModeChange}
+          data={[
+            { value: "browse", label: t("Browse versions") },
+            { value: "compare", label: t("Compare versions") },
+          ]}
         />
+        <Box mt="xs">
+          {isCompare ? (
+            chipList
+          ) : (
+            <Select
+              data={selectData}
+              value={selectedBrowseId}
+              onChange={(value) => value && setBrowseHistoryId(value)}
+              placeholder={t("Select version")}
+              checkIconPosition="right"
+              maxDropdownHeight={300}
+              renderOption={renderOption}
+              comboboxProps={{ withinPortal: false }}
+            />
+          )}
+        </Box>
       </Box>
 
       <ScrollArea
@@ -157,20 +269,29 @@ export default function HistoryModalMobile({ pageId, pageTitle }: Props) {
         scrollbarSize={5}
       >
         <Box className={classes.editorContent}>
-          {activeHistoryId && <HistoryView />}
+          {(isCompare ? pairReady : !!targetRef) ? (
+            <HistoryView
+              target={targetRef}
+              base={baseRef}
+              currentVersion={currentVersion}
+            />
+          ) : (
+            <Text size="sm" c="dimmed" ta="center" py="xl">
+              {t("Select two versions from the timeline to start comparing.")}
+            </Text>
+          )}
         </Box>
       </ScrollArea>
 
-      {canRestore && (
+      {canRestore && restoreTargetId && (
         <Group className={classes.actionButtons} justify="flex-end" gap="sm">
-          <Button variant="default" onClick={() => setHistoryModalOpen(false)}>
-            {t("Cancel")}
+          <Button variant="default" onClick={() => confirmRestore(restoreTargetId)}>
+            {t("Restore this version")}
           </Button>
-          <Button onClick={() => confirmRestore()}>{t("Restore")}</Button>
         </Group>
       )}
 
-      {activeHistoryId && (
+      {isCompare && pairReady && (
         <Paper
           shadow="sm"
           radius="xl"
@@ -179,30 +300,21 @@ export default function HistoryModalMobile({ pageId, pageTitle }: Props) {
           className={classes.floatingBar}
         >
           <Group gap="sm" wrap="nowrap">
-            <Switch
-              label={t("Highlight changes")}
-              checked={highlightChanges}
-              onChange={(e) => setHighlightChanges(e.currentTarget.checked)}
-              size="sm"
-              styles={{ label: { userSelect: "none", whiteSpace: "nowrap" } }}
-            />
-            {highlightChanges && diffCounts && diffCounts.total > 0 && (
+            <Text size="sm" className={classes.statAdd}>
+              +{diffCounts?.added ?? 0}
+            </Text>
+            <Text size="sm" className={classes.statDel}>
+              −{diffCounts?.deleted ?? 0}
+            </Text>
+            {diffCounts && diffCounts.total > 0 && (
               <Group gap={4} wrap="nowrap">
                 <Text size="sm" c="dimmed" style={{ whiteSpace: "nowrap" }}>
-                  {currentChangeIndex} of {diffCounts.total}
+                  {currentChangeIndex} / {diffCounts.total}
                 </Text>
-                <ActionIcon
-                  variant="subtle"
-                  size="sm"
-                  onClick={handlePrevChange}
-                >
+                <ActionIcon variant="subtle" size="sm" onClick={handlePrevChange}>
                   <IconChevronUp size={16} />
                 </ActionIcon>
-                <ActionIcon
-                  variant="subtle"
-                  size="sm"
-                  onClick={handleNextChange}
-                >
+                <ActionIcon variant="subtle" size="sm" onClick={handleNextChange}>
                   <IconChevronDown size={16} />
                 </ActionIcon>
               </Group>

@@ -1,34 +1,41 @@
 import {
   ActionIcon,
-  CloseButton,
-  Group,
+  Center,
   Loader,
   Paper,
   ScrollArea,
-  Switch,
   Text,
+  Group,
 } from "@mantine/core";
 import HistoryList from "@/features/page-history/components/history-list";
 import classes from "./css/history.module.css";
-import { useAtom, useAtomValue } from "jotai";
+import { useAtomValue, useSetAtom } from "jotai";
 import {
-  activeHistoryIdAtom,
-  activeHistoryPrevIdAtom,
-  comparePairAtom,
+  compareBaseIdAtom,
+  compareTargetIdAtom,
+  currentVersionId,
   diffCountsAtom,
   diffStateAtom,
-  highlightChangesAtom,
 } from "@/features/page-history/atoms/history-atoms";
 import HistoryView from "@/features/page-history/components/history-view";
 import { useMemo, useRef } from "react";
-import { IconChevronUp, IconChevronDown } from "@tabler/icons-react";
+import {
+  IconArrowRight,
+  IconArrowsExchange,
+  IconChevronDown,
+  IconChevronUp,
+} from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import {
+  useCurrentPageVersion,
   useDiffNavigation,
   useHistoryReset,
+  useHistorySelection,
 } from "@/features/page-history/hooks";
-import { usePageHistoryListQuery } from "@/features/page-history/queries/page-history-query";
-import { formattedDate } from "@/lib/time";
+import {
+  isReverseComparison,
+  swapCompareSelection,
+} from "@/features/page-history/utils/compare-roles";
 
 interface Props {
   pageId: string;
@@ -38,75 +45,179 @@ export default function HistoryModalBody({ pageId }: Props) {
   const { t } = useTranslation();
   const scrollViewportRef = useRef<HTMLDivElement>(null);
 
-  const activeHistoryId = useAtomValue(activeHistoryIdAtom);
-  const activeHistoryPrevId = useAtomValue(activeHistoryPrevIdAtom);
-  const [highlightChanges, setHighlightChanges] = useAtom(highlightChangesAtom);
+  const currentVersion = useCurrentPageVersion(pageId);
+  const {
+    browseHistoryId,
+    baseId,
+    targetId,
+    historyItems,
+    orderedIds,
+    isCompare,
+    pairReady,
+    targetRef,
+    baseRef,
+  } = useHistorySelection(pageId);
+  const setBaseId = useSetAtom(compareBaseIdAtom);
+  const setTargetId = useSetAtom(compareTargetIdAtom);
+  const setDiffCounts = useSetAtom(diffCountsAtom);
   const diffCounts = useAtomValue(diffCountsAtom);
   const diffState = useAtomValue(diffStateAtom);
-  const [comparePair, setComparePair] = useAtom(comparePairAtom);
-
-  const { data: pageHistoryData } = usePageHistoryListQuery(pageId);
-  const historyItems = useMemo(
-    () => pageHistoryData?.pages.flatMap((page) => page.items) ?? [],
-    [pageHistoryData],
-  );
-
-  const compareLabel = useMemo(() => {
-    if (!comparePair) return null;
-    const newerItem = historyItems.find(
-      (item) => item.id === comparePair.newerId,
-    );
-    const olderItem = historyItems.find(
-      (item) => item.id === comparePair.olderId,
-    );
-    if (!newerItem || !olderItem) return null;
-    return t("Comparing {{newer}} and {{older}}", {
-      newer: formattedDate(new Date(newerItem.createdAt)),
-      older: formattedDate(new Date(olderItem.createdAt)),
-    });
-  }, [comparePair, historyItems, t]);
-
-  const hasView = !!comparePair || !!activeHistoryId;
 
   useHistoryReset(pageId);
   const { currentChangeIndex, handlePrevChange, handleNextChange } =
     useDiffNavigation(scrollViewportRef);
 
+  const versionLabelById = useMemo(
+    () =>
+      new Map(
+        historyItems.map((item, index) => [
+          item.id,
+          `V${historyItems.length - index}`,
+        ]),
+      ),
+    [historyItems],
+  );
+
+  const labelFor = (id: string | null) => {
+    if (!id) return t("Select a version");
+    if (id === currentVersionId) return t("Current version");
+    return versionLabelById.get(id) ?? t("Historical version");
+  };
+
+  const hasView = isCompare ? pairReady : !!targetRef;
+  const isReverse =
+    pairReady && isReverseComparison(orderedIds, { baseId, targetId });
+
+  const handleClearCompare = () => {
+    setBaseId("");
+    setTargetId("");
+    setDiffCounts(null);
+  };
+
+  const handleSwapCompare = () => {
+    const next = swapCompareSelection({ baseId, targetId });
+    setBaseId(next.baseId);
+    setTargetId(next.targetId);
+    setDiffCounts(null);
+  };
+
+  const browsingCurrent =
+    !isCompare && (browseHistoryId || currentVersionId) === currentVersionId;
+
   return (
     <div className={classes.sidebarFlex}>
       <nav className={classes.sidebar}>
         <div className={classes.sidebarMain}>
-          <HistoryList pageId={pageId} />
+          <HistoryList pageId={pageId} currentVersion={currentVersion} />
         </div>
       </nav>
 
-      <div style={{ position: "relative", flex: 1 }}>
-        {comparePair && (
-          <Group
-            justify="space-between"
-            wrap="nowrap"
-            px="md"
-            py={4}
-            className={classes.compareBanner}
-          >
-            <Text size="sm" fw={500} lineClamp={1}>
-              {compareLabel ?? t("Compare versions")}
-            </Text>
-            <CloseButton
-              size="sm"
-              aria-label={t("Exit compare")}
-              onClick={() => setComparePair(null)}
-            />
-          </Group>
+      <div className={classes.sidebarRight}>
+        {isCompare ? (
+          <div className={classes.compareBar}>
+            <div className={classes.compareTitle}>
+              <span className={classes.headerDot} />
+              {t("Version comparison")}
+              {pairReady && (
+                <ActionIcon
+                  variant="subtle"
+                  size="sm"
+                  onClick={handleSwapCompare}
+                  aria-label={t("Swap comparison direction")}
+                  title={t("Swap comparison direction")}
+                >
+                  <IconArrowsExchange size={14} />
+                </ActionIcon>
+              )}
+            </div>
+            <div className={classes.pairRow}>
+              <div className={classes.versionChip}>
+                <span className={`${classes.chipRole} ${classes.chipRoleOld}`}>
+                  {t("Baseline A")}
+                </span>
+                <span className={classes.chipLabel}>{labelFor(baseId)}</span>
+              </div>
+              <IconArrowRight size={14} className={classes.arrow} />
+              <div className={classes.versionChip}>
+                <span className={`${classes.chipRole} ${classes.chipRoleNew}`}>
+                  {t("Comparison target B")}
+                </span>
+                <span className={classes.chipLabel}>{labelFor(targetId)}</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              className={classes.clearCompare}
+              onClick={handleClearCompare}
+            >
+              {t("Clear selection")}
+            </button>
+          </div>
+        ) : (
+          <div className={classes.viewBar}>
+            <div className={classes.viewTitle}>
+              <span
+                className={`${classes.headerDot} ${
+                  browsingCurrent ? "" : classes.headerDotMuted
+                }`}
+              />
+              {t("Browsing")}
+            </div>
+            <div className={classes.versionChip}>
+              <span
+                className={`${classes.chipRole} ${
+                  browsingCurrent ? classes.chipRoleNew : classes.chipRoleOld
+                }`}
+              >
+                {browsingCurrent ? t("Current") : t("Historical version")}
+              </span>
+              <span className={classes.chipLabel}>
+                {labelFor(
+                  browsingCurrent ? currentVersionId : browseHistoryId,
+                )}
+              </span>
+            </div>
+          </div>
         )}
 
         <ScrollArea
-          h="min(650px, calc(100dvh - 120px))"
+          className={classes.contentScroll}
           w="100%"
           scrollbarSize={5}
           viewportRef={scrollViewportRef}
         >
           <div className={classes.sidebarRightSection}>
+            {isCompare && !pairReady && (
+              <div className={`${classes.callout} ${classes.calloutNeutral}`}>
+                <Text size="sm">
+                  {t(
+                    "Select two versions from the timeline to start comparing. The first selected version becomes baseline A and the second becomes comparison target B.",
+                  )}
+                </Text>
+              </div>
+            )}
+            {isCompare && pairReady && (
+              <div className={classes.callout}>
+                <Text size="sm">
+                  {isReverse
+                    ? t(
+                        "Reverse comparison: baseline A ({{base}}) is newer than comparison target B ({{target}}). Highlights show changes from the newer version back to the older version.",
+                        {
+                          base: labelFor(baseId),
+                          target: labelFor(targetId),
+                        },
+                      )
+                    : t(
+                        "Comparing baseline A ({{base}}) to comparison target B ({{target}}). Green marks additions and red strikethrough marks deletions.",
+                        {
+                          base: labelFor(baseId),
+                          target: labelFor(targetId),
+                        },
+                      )}
+                </Text>
+              </div>
+            )}
+
             {hasView &&
               (diffState === "computing" ||
                 diffState === "loadingPrevious") && (
@@ -137,66 +248,47 @@ export default function HistoryModalBody({ pageId }: Props) {
                 </Text>
               </div>
             )}
-            {comparePair ? (
+
+            {hasView ? (
               <HistoryView
-                historyId={comparePair.newerId}
-                prevHistoryId={comparePair.olderId}
+                target={targetRef}
+                base={baseRef}
+                currentVersion={currentVersion}
               />
             ) : (
-              activeHistoryId && <HistoryView />
+              <Center py="xl">
+                <Text size="sm" c="dimmed">
+                  {t("Select two versions from the timeline to start comparing.")}
+                </Text>
+              </Center>
             )}
           </div>
         </ScrollArea>
 
-        {(comparePair || (activeHistoryId && activeHistoryPrevId)) && (
-          <Paper
-            shadow="md"
-            radius="xl"
-            px="md"
-            py="xs"
-            style={{
-              position: "absolute",
-              bottom: 16,
-              left: "50%",
-              transform: "translateX(-50%)",
-            }}
-          >
+        {isCompare && pairReady && (
+          <Paper shadow="md" radius="xl" px="md" py="xs" className={classes.floatBar}>
             <Group gap="md" wrap="nowrap">
-              <Group gap="xs" wrap="nowrap">
-                <Switch
-                  label={t("Highlight changes")}
-                  checked={highlightChanges}
-                  disabled={
-                    diffState === "computing" ||
-                    diffState === "loadingPrevious" ||
-                    diffState === "error" ||
-                    diffState === "tooLarge"
-                  }
-                  onChange={(e) => setHighlightChanges(e.currentTarget.checked)}
-                  styles={{
-                    label: { userSelect: "none", whiteSpace: "nowrap" },
-                  }}
-                />
-                {(diffState === "computing" ||
-                  diffState === "loadingPrevious") && <Loader size={14} />}
-              </Group>
-              {highlightChanges && diffCounts && diffCounts.total > 0 && (
+              {diffState === "computing" || diffState === "loadingPrevious" ? (
+                <Loader size={14} />
+              ) : (
+                <Group gap="sm" wrap="nowrap">
+                  <Text size="sm" className={classes.statAdd}>
+                    +{diffCounts?.added ?? 0}
+                  </Text>
+                  <Text size="sm" className={classes.statDel}>
+                    −{diffCounts?.deleted ?? 0}
+                  </Text>
+                </Group>
+              )}
+              {diffCounts && diffCounts.total > 0 && (
                 <Group gap="xs" wrap="nowrap">
                   <Text size="sm" c="dimmed" style={{ whiteSpace: "nowrap" }}>
-                    {currentChangeIndex} of {diffCounts.total}
+                    {currentChangeIndex} / {diffCounts.total}
                   </Text>
-                  <ActionIcon
-                    variant="subtle"
-                    size="sm"
-                    onClick={handlePrevChange}
-                  >
+                  <ActionIcon variant="subtle" size="sm" onClick={handlePrevChange}>
                     <IconChevronUp size={16} />
                   </ActionIcon>
-                  <ActionIcon
-                    variant="subtle"
-                    size="sm"
-                    onClick={handleNextChange}
-                  >
+                  <ActionIcon variant="subtle" size="sm" onClick={handleNextChange}>
                     <IconChevronDown size={16} />
                   </ActionIcon>
                 </Group>

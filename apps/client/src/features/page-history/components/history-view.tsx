@@ -1,80 +1,83 @@
-import {
-  usePageHistoryDiffQuery,
-  usePageHistoryQuery,
-} from "@/features/page-history/queries/page-history-query";
+import { usePageHistoryQuery } from "@/features/page-history/queries/page-history-query";
 import { HistoryEditor } from "@/features/page-history/components/history-editor";
 import { useTranslation } from "react-i18next";
-import { useAtomValue } from "jotai";
-import {
-  activeHistoryIdAtom,
-  activeHistoryPrevIdAtom,
-} from "@/features/page-history/atoms/history-atoms";
+import { Center, Loader, Text } from "@mantine/core";
+import type { CurrentPageVersion } from "@/features/page-history/hooks/use-current-page-version";
+import { currentVersionId } from "@/features/page-history/atoms/history-atoms";
 
-interface Props {
-  historyId?: string;
-  prevHistoryId?: string;
+export interface HistoryVersionRef {
+  id: string;
+  isCurrent: boolean;
 }
 
-function HistoryView({ historyId, prevHistoryId }: Props) {
+interface Props {
+  target: HistoryVersionRef | null;
+  base?: HistoryVersionRef | null;
+  currentVersion: CurrentPageVersion;
+}
+
+function HistoryView({ target, base, currentVersion }: Props) {
   const { t } = useTranslation();
-  const activeId = useAtomValue(activeHistoryIdAtom);
-  const activePrevId = useAtomValue(activeHistoryPrevIdAtom);
 
-  const isExplicitPair = historyId !== undefined;
-  const resolvedId = historyId ?? activeId;
-  const resolvedPrevId = prevHistoryId ?? activePrevId;
+  const targetHistoryId = target && !target.isCurrent ? target.id : "";
+  const baseHistoryId = base && !base.isCurrent ? base.id : "";
 
   const {
-    data,
-    isLoading: isLoadingCurrent,
-    isError: isErrorCurrent,
-  } = usePageHistoryQuery(resolvedId);
+    data: targetData,
+    isLoading: isTargetLoading,
+    isError: isTargetError,
+  } = usePageHistoryQuery(targetHistoryId, !!targetHistoryId);
   const {
-    data: diffData,
-    isLoading: isLoadingDiff,
-    isError: isErrorDiff,
-  } = usePageHistoryDiffQuery(resolvedId, !isExplicitPair && !!resolvedPrevId);
-  const shouldLoadPrevious =
-    isExplicitPair ||
-    isErrorDiff ||
-    diffData?.status === "failed" ||
-    (diffData?.status === "ready" && diffData.fromHistoryId !== resolvedPrevId);
-  const {
-    data: prevData,
-    isLoading: isLoadingPrev,
-    isError: isErrorPrev,
-  } = usePageHistoryQuery(resolvedPrevId, shouldLoadPrevious);
+    data: baseData,
+    isLoading: isBaseLoading,
+    isError: isBaseError,
+  } = usePageHistoryQuery(baseHistoryId, !!baseHistoryId);
 
-  const previousTitle =
-    prevData && !isErrorPrev
-      ? prevData.title
-      : !isExplicitPair &&
-          diffData?.fromHistoryId &&
-          diffData.fromHistoryId === resolvedPrevId &&
-          diffData.fromTitle !== undefined
-        ? diffData.fromTitle
-        : undefined;
-
-  if (isLoadingCurrent) {
-    return <></>;
+  if (!target) {
+    return (
+      <Center py="xl">
+        <Text size="sm" c="dimmed">
+          {t("Select a version to view")}
+        </Text>
+      </Center>
+    );
   }
 
-  if (isErrorCurrent || !data) {
+  const resolvedTarget =
+    target.id === currentVersionId
+      ? { title: currentVersion.title, content: currentVersion.content }
+      : targetData;
+
+  const resolvedBase =
+    base?.id === currentVersionId
+      ? { title: currentVersion.title, content: currentVersion.content }
+      : baseData;
+
+  if (isTargetLoading || (base && isBaseLoading)) {
+    return (
+      <Center py="xl">
+        <Loader size="sm" />
+      </Center>
+    );
+  }
+
+  if (isTargetError || !resolvedTarget) {
     return <div>{t("Error fetching page data.")}</div>;
   }
+
+  const previousTitle =
+    base && !isBaseError ? resolvedBase?.title : undefined;
 
   return (
     <div>
       <HistoryEditor
-        content={data.content}
-        title={data.title}
+        content={resolvedTarget.content}
+        title={resolvedTarget.title}
         previousTitle={previousTitle}
-        previousContent={!isErrorPrev ? prevData?.content : undefined}
-        prevHistoryId={resolvedPrevId}
-        persistedDiff={isExplicitPair ? undefined : diffData}
-        isDiffLoading={isExplicitPair ? false : isLoadingDiff}
-        isPreviousLoading={isLoadingPrev}
-        isPreviousError={isErrorPrev}
+        previousContent={base && !isBaseError ? resolvedBase?.content : undefined}
+        prevHistoryId={base ? base.id : undefined}
+        isPreviousLoading={!!base && isBaseLoading}
+        isPreviousError={!!base && isBaseError}
       />
     </div>
   );

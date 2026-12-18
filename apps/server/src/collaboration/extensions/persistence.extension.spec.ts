@@ -47,6 +47,7 @@ describe('PersistenceExtension', () => {
     };
     const attachmentRehome = {
       copyForeignAttachments: jest.fn().mockResolvedValue(new Map()),
+      syncPageAttachmentArchive: jest.fn().mockResolvedValue(undefined),
     };
     const extension = new PersistenceExtension(
       pageRepo as any,
@@ -104,6 +105,30 @@ describe('PersistenceExtension', () => {
     expect(knowledgeQueue.add).toHaveBeenCalledWith(
       QueueJob.PAGE_CONTENT_UPDATED,
       { pageIds: ['page-1'], workspaceId: 'workspace-1' },
+    );
+  });
+
+  it('保存页面内容时同步页面附件的历史归档状态', async () => {
+    const attachmentId = '01900000-0000-7000-8000-000000000001';
+    const oldContent = {
+      type: 'doc',
+      content: [
+        {
+          type: 'attachment',
+          attrs: { attachmentId },
+        },
+      ],
+    };
+    const newContent = { type: 'doc', content: [] };
+    jest.spyOn(TiptapTransformer, 'fromYdoc').mockReturnValue(newContent);
+    const { extension, attachmentRehome } = createSubject(oldContent);
+
+    await extension.onStoreDocument(payload() as any);
+
+    expect(attachmentRehome.syncPageAttachmentArchive).toHaveBeenCalledWith(
+      'page-1',
+      [],
+      expect.anything(),
     );
   });
 
