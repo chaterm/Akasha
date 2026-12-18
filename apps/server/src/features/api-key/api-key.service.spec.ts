@@ -312,6 +312,84 @@ describe('ApiKeyService', () => {
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 
+  it('平台按创建时的 agent_id 原地轮换，旧 token 失效且新 token 保留空间范围', async () => {
+    const workspaceId = 'workspace-1';
+    const agentUser = { id: 'agent-user-1', userType: UserType.AGENT };
+    const key = {
+      id: 'agent-key-1',
+      workspaceId,
+      keyType: ApiKeyType.AGENT,
+      agentUserId: agentUser.id,
+      credentialVersion: 1000,
+    };
+    const spaceIds = ['space-1', 'space-2'];
+    const oldToken = generateApiKeyCredential();
+    let currentHash = hashApiKeyCredential(oldToken);
+    const { service, apiKeyRepo, agentUserService, userRepo } = makeService({
+      apiKeyRepo: {
+        findActiveAgentByEmailForUpdate: jest.fn().mockResolvedValue(key),
+        findSpaceIdsByApiKeyId: jest.fn().mockResolvedValue(spaceIds),
+        rotateAgentCredential: jest.fn(async (_, __, credential) => {
+          currentHash = credential.credentialHash;
+          key.credentialVersion = credential.credentialVersion;
+          return key;
+        }),
+      },
+    });
+    apiKeyRepo.findByCredentialHash.mockImplementation(async (hash, scope) =>
+      hash === currentHash && scope === workspaceId ? key : undefined,
+    );
+    userRepo.findById.mockResolvedValue(agentUser);
+    agentUserService.requireActive.mockResolvedValue(agentUser);
+
+    const result = await service.rotateAgentApiKeyForPlatform({
+      agentId: '  EXT-Agent-42  ',
+      workspaceId,
+    });
+    expect(apiKeyRepo.findActiveAgentByEmailForUpdate).toHaveBeenCalledWith(
+      'agent-user-ext-agent-42@akasha.net',
+      workspaceId,
+      expect.anything(),
+    );
+    expect(result.id).toBe(key.id);
+    expect(result.credentialVersion).toBeGreaterThan(1000);
+    expect(result.token).not.toBe(oldToken);
+    expect(result).not.toHaveProperty('credentialHash');
+    expect(apiKeyRepo.rotateAgentCredential).toHaveBeenCalledWith(
+      key.id,
+      workspaceId,
+      {
+        credentialHash: hashApiKeyCredential(result.token),
+        credentialVersion: result.credentialVersion,
+      },
+      expect.anything(),
+    );
+    expect(apiKeyRepo.create).not.toHaveBeenCalled();
+
+    await expect(
+      service.validateAgentApiKeyScope(oldToken, workspaceId),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(
+      service.validateAgentApiKeyScope(result.token, workspaceId),
+    ).resolves.toMatchObject({ apiKeyId: key.id, spaceIds });
+  });
+
+  it('当前工作区没有对应的 agent key 时不会更新凭证', async () => {
+    const { service, apiKeyRepo } = makeService({
+      apiKeyRepo: {
+        findActiveAgentByEmailForUpdate: jest.fn().mockResolvedValue(undefined),
+        rotateAgentCredential: jest.fn(),
+      },
+    });
+    await expect(
+      service.rotateAgentApiKeyForPlatform({
+        agentId: 'unknown-agent',
+        workspaceId: 'workspace-1',
+      }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(apiKeyRepo.rotateAgentCredential).not.toHaveBeenCalled();
+  });
+
   it('owner 可按 apiKeyId 重绑 agent 空间(内部/设置页路径)', async () => {
     const { service, userRepo, apiKeyRepo } = makeService({
       apiKeyRepo: {

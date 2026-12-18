@@ -25,7 +25,7 @@ import {
 } from '../../common/auth/api-key-credential';
 import { UserType } from '../../common/auth/user-type';
 import { isUserDisabled } from '../../common/helpers';
-import { AgentUserService } from './agent-user.service';
+import { agentUserEmail, AgentUserService } from './agent-user.service';
 import { AuditEvent, AuditResource } from '../../common/events/audit-events';
 import {
   AUDIT_SERVICE,
@@ -337,16 +337,37 @@ export class ApiKeyService {
     workspaceId: string;
   }) {
     await this.requireWorkspaceOwner(opts.userId, opts.workspaceId);
+    return this.rotateAgentKey(opts.workspaceId, { apiKeyId: opts.apiKeyId });
+  }
 
+  async rotateAgentApiKeyForPlatform(opts: {
+    agentId: string;
+    workspaceId: string;
+  }) {
+    return this.rotateAgentKey(opts.workspaceId, {
+      email: agentUserEmail(opts.agentId),
+    });
+  }
+
+  private async rotateAgentKey(
+    workspaceId: string,
+    target: { apiKeyId: string } | { email: string },
+  ) {
     const result = await this.apiKeyRepo.transaction(async (trx) => {
-      const key = await this.requireAgentKeyForUpdate(
-        opts.apiKeyId,
-        opts.workspaceId,
-        trx,
-      );
+      const key =
+        'apiKeyId' in target
+          ? await this.requireAgentKeyForUpdate(target.apiKeyId, workspaceId, trx)
+          : await this.apiKeyRepo.findActiveAgentByEmailForUpdate(
+              target.email,
+              workspaceId,
+              trx,
+            );
+      if (!key) {
+        throw new NotFoundException('Agent API key not found');
+      }
       await this.agentUserService.requireActive(
         key.agentUserId!,
-        opts.workspaceId,
+        workspaceId,
         trx,
       );
       const credentialVersion = Math.max(
@@ -356,7 +377,7 @@ export class ApiKeyService {
       const token = generateApiKeyCredential();
       const updated = await this.apiKeyRepo.rotateAgentCredential(
         key.id,
-        opts.workspaceId,
+        workspaceId,
         { credentialHash: hashApiKeyCredential(token), credentialVersion },
         trx,
       );

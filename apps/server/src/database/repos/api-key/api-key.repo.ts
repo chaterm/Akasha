@@ -10,6 +10,7 @@ import {
 } from '@akasha/db/pagination/cursor-pagination';
 import { jsonObjectFrom } from 'kysely/helpers/postgres';
 import { ApiKeyType } from '../../../common/auth/api-key-type';
+import { UserType } from '../../../common/auth/user-type';
 import { sql } from 'kysely';
 import { SpaceRole } from '../../../common/helpers/types/permission';
 
@@ -82,6 +83,27 @@ export class ApiKeyRepo {
       .where('workspaceId', '=', workspaceId)
       .where('deletedAt', 'is', null)
       .forUpdate()
+      .executeTakeFirst();
+  }
+
+  async findActiveAgentByEmailForUpdate(
+    email: string,
+    workspaceId: string,
+    trx: KyselyTransaction,
+  ): Promise<ApiKey | undefined> {
+    return trx
+      .selectFrom('apiKeys as ak')
+      .innerJoin('users as agent', 'agent.id', 'ak.agentUserId')
+      .select(ALIASED_API_KEY_COLUMNS)
+      .where('ak.workspaceId', '=', workspaceId)
+      .where('ak.keyType', '=', ApiKeyType.AGENT)
+      .where('ak.deletedAt', 'is', null)
+      .where('agent.workspaceId', '=', workspaceId)
+      .where('agent.email', '=', email)
+      .where('agent.userType', '=', UserType.AGENT)
+      .where('agent.deletedAt', 'is', null)
+      .where('agent.deactivatedAt', 'is', null)
+      .forUpdate('ak')
       .executeTakeFirst();
   }
 
