@@ -307,7 +307,7 @@ export class WeeklyReportService {
       templateId: template.id,
       templateFingerprint: template.templateFingerprint,
     };
-    const saveToken = jwt.sign(claims, this.environment.getAppSecret(), {
+    const saveToken = jwt.sign(claims, this.environment.getJwtSigningSecret(), {
       algorithm: 'HS256',
       expiresIn: TOKEN_TTL_SECONDS,
       issuer: 'Akasha',
@@ -334,7 +334,7 @@ export class WeeklyReportService {
 
   private claims(ctx: McpToolContext, token: string): WeeklyReportClaims {
     try {
-      const value = jwt.verify(token, this.environment.getAppSecret(), {
+      const value = jwt.verify(token, this.environment.getJwtSigningSecret(), {
         algorithms: ['HS256'],
         issuer: 'Akasha',
         audience: 'weekly-report-save',

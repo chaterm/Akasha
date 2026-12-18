@@ -62,13 +62,11 @@ export class EnvironmentVariables {
   @IsNotIn(['REPLACE_WITH_LONG_SECRET'])
   APP_SECRET: string;
 
-  @ValidateIf(
-    (obj) => obj.JWT_SIGNING_SECRET !== '' && obj.JWT_SIGNING_SECRET != null,
-  )
+  @IsNotEmpty()
   @IsString()
   @MinLength(32)
   @IsNotIn(['REPLACE_WITH_LONG_SECRET'])
-  JWT_SIGNING_SECRET?: string;
+  WEB_APP_SECRET: string;
 
   @IsOptional()
   @IsIn(['smtp', 'postmark'])
@@ -232,7 +230,10 @@ export class EnvironmentVariables {
 const CONTEXT = 'EnvironmentValidation';
 
 export function validate(config: Record<string, any>) {
-  const validatedConfig = plainToInstance(EnvironmentVariables, config);
+  const validatedConfig = plainToInstance(EnvironmentVariables, {
+    ...config,
+    WEB_APP_SECRET: config.WEB_APP_SECRET || config.JWT_SIGNING_SECRET,
+  });
 
   const errors = validateSync(validatedConfig);
 
@@ -255,6 +256,14 @@ export function validate(config: Record<string, any>) {
     bootstrapLogger.error({
       context: CONTEXT,
       msg: 'Please fix the environment variables and try again. Exiting program...',
+    });
+    process.exit(1);
+  }
+
+  if (validatedConfig.WEB_APP_SECRET === validatedConfig.APP_SECRET) {
+    bootstrapLogger.error({
+      context: CONTEXT,
+      msg: 'WEB_APP_SECRET must be different from APP_SECRET.',
     });
     process.exit(1);
   }

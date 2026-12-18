@@ -146,7 +146,7 @@ pnpm install
 cp .env.example .env
 ```
 
-生成本地应用密钥，并将结果写入 `.env` 中的 `APP_SECRET`：
+运行以下命令两次，将生成的两个值分别写入 `.env` 的`WEB_APP_SECRET`。
 
 ```bash
 openssl rand -hex 32

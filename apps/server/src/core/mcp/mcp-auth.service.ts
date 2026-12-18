@@ -9,6 +9,7 @@ import { FastifyRequest } from 'fastify';
 import { EnvironmentService } from '../../integrations/environment/environment.service';
 import { ModuleRef } from '@nestjs/core';
 import { ApiKeyService } from '../../features/api-key/api-key.service';
+import { legacyPersonalApiKeyError } from '../../common/auth/legacy-personal-api-key';
 
 export type McpAuthContext = {
   user: User;
@@ -45,6 +46,12 @@ export class McpAuthService {
     if (!token) {
       throw new UnauthorizedException('Missing bearer token');
     }
+
+    const legacyError = legacyPersonalApiKeyError(
+      token,
+      this.environmentService,
+    );
+    if (legacyError) throw legacyError;
 
     return this.apiKeyService.validatePersonalApiKey(
       token,

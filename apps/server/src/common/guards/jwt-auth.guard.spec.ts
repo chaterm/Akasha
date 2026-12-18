@@ -11,6 +11,7 @@ import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { AuthCredentialPolicy } from '../auth/auth-credential-policy';
 import { generateApiKeyCredential } from '../auth/api-key-credential';
+import { sign } from 'jsonwebtoken';
 
 jest.mock('../../core/auth/services/auth.service', () => ({
   AuthService: class {},
@@ -337,6 +338,8 @@ describe('JwtAuthGuard agent key scope', () => {
 });
 
 describe('personal key HTTP endpoint policy', () => {
+  const legacySecret = 'legacy-app-secret-for-auth-tests';
+  const appUrl = 'https://akasha.example.test';
   const sessionUser = {
     id: 'u1',
   } as import('@akasha/db/types/entity.types').User;
@@ -356,7 +359,11 @@ describe('personal key HTTP endpoint policy', () => {
     .mockResolvedValue({ user, workspace });
   const guard = new JwtAuthGuard(
     new Reflector(),
-    { isCloud: () => false } as any,
+    {
+      isCloud: () => false,
+      getAppSecret: () => legacySecret,
+      getAppUrl: () => appUrl,
+    } as any,
     { get: () => ({ validateAgentApiKeyScope, validatePersonalApiKey }) } as any,
     {} as any,
   );
@@ -390,6 +397,37 @@ describe('personal key HTTP endpoint policy', () => {
       .mockResolvedValue(true);
   });
   afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    ['valid old personal key', {}, legacySecret, 'PERSONAL_API_KEY_ROTATION_REQUIRED'],
+    ['old agent key', { credentialVersion: 1 }, legacySecret, undefined],
+    ['old web token', { type: 'access' }, legacySecret, undefined],
+    ['different signature', {}, 'another-test-signing-secret', undefined],
+  ] as const)('denies %s without granting access', async (_label, claims, secret, code) => {
+    jest.mocked(AuthGuard('jwt').prototype.canActivate).mockRejectedValue(
+      new UnauthorizedException(),
+    );
+    const token = sign({
+      type: 'api_key',
+      apiKeyId: 'legacy-personal-1',
+      sub: 'u1',
+      workspaceId: workspace.id,
+      ...claims,
+    }, secret, { issuer: 'Akasha' });
+
+    await expect(
+      authorize(SessionController, SessionController.prototype.listSessions, sessionUser, false, token),
+    ).rejects.toMatchObject({
+      status: 401,
+      response: code
+        ? {
+            code,
+            message: expect.stringContaining('旧版个人 API Key 已停用且不可恢复'),
+            migrationUrl: `${appUrl}/settings/account/api-keys`,
+          }
+        : { message: 'Unauthorized' },
+    });
+  });
 
   it('routes a random Bearer key to personal API key validation and enforces credential policy', async () => {
     const token = generateApiKeyCredential();

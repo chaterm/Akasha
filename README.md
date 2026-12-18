@@ -146,7 +146,7 @@ Create the local environment file:
 cp .env.example .env
 ```
 
-Generate a local application secret and set it as `APP_SECRET` in `.env`:
+Run this command twice and set the two values as `WEB_APP_SECRET` in `.env`.
 
 ```bash
 openssl rand -hex 32

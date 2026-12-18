@@ -1,10 +1,19 @@
 import { UnauthorizedException } from '@nestjs/common';
 import { McpAuthService } from './mcp-auth.service';
 import { generateApiKeyCredential } from '../../common/auth/api-key-credential';
+import { sign } from 'jsonwebtoken';
 
 describe('McpAuthService', () => {
   const apiKeyService = { validatePersonalApiKey: jest.fn() };
-  const service = new McpAuthService(apiKeyService as any, {} as any);
+  const legacySecret = 'legacy-app-secret-for-mcp-tests';
+  const service = new McpAuthService(
+    apiKeyService as any,
+    {} as any,
+    {
+      getAppSecret: () => legacySecret,
+      getAppUrl: () => 'https://akasha.example.test',
+    } as any,
+  );
 
   beforeEach(() => jest.resetAllMocks());
 
@@ -38,6 +47,36 @@ describe('McpAuthService', () => {
         headers: { 'x-akasha-public-key': generateApiKeyCredential() },
       } as any),
     ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(apiKeyService.validatePersonalApiKey).not.toHaveBeenCalled();
+  });
+
+  it('rejects an old personal key with the reissue URL before requesting a principal', async () => {
+    const token = sign(
+      {
+        type: 'api_key',
+        apiKeyId: 'key-1',
+        sub: 'user-1',
+        workspaceId: 'ws-1',
+      },
+      legacySecret,
+      { issuer: 'Akasha' },
+    );
+
+    await expect(
+      service.authenticate({
+        headers: { authorization: `Bearer ${token}` },
+        raw: { workspaceId: 'ws-1' },
+      } as any),
+    ).rejects.toMatchObject({
+      status: 401,
+      response: {
+        code: 'PERSONAL_API_KEY_ROTATION_REQUIRED',
+        message: expect.stringContaining(
+          'https://akasha.example.test/settings/account/api-keys',
+        ),
+        migrationUrl: 'https://akasha.example.test/settings/account/api-keys',
+      },
+    });
     expect(apiKeyService.validatePersonalApiKey).not.toHaveBeenCalled();
   });
 });

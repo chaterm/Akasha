@@ -49,10 +49,7 @@ export class EnvironmentService {
   }
 
   getJwtSigningSecret(): string {
-    return (
-      this.configService.get<string>('JWT_SIGNING_SECRET') ||
-      this.getAppSecret()
-    );
+    return this.configService.getOrThrow<string>('WEB_APP_SECRET');
   }
 
   getDatabaseURL(): string {

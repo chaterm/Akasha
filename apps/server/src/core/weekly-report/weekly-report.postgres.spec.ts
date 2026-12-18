@@ -73,7 +73,7 @@ describePostgres(
       logWithContext: jest.fn().mockResolvedValue(undefined),
     };
     const environment = {
-      getAppSecret: () => 'isolated-postgres-test-signing-secret',
+      getJwtSigningSecret: () => 'isolated-postgres-test-signing-secret',
       getSearchDriver: () => 'typesense',
     };
     const denied = new Set<string>();

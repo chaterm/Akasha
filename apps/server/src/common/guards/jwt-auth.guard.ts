@@ -20,6 +20,7 @@ import { getApiKeyAccess } from '../auth/api-key-access';
 import { ApiKeyType } from '../auth/api-key-type';
 import { ErrorCode, errorBody } from '../errors/error-codes';
 import { isApiKeyCredential } from '../auth/api-key-credential';
+import { legacyPersonalApiKeyError } from '../auth/legacy-personal-api-key';
 import type { ApiKeyService } from '../../features/api-key/api-key.service';
 
 @Injectable()
@@ -89,7 +90,17 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
       );
       (request as any).user = this.handleRequest(null, principal, null, context);
     } else {
-      await (super.canActivate(context) as Promise<boolean>);
+      try {
+        await (super.canActivate(context) as Promise<boolean>);
+      } catch (error) {
+        if (error instanceof UnauthorizedException) {
+          throw (
+            legacyPersonalApiKeyError(bearerToken, this.environmentService) ??
+            error
+          );
+        }
+        throw error;
+      }
     }
 
     if (publicKey) {

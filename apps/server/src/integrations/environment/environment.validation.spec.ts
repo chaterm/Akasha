@@ -7,27 +7,48 @@ const baseEnvironment = {
   DATABASE_URL: 'postgresql://localhost:5432/akasha',
   REDIS_URL: 'redis://localhost:6379',
   APP_SECRET: 'a'.repeat(32),
+  WEB_APP_SECRET: 'b'.repeat(32),
 };
 
 describe('environment validation', () => {
   it('uses the separate JWT signing secret when configured', () => {
-    const signingSecret = 'b'.repeat(32);
     const config = validate({
       ...baseEnvironment,
+      JWT_SIGNING_SECRET: 'c'.repeat(32),
+    });
+    const service = new EnvironmentService(new ConfigService(config));
+
+    expect(service.getJwtSigningSecret()).toBe(baseEnvironment.WEB_APP_SECRET);
+    expect(service.getAppSecret()).toBe(baseEnvironment.APP_SECRET);
+  });
+
+  it('accepts JWT_SIGNING_SECRET as the existing name for the separate signing secret', () => {
+    const signingSecret = 'c'.repeat(32);
+    const config = validate({
+      ...baseEnvironment,
+      WEB_APP_SECRET: '',
       JWT_SIGNING_SECRET: signingSecret,
     });
     const service = new EnvironmentService(new ConfigService(config));
 
     expect(service.getJwtSigningSecret()).toBe(signingSecret);
-    expect(service.getAppSecret()).toBe(baseEnvironment.APP_SECRET);
   });
 
-  it('keeps existing JWT signing configuration when no dedicated secret is set', () => {
-    const config = validate({ ...baseEnvironment, JWT_SIGNING_SECRET: '' });
-    const service = new EnvironmentService(new ConfigService(config));
-
-    expect(service.getJwtSigningSecret()).toBe(baseEnvironment.APP_SECRET);
-  });
+  it.each(['', baseEnvironment.APP_SECRET])(
+    'rejects a missing or reused WEB_APP_SECRET',
+    (webSecret) => {
+      const exit = jest.spyOn(process, 'exit').mockImplementation(() => {
+        throw new Error('invalid environment');
+      });
+      try {
+        expect(() =>
+          validate({ ...baseEnvironment, WEB_APP_SECRET: webSecret }),
+        ).toThrow('invalid environment');
+      } finally {
+        exit.mockRestore();
+      }
+    },
+  );
 
   it.each(['10000', '120000', '300000', '270000'])(
     'accepts knowledge compiler timeout %s',
