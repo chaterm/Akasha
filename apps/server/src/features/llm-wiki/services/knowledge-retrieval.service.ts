@@ -12,7 +12,10 @@ import {
 import { KnowledgeChunk, KnowledgePage } from '@akasha/db/types/entity.types';
 import type { KnowledgeParentSection } from '@akasha/db/types/entity.types';
 import { UserRepo } from '@akasha/db/repos/user/user.repo';
-import { SpaceAuthorizationService } from '../../../core/space/services/space-authorization.service';
+import {
+  type RobotKnowledgeSpaceScope,
+  SpaceAuthorizationService,
+} from '../../../core/space/services/space-authorization.service';
 import { ConfiguredKnowledgeEmbeddingProvider } from './knowledge-embedding-provider.service';
 import {
   DEFAULT_MAX_RELEVANT_COSINE_DISTANCE,
@@ -130,7 +133,7 @@ export class KnowledgeRetrievalService {
   async retrieve(input: {
     workspaceId: string;
     userId: string;
-    supplementalSpaceIds?: string[];
+    robotScope?: RobotKnowledgeSpaceScope;
     query: string;
     spaceIds: string[];
     labelNames?: string[];
@@ -189,24 +192,15 @@ export class KnowledgeRetrievalService {
       });
     }
 
-    const supplementalSpaceIds = new Set(input.supplementalSpaceIds ?? []);
     const readableSpaceIds = await measureAiChatPhase(
       input.debugTiming,
       'retrieval.authorize_spaces',
-      async () => {
-        const ownReadable = await this.spaceAuthorization.filterReadableSpaceIds(
-          {
-            user,
-            spaceIds: requestedSpaceIds.filter(
-              (spaceId) => !supplementalSpaceIds.has(spaceId),
-            ),
-          },
-        );
-        return requestedSpaceIds.filter(
-          (spaceId) =>
-            supplementalSpaceIds.has(spaceId) || ownReadable.includes(spaceId),
-        );
-      },
+      () =>
+        this.spaceAuthorization.filterReadableSpaceIds({
+          user,
+          spaceIds: requestedSpaceIds,
+          robotScope: input.robotScope,
+        }),
       (result) => ({
         requestedSpaceCount: requestedSpaceIds.length,
         readableSpaceCount: result.length,
@@ -440,7 +434,7 @@ export class KnowledgeRetrievalService {
         this.sourceAuthorization.filterReadableSources({
           workspaceId: input.workspaceId,
           userId: input.userId,
-          supplementalSpaceIds: input.supplementalSpaceIds,
+          robotScope: input.robotScope,
           sourcePageIds: allSourcePageIds,
           cache: authCache,
         }),
@@ -514,7 +508,7 @@ export class KnowledgeRetrievalService {
         this.expandGraph({
           workspaceId: input.workspaceId,
           userId: input.userId,
-          supplementalSpaceIds: input.supplementalSpaceIds,
+          robotScope: input.robotScope,
           readableSpaceIds,
           principals,
           ...(graphExpansionMode === 'edge_anchored'
@@ -599,7 +593,7 @@ export class KnowledgeRetrievalService {
             this.sourceAuthorization.filterReadableSources({
               workspaceId: input.workspaceId,
               userId: input.userId,
-              supplementalSpaceIds: input.supplementalSpaceIds,
+              robotScope: input.robotScope,
               sourcePageIds: unique(
                 anchoredSourceRows.flatMap((row) => row.sourcePageIds),
               ),
@@ -668,7 +662,7 @@ export class KnowledgeRetrievalService {
           this.sourceAuthorization.filterReadableSources({
             workspaceId: input.workspaceId,
             userId: input.userId,
-            supplementalSpaceIds: input.supplementalSpaceIds,
+            robotScope: input.robotScope,
             sourcePageIds: unique(
               fusedSourceRows.flatMap((row) => row.sourcePageIds),
             ),
@@ -722,7 +716,7 @@ export class KnowledgeRetrievalService {
         this.redactUnreadablePageMetadata({
           workspaceId: input.workspaceId,
           userId: input.userId,
-          supplementalSpaceIds: input.supplementalSpaceIds,
+          robotScope: input.robotScope,
           chunks: selectedChunks,
           authCache,
         }),
@@ -788,7 +782,7 @@ export class KnowledgeRetrievalService {
   private async redactUnreadablePageMetadata(input: {
     workspaceId: string;
     userId: string;
-    supplementalSpaceIds?: string[];
+    robotScope?: RobotKnowledgeSpaceScope;
     chunks: KnowledgeRetrievalResult['chunks'];
     authCache: KnowledgeAuthorizationCache;
   }): Promise<KnowledgeRetrievalResult['chunks']> {
@@ -805,7 +799,7 @@ export class KnowledgeRetrievalService {
       await this.sourceAuthorization.filterReadableSources({
         workspaceId: input.workspaceId,
         userId: input.userId,
-        supplementalSpaceIds: input.supplementalSpaceIds,
+        robotScope: input.robotScope,
         sourcePageIds: unique([...pageSources.values()].flat()),
         cache: input.authCache,
       }),
@@ -860,7 +854,7 @@ export class KnowledgeRetrievalService {
   private async expandGraph(input: {
     workspaceId: string;
     userId: string;
-    supplementalSpaceIds?: string[];
+    robotScope?: RobotKnowledgeSpaceScope;
     readableSpaceIds: string[];
     principals: Array<{
       principalType: 'user' | 'group';
@@ -938,7 +932,7 @@ export class KnowledgeRetrievalService {
         await this.sourceAuthorization.filterReadableSources({
           workspaceId: input.workspaceId,
           userId: input.userId,
-          supplementalSpaceIds: input.supplementalSpaceIds,
+          robotScope: input.robotScope,
           sourcePageIds: frontierSourceIds,
           cache: input.authCache,
         });

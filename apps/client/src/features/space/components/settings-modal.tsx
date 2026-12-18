@@ -1,7 +1,6 @@
 import { Modal, Tabs, rem, ScrollArea, Text } from "@mantine/core";
 import SpaceMembersList from "@/features/space/components/space-members.tsx";
 import AddSpaceMembersModal from "@/features/space/components/add-space-members-modal.tsx";
-import React from "react";
 import SpaceDetails from "@/features/space/components/space-details.tsx";
 import SpaceSecuritySettings from "@/features/space/components/space-security-settings.tsx";
 import { useSpaceQuery } from "@/features/space/queries/space-query.ts";
@@ -24,25 +23,25 @@ export default function SpaceSettingsModal({
   onClose,
 }: SpaceSettingsModalProps) {
   const { t } = useTranslation();
-  const { data: space, isLoading } = useSpaceQuery(spaceId);
+  const { data: space } = useSpaceQuery(spaceId);
 
   const spaceRules = space?.membership?.permissions;
   const spaceAbility = useSpaceAbility(spaceRules);
-  const canInviteMembers =
-    space &&
-    (!space.personalOwnerId || space.isDefaultPersonal) &&
+  const isPrivateSpace = Boolean(
+    space?.personalOwnerId && !space.isDefaultPersonal,
+  );
+  const canManageMembers =
+    !isPrivateSpace &&
     spaceAbility.can(SpaceCaslAction.Manage, SpaceCaslSubject.Member);
   const canManageSettings = spaceAbility.can(
     SpaceCaslAction.Manage,
     SpaceCaslSubject.Settings,
   );
-  const isPrivateSpace = Boolean(
-    space?.personalOwnerId && !space.isDefaultPersonal,
-  );
   const showMembers =
-    !isPrivateSpace &&
+    Boolean(space) &&
     spaceAbility.can(SpaceCaslAction.Read, SpaceCaslSubject.Member);
-  const defaultTab = showMembers ? "members" : "general";
+  const showSecurity = !isPrivateSpace && canManageSettings;
+  const defaultTab = showMembers && !isPrivateSpace ? "members" : "general";
 
   return (
     <>
@@ -81,7 +80,7 @@ export default function SpaceSettingsModal({
                       {t("Members")}
                     </Tabs.Tab>
                   )}
-                  {!isPrivateSpace && canManageSettings && (
+                  {showSecurity && (
                     <Tabs.Tab fw={500} value="security">
                       {t("Security")}
                     </Tabs.Tab>
@@ -100,40 +99,31 @@ export default function SpaceSettingsModal({
                 </Tabs.Panel>
 
                 {showMembers && (
-                  <>
-                    <Tabs.Panel value="members">
-                      <SpaceMembersList
-                        spaceId={space?.id}
-                        personalOwnerId={space?.personalOwnerId}
-                        readOnly={spaceAbility.cannot(
-                          SpaceCaslAction.Manage,
-                          SpaceCaslSubject.Member,
-                        )}
-                        action={
-                          canInviteMembers ? (
-                            <AddSpaceMembersModal
-                              spaceId={space?.id}
-                              allowCollaborator={!space?.personalOwnerId}
-                            />
-                          ) : undefined
-                        }
-                      />
-                    </Tabs.Panel>
-
-                    <Tabs.Panel value="security">
-                      <ScrollArea h={580} scrollbarSize={5} pr={8}>
-                        <div style={{ paddingBottom: "100px" }}>
-                          <SpaceSecuritySettings
-                            space={space}
-                            readOnly={spaceAbility.cannot(
-                              SpaceCaslAction.Manage,
-                              SpaceCaslSubject.Settings,
-                            )}
+                  <Tabs.Panel value="members">
+                    <SpaceMembersList
+                      spaceId={space.id}
+                      personalOwnerId={space.personalOwnerId}
+                      readOnly={!canManageMembers}
+                      action={
+                        canManageMembers ? (
+                          <AddSpaceMembersModal
+                            spaceId={space.id}
+                            allowCollaborator={!space.personalOwnerId}
                           />
-                        </div>
-                      </ScrollArea>
-                    </Tabs.Panel>
-                  </>
+                        ) : undefined
+                      }
+                    />
+                  </Tabs.Panel>
+                )}
+
+                {showSecurity && (
+                  <Tabs.Panel value="security">
+                    <ScrollArea h={580} scrollbarSize={5} pr={8}>
+                      <div style={{ paddingBottom: "100px" }}>
+                        <SpaceSecuritySettings space={space} />
+                      </div>
+                    </ScrollArea>
+                  </Tabs.Panel>
                 )}
               </Tabs>
             </div>

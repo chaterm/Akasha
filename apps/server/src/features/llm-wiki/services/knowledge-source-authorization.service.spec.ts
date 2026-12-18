@@ -86,12 +86,12 @@ describe('KnowledgeSourceAuthorizationService', () => {
     });
   });
 
-  it('treats a supplemental space as readable without asking for the space role', async () => {
+  it('checks page restrictions for a shared space granted by the robot scope', async () => {
     const pagePermissionRepo = {
       filterAccessiblePageIds: jest.fn().mockResolvedValue(['page-2']),
     };
     const spaceAuthorization = {
-      filterReadableSpaceIds: jest.fn().mockResolvedValue([]),
+      filterReadableSpaceIds: jest.fn().mockResolvedValue(['space-2']),
     };
     const service = createService({
       pages: [pageRef('page-2', 'space-2')],
@@ -104,14 +104,15 @@ describe('KnowledgeSourceAuthorizationService', () => {
       service.filterReadableSources({
         workspaceId: 'workspace-1',
         userId: 'user-1',
-        supplementalSpaceIds: ['space-2'],
+        robotScope: { boundSpaceIds: ['space-2'] },
         sourcePageIds: ['page-2'],
       }),
     ).resolves.toEqual(['page-2']);
 
     expect(spaceAuthorization.filterReadableSpaceIds).toHaveBeenCalledWith({
       user: expect.anything(),
-      spaceIds: [],
+      spaceIds: ['space-2'],
+      robotScope: { boundSpaceIds: ['space-2'] },
     });
     expect(pagePermissionRepo.filterAccessiblePageIds).toHaveBeenCalledWith({
       pageIds: ['page-2'],
@@ -120,7 +121,7 @@ describe('KnowledgeSourceAuthorizationService', () => {
     });
   });
 
-  it('still applies page restrictions inside a supplemental space', async () => {
+  it('rejects restricted pages even in a shared space granted by the robot scope', async () => {
     const pagePermissionRepo = {
       filterAccessiblePageIds: jest.fn().mockResolvedValue([]),
     };
@@ -128,7 +129,7 @@ describe('KnowledgeSourceAuthorizationService', () => {
       pages: [pageRef('page-2', 'space-2')],
       pagePermissionRepo,
       spaceAuthorization: {
-        filterReadableSpaceIds: jest.fn().mockResolvedValue([]),
+        filterReadableSpaceIds: jest.fn().mockResolvedValue(['space-2']),
       },
       user: { id: 'user-1', role: UserRole.MEMBER, workspaceId: 'workspace-1' },
     });
@@ -137,11 +138,65 @@ describe('KnowledgeSourceAuthorizationService', () => {
       service.filterReadableSources({
         workspaceId: 'workspace-1',
         userId: 'user-1',
-        supplementalSpaceIds: ['space-2'],
+        robotScope: { boundSpaceIds: ['space-2'] },
         sourcePageIds: ['page-2'],
       }),
     ).resolves.toEqual([]);
   });
+
+  it.each([UserRole.OWNER, UserRole.ADMIN, UserRole.MEMBER])(
+    'does not let a workspace %s bypass space privacy during source authorization',
+    async (role) => {
+      const robotScope = { boundSpaceIds: ['shared', 'other-private'] };
+      const spaceAuthorization = {
+        filterReadableSpaceIds: jest.fn().mockResolvedValue([]),
+      };
+      const pagePermissionRepo = {
+        filterAccessiblePageIds: jest.fn().mockResolvedValue(['page-shared']),
+      };
+      const service = createService({
+        pages: [
+          pageRef('page-shared', 'shared'),
+          pageRef('page-private', 'other-private'),
+        ],
+        user: { id: 'user-1', role, workspaceId: 'workspace-1' },
+        spaceAuthorization,
+        pagePermissionRepo,
+      });
+      const cache = new KnowledgeAuthorizationCache({
+        workspaceId: 'workspace-1',
+        userId: 'user-1',
+      });
+      // Recall has already authorized the shared space. Check the actual space
+      // of a source outside that scope and do not trust its key binding.
+      cache.recordSpaces(['shared'], new Set(['shared']));
+      const input = {
+        workspaceId: 'workspace-1',
+        userId: 'user-1',
+        sourcePageIds: ['page-private', 'page-shared'],
+        robotScope,
+        cache,
+      };
+
+      await expect(service.filterReadableSources(input)).resolves.toEqual([
+        'page-shared',
+      ]);
+      await expect(service.filterReadableSources(input)).resolves.toEqual([
+        'page-shared',
+      ]);
+      expect(spaceAuthorization.filterReadableSpaceIds).toHaveBeenCalledTimes(1);
+      expect(spaceAuthorization.filterReadableSpaceIds).toHaveBeenCalledWith({
+        user: expect.anything(),
+        spaceIds: ['other-private'],
+        robotScope,
+      });
+      expect(
+        pagePermissionRepo.filterAccessiblePageIds,
+      ).not.toHaveBeenCalledWith(
+        expect.objectContaining({ spaceId: 'other-private' }),
+      );
+    },
+  );
 
   it('fails closed when a read-decision dependency throws', async () => {
     const service = createService({

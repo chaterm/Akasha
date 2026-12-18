@@ -16,6 +16,7 @@ import {
   KnowledgeRetrievalOrigin,
   KnowledgeRetrievalResult,
 } from './knowledge-retrieval.service';
+import type { RobotKnowledgeSpaceScope } from '../../../core/space/services/space-authorization.service';
 import { KnowledgeSourceAuthorizationService } from './knowledge-source-authorization.service';
 import { KnowledgeAuthorizationCache } from './knowledge-source-authorization.cache';
 import { KnowledgeSourceRepo } from '@akasha/db/repos/llm-wiki/knowledge-source.repo';
@@ -63,6 +64,7 @@ export class KnowledgeCitationResolverService {
   async resolveForCapsules(input: {
     workspaceId: string;
     userId: string;
+    robotScope?: RobotKnowledgeSpaceScope;
     capsules: KnowledgePage[];
     authCache?: KnowledgeAuthorizationCache;
     debugTiming?: AiChatDebugTiming;
@@ -80,6 +82,7 @@ export class KnowledgeCitationResolverService {
           workspaceId: input.workspaceId,
           userId: input.userId,
           sourcePageIds,
+          ...(input.robotScope ? { robotScope: input.robotScope } : {}),
           cache: input.authCache,
         });
 

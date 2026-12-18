@@ -3,7 +3,10 @@ import { PagePermissionRepo } from '@akasha/db/repos/page/page-permission.repo';
 import { PageRepo } from '@akasha/db/repos/page/page.repo';
 import { UserRepo } from '@akasha/db/repos/user/user.repo';
 import { UserRole } from '../../../common/helpers/types/permission';
-import { SpaceAuthorizationService } from '../../../core/space/services/space-authorization.service';
+import {
+  type RobotKnowledgeSpaceScope,
+  SpaceAuthorizationService,
+} from '../../../core/space/services/space-authorization.service';
 import { KnowledgeAuthorizationCache } from './knowledge-source-authorization.cache';
 
 @Injectable()
@@ -22,7 +25,7 @@ export class KnowledgeSourceAuthorizationService {
   async filterReadableSources(input: {
     workspaceId: string;
     userId: string;
-    supplementalSpaceIds?: string[];
+    robotScope?: RobotKnowledgeSpaceScope;
     sourcePageIds: string[];
     cache?: KnowledgeAuthorizationCache;
   }): Promise<string[]> {
@@ -45,7 +48,7 @@ export class KnowledgeSourceAuthorizationService {
       const freshlyReadable = await this.resolveReadable({
         workspaceId: input.workspaceId,
         userId: input.userId,
-        supplementalSpaceIds: input.supplementalSpaceIds,
+        robotScope: input.robotScope,
         pageIds: unknown,
         cache,
       });
@@ -68,7 +71,7 @@ export class KnowledgeSourceAuthorizationService {
   private async resolveReadable(input: {
     workspaceId: string;
     userId: string;
-    supplementalSpaceIds?: string[];
+    robotScope?: RobotKnowledgeSpaceScope;
     pageIds: string[];
     cache?: KnowledgeAuthorizationCache;
   }): Promise<Set<string>> {
@@ -95,30 +98,31 @@ export class KnowledgeSourceAuthorizationService {
       return new Set();
     }
 
-    if (user.role === UserRole.OWNER) {
+    if (user.role === UserRole.OWNER && !input.robotScope) {
       const readable = new Set(existingPages.map((page) => page.id));
       cache?.recordPages(input.pageIds, readable);
       return readable;
     }
 
-    const supplementalSpaceIds = new Set(input.supplementalSpaceIds ?? []);
-    const pageSpaceIds = unique(existingPages.map((page) => page.spaceId));
-    const ownReadableSpaceIds = await this.resolveReadableSpaceIds({
-      user,
-      spaceIds: pageSpaceIds.filter(
-        (spaceId) => !supplementalSpaceIds.has(spaceId),
-      ),
-      cache,
-    });
-    const readableSpaceSet = new Set([
-      ...ownReadableSpaceIds,
-      ...pageSpaceIds.filter((spaceId) => supplementalSpaceIds.has(spaceId)),
-    ]);
+    const readableSpaceSet = new Set(
+      await this.resolveReadableSpaceIds({
+        user,
+        spaceIds: unique(existingPages.map((page) => page.spaceId)),
+        robotScope: input.robotScope,
+        cache,
+      }),
+    );
     const pagesInReadableSpaces = existingPages.filter((page) =>
       readableSpaceSet.has(page.spaceId),
     );
 
     const readable = new Set<string>();
+    if (user.role === UserRole.OWNER) {
+      pagesInReadableSpaces.forEach(({ id }) => readable.add(id));
+      cache?.recordPages(input.pageIds, readable);
+      return readable;
+    }
+
     for (const [spaceId, spacePages] of groupBy(
       pagesInReadableSpaces,
       (page) => page.spaceId,
@@ -139,25 +143,24 @@ export class KnowledgeSourceAuthorizationService {
   private async resolveReadableSpaceIds(input: {
     user: { id: string; role: string; workspaceId: string };
     spaceIds: string[];
+    robotScope?: RobotKnowledgeSpaceScope;
     cache?: KnowledgeAuthorizationCache;
   }): Promise<string[]> {
     const cache = input.cache;
-    if (!cache) {
-      return this.spaceAuthorization.filterReadableSpaceIds({
+    const filterSpaces = (spaceIds: string[]) =>
+      this.spaceAuthorization.filterReadableSpaceIds({
         user: input.user,
-        spaceIds: input.spaceIds,
+        spaceIds,
+        ...(input.robotScope ? { robotScope: input.robotScope } : {}),
       });
-    }
+    if (!cache) return filterSpaces(input.spaceIds);
 
     const { knownReadable, unknown } = cache.partitionSpaces(input.spaceIds);
     if (unknown.length === 0) {
       return [...knownReadable];
     }
 
-    const freshReadable = await this.spaceAuthorization.filterReadableSpaceIds({
-      user: input.user,
-      spaceIds: unknown,
-    });
+    const freshReadable = await filterSpaces(unknown);
     cache.recordSpaces(unknown, new Set(freshReadable));
     return [...knownReadable, ...freshReadable];
   }

@@ -81,14 +81,18 @@ export class KnowledgeQueryService {
       );
     }
 
-    const boundSpaceIds = agentAccess
-      ? await this.agentAccessService.getBoundSpaceIds(agentAccess)
+    const robotScope = robot
+      ? {
+          boundSpaceIds: agentAccess
+            ? await this.agentAccessService.getBoundSpaceIds(agentAccess)
+            : [],
+        }
       : undefined;
 
     const result = await this.chatService.chat({
       workspaceId: workspace.id,
       userId: user.id,
-      supplementalSpaceIds: boundSpaceIds,
+      robotScope,
       query: dto.query,
       spaceIds: dto.spaceIds,
       ...(dto.labels?.length ? { labelNames: dto.labels } : {}),

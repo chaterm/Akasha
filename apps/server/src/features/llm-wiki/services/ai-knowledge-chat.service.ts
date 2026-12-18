@@ -12,6 +12,7 @@ import {
   AiChatDebugTiming,
   measureAiChatPhase,
 } from '../../../common/observability/ai-chat-debug-timing';
+import type { RobotKnowledgeSpaceScope } from '../../../core/space/services/space-authorization.service';
 import { KNOWLEDGE_ANSWER_PROVIDER } from '../llm-wiki.constants';
 import {
   KnowledgeAnswerProvider,
@@ -62,7 +63,7 @@ export type KnowledgeContextObservation = {
 type AiKnowledgeChatInput = {
   workspaceId: string;
   userId: string;
-  supplementalSpaceIds?: string[];
+  robotScope?: RobotKnowledgeSpaceScope;
   chatId?: string;
   query: string;
   spaceIds: string[];
@@ -246,7 +247,7 @@ export class AiKnowledgeChatService {
   async retrieveOnly(input: {
     workspaceId: string;
     userId: string;
-    supplementalSpaceIds?: string[];
+    robotScope?: RobotKnowledgeSpaceScope;
     query: string;
     spaceIds: string[];
     workspace?: Workspace;
@@ -267,7 +268,7 @@ export class AiKnowledgeChatService {
     const retrieval = await this.retrieval.retrieve({
       workspaceId: input.workspaceId,
       userId: input.userId,
-      supplementalSpaceIds: input.supplementalSpaceIds,
+      robotScope: input.robotScope,
       query: input.query,
       spaceIds: input.spaceIds,
       authCache,
@@ -284,6 +285,7 @@ export class AiKnowledgeChatService {
         ? await this.citationResolver.resolveForCapsules({
             workspaceId: input.workspaceId,
             userId: input.userId,
+            ...(input.robotScope ? { robotScope: input.robotScope } : {}),
             capsules: retrieval.capsules,
             authCache,
           })
@@ -403,7 +405,7 @@ export class AiKnowledgeChatService {
           this.retrieval.retrieve({
             workspaceId: input.workspaceId,
             userId: input.userId,
-            supplementalSpaceIds: input.supplementalSpaceIds,
+            robotScope: input.robotScope,
             query: retrievalQuery,
             spaceIds: input.spaceIds,
             ...(input.labelNames?.length
@@ -460,6 +462,7 @@ export class AiKnowledgeChatService {
               this.citationResolver.resolveForCapsules({
                 workspaceId: input.workspaceId,
                 userId: input.userId,
+                ...(input.robotScope ? { robotScope: input.robotScope } : {}),
                 capsules: retrieval.capsules,
                 authCache,
                 ...(input.debugTiming
@@ -1217,7 +1220,7 @@ export class AiKnowledgeChatService {
           this.sourceAuthorization!.filterReadableSources({
             workspaceId: input.workspaceId,
             userId: input.userId,
-            supplementalSpaceIds: input.supplementalSpaceIds,
+            robotScope: input.robotScope,
             sourcePageIds: requestedPageIds,
             cache: authCache,
           }),
