@@ -7,6 +7,7 @@ import {
   IsString,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 import { CreateUserDto } from '../../auth/dto/create-user.dto';
 
@@ -16,6 +17,10 @@ export class UpdateUserDto extends PartialType(
   @IsOptional()
   @IsBoolean()
   fullPageWidth: boolean;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  openPageTocByDefault?: boolean;
 
   @IsOptional()
   @IsString()

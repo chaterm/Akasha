@@ -4,6 +4,7 @@ import { KyselyDB, KyselyTransaction } from '../../types/kysely.types';
 import { Label } from '@akasha/db/types/entity.types';
 import { dbOrTx } from '@akasha/db/utils';
 import { SpaceMemberRepo } from '@akasha/db/repos/space/space-member.repo';
+import { PagePermissionRepo } from '@akasha/db/repos/page/page-permission.repo';
 import { PaginationOptions } from '@akasha/db/pagination/pagination-options';
 import { executeWithCursorPagination } from '@akasha/db/pagination/cursor-pagination';
 import { jsonArrayFrom, jsonObjectFrom } from 'kysely/helpers/postgres';
@@ -21,6 +22,7 @@ export class LabelRepo {
   constructor(
     @InjectKysely() private readonly db: KyselyDB,
     private readonly spaceMemberRepo: SpaceMemberRepo,
+    private readonly pagePermissionRepo: PagePermissionRepo,
   ) {}
 
   async findById(
@@ -129,7 +131,8 @@ export class LabelRepo {
             'pages.spaceId',
             'in',
             this.spaceMemberRepo.getUserSpaceIdsQuery(userId),
-          ),
+          )
+          .where(this.pagePermissionRepo.readablePageListFilter(userId)),
       );
 
     if (pagination.query) {
@@ -304,7 +307,8 @@ export class LabelRepo {
         ).as('labels'),
       ])
       .where('pageLabels.labelId', '=', labelId)
-      .where('pages.deletedAt', 'is', null);
+      .where('pages.deletedAt', 'is', null)
+      .where(this.pagePermissionRepo.readablePageListFilter(userId));
 
     if (opts.spaceId) {
       query = query.where('pages.spaceId', '=', opts.spaceId);
@@ -347,15 +351,12 @@ export class LabelRepo {
       .where('pageLabels.labelId', '=', labelId)
       .where('pages.deletedAt', 'is', null);
 
-    if (spaceId) {
-      query = query.where('pages.spaceId', '=', spaceId);
-    } else {
-      query = query.where(
-        'pages.spaceId',
-        'in',
-        this.spaceMemberRepo.getUserSpaceIdsQuery(userId),
-      );
-    }
+    query = query.where(
+      'pages.spaceId',
+      'in',
+      this.spaceMemberRepo.getUserSpaceIdsQuery(userId, { fullReadOnly: true }),
+    );
+    if (spaceId) query = query.where('pages.spaceId', '=', spaceId);
 
     const result = await query.executeTakeFirst();
     return Number(result?.count ?? 0);

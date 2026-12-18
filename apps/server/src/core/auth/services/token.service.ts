@@ -4,10 +4,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import type { StringValue } from 'ms';
-import { EnvironmentService } from '../../../integrations/environment/environment.service';
 import {
-  JwtApiKeyPayload,
   JwtAttachmentPayload,
   JwtCollabPayload,
   JwtExchangePayload,
@@ -19,14 +16,10 @@ import {
 } from '../dto/jwt-payload';
 import { User } from '@akasha/db/types/entity.types';
 import { isUserDisabled } from '../../../common/helpers';
-import * as jwt from 'jsonwebtoken';
 
 @Injectable()
 export class TokenService {
-  constructor(
-    private jwtService: JwtService,
-    private environmentService: EnvironmentService,
-  ) {}
+  constructor(private jwtService: JwtService) {}
 
   async generateAccessToken(user: User, sessionId: string): Promise<string> {
     if (isUserDisabled(user)) {
@@ -73,12 +66,14 @@ export class TokenService {
     attachmentId: string;
     pageId: string;
     workspaceId: string;
+    shareIds?: string[];
   }): Promise<string> {
-    const { attachmentId, pageId, workspaceId } = opts;
+    const { attachmentId, pageId, workspaceId, shareIds } = opts;
     const payload: JwtAttachmentPayload = {
       attachmentId: attachmentId,
       pageId: pageId,
       workspaceId: workspaceId,
+      ...(shareIds?.length && { shareIds }),
       type: JwtType.ATTACHMENT,
     };
     return this.jwtService.sign(payload, { expiresIn: '1h' });
@@ -95,34 +90,6 @@ export class TokenService {
       type: JwtType.MFA_TOKEN,
     };
     return this.jwtService.sign(payload, { expiresIn: '5m' });
-  }
-
-  async generateApiToken(opts: {
-    apiKeyId: string;
-    user: User;
-    workspaceId: string;
-    expiresIn?: StringValue | number;
-    credentialVersion?: number;
-  }): Promise<string> {
-    const { apiKeyId, user, workspaceId, expiresIn, credentialVersion } = opts;
-    if (isUserDisabled(user)) {
-      throw new ForbiddenException();
-    }
-
-    const payload: JwtApiKeyPayload = {
-      sub: user.id,
-      apiKeyId: apiKeyId,
-      workspaceId,
-      type: JwtType.API_KEY,
-      ...(credentialVersion === undefined ? {} : { credentialVersion }),
-    };
-
-    if (expiresIn === undefined) {
-      return jwt.sign(payload, this.environmentService.getAppSecret(), {
-        issuer: 'Akasha',
-      });
-    }
-    return this.jwtService.sign(payload, { expiresIn });
   }
 
   async generatePdfRenderToken(
@@ -150,9 +117,7 @@ export class TokenService {
   }
 
   async verifyJwt(token: string, tokenType: string) {
-    const payload = await this.jwtService.verifyAsync(token, {
-      secret: this.environmentService.getAppSecret(),
-    });
+    const payload = await this.jwtService.verifyAsync(token);
 
     if (payload.type !== tokenType) {
       throw new UnauthorizedException(

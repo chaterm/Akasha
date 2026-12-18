@@ -23,10 +23,7 @@ import { LabelRepo, LabelType } from '@akasha/db/repos/label/label.repo';
 import { PaginationOptions } from '@akasha/db/pagination/pagination-options';
 import { emptyCursorPaginationResult } from '@akasha/db/pagination/cursor-pagination';
 import SpaceAbilityFactory from '../casl/abilities/space-ability.factory';
-import {
-  SpaceCaslAction,
-  SpaceCaslSubject,
-} from '../casl/interfaces/space-ability.type';
+import { canReadPageScope } from '../casl/interfaces/space-ability.type';
 
 @UseGuards(JwtAuthGuard)
 @Controller('labels')
@@ -95,7 +92,7 @@ export class LabelController {
 
   private async assertCanReadSpace(user: User, spaceId: string) {
     const ability = await this.spaceAbility.createForUser(user, spaceId);
-    if (ability.cannot(SpaceCaslAction.Read, SpaceCaslSubject.Page)) {
+    if (!canReadPageScope(ability)) {
       throw new ForbiddenException();
     }
   }

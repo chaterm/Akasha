@@ -21,8 +21,8 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { User, Workspace } from '@akasha/db/types/entity.types';
 import SpaceAbilityFactory from '../casl/abilities/space-ability.factory';
 import {
-  SpaceCaslAction,
-  SpaceCaslSubject,
+  canReadPageScope,
+  hasAssignedPageAccess,
 } from '../casl/interfaces/space-ability.type';
 import { AuthUser } from '../../common/decorators/auth-user.decorator';
 import { Public } from 'src/common/decorators/public.decorator';
@@ -49,6 +49,7 @@ export class SearchController {
     @AuthWorkspace() workspace: Workspace,
   ) {
     delete searchDto.shareId;
+    let assignedOnly = false;
 
     if (searchDto.spaceId) {
       const ability = await this.spaceAbility.createForUser(
@@ -56,12 +57,19 @@ export class SearchController {
         searchDto.spaceId,
       );
 
-      if (ability.cannot(SpaceCaslAction.Read, SpaceCaslSubject.Page)) {
+      if (!canReadPageScope(ability)) {
         throw new ForbiddenException();
       }
+      assignedOnly = hasAssignedPageAccess(ability);
     }
 
-    if (this.environmentService.getSearchDriver() === 'typesense') {
+    // The optional Typesense adapter does not share the database's scoped page filter.
+    if (
+      this.environmentService.getSearchDriver() === 'typesense' &&
+      !assignedOnly &&
+      (searchDto.spaceId ||
+        !(await this.searchService.hasCollaboratorMembership(user.id)))
+    ) {
       return this.searchTypesense(searchDto, {
         userId: user.id,
         workspaceId: workspace.id,
@@ -89,7 +97,7 @@ export class SearchController {
         searchDto.spaceId,
       );
 
-      if (ability.cannot(SpaceCaslAction.Read, SpaceCaslSubject.Page)) {
+      if (!canReadPageScope(ability)) {
         throw new ForbiddenException();
       }
     }
@@ -134,6 +142,14 @@ export class SearchController {
     }
 
     if (this.environmentService.getSearchDriver() === 'typesense') {
+      if (
+        !(await this.searchService.findActiveShare(
+          searchDto.shareId,
+          workspace.id,
+        ))
+      ) {
+        return { items: [], total: 0 };
+      }
       return this.searchTypesense(searchDto, {
         workspaceId: workspace.id,
       });

@@ -10,7 +10,10 @@ import type { Workspace } from '@akasha/db/types/entity.types';
 import { ApiKeyService } from './api-key.service';
 import { AuthWorkspace } from '../../common/decorators/auth-workspace.decorator';
 import { IselfPlatformAuthGuard } from './guards/iself-platform-auth.guard';
-import { CreateIselfAgentApiKeyDto } from './dto/create-iself-agent-api-key.dto';
+import {
+  CreateIselfAgentApiKeyDto,
+  IselfAgentIdDto,
+} from './dto/create-iself-agent-api-key.dto';
 
 @Controller('iself/api-keys')
 @UseGuards(IselfPlatformAuthGuard)
@@ -26,6 +29,18 @@ export class IselfApiKeyController {
     return this.apiKeyService.createAgentApiKeyForPlatform({
       agentId: dto.agent_id,
       name: dto.agent_name,
+      workspaceId: workspace.id,
+    });
+  }
+
+  @Post('public/rotate')
+  @HttpCode(HttpStatus.OK)
+  async rotateAgentApiKey(
+    @Body() dto: IselfAgentIdDto,
+    @AuthWorkspace() workspace: Workspace,
+  ) {
+    return this.apiKeyService.rotateAgentApiKeyForPlatform({
+      agentId: dto.agent_id,
       workspaceId: workspace.id,
     });
   }

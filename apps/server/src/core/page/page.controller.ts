@@ -39,6 +39,8 @@ import { SidebarPageDto } from './dto/sidebar-page.dto';
 import {
   SpaceCaslAction,
   SpaceCaslSubject,
+  canReadPageScope,
+  hasAssignedPageAccess,
 } from '../casl/interfaces/space-ability.type';
 import SpaceAbilityFactory from '../casl/abilities/space-ability.factory';
 import { PageRepo } from '@akasha/db/repos/page/page.repo';
@@ -132,15 +134,29 @@ export class PageController {
       throw new NotFoundException('Page not found');
     }
 
-    const { canEdit, hasRestriction } = agentAccess
-      ? await this.agentAccessService.assertPageReadable(agentAccess, page, user)
+    const { canEdit, hasRestriction, assignedOnly } = agentAccess
+      ? await this.agentAccessService.assertPageReadable(
+          agentAccess,
+          page,
+          user,
+        )
       : await this.pageAccessService.validateCanReadSourceWithPermissions(
           page,
           user,
         );
 
-    const permissions = { canEdit, hasRestriction };
-    const displayPage = resolvePageAuthorDisplay(page);
+    const permissions = {
+      canEdit,
+      hasRestriction,
+      ...(assignedOnly && { assignedOnly }),
+    };
+    const parentPageId = assignedOnly
+      ? await this.pagePermissionRepo.getAssignedPageParentId(
+          user.id,
+          page.parentPageId,
+        )
+      : page.parentPageId;
+    const displayPage = resolvePageAuthorDisplay({ ...page, parentPageId });
 
     if (dto.format && dto.format !== 'json' && page.content) {
       const contentOutput =
@@ -183,7 +199,7 @@ export class PageController {
     }
 
     const ability = await this.spaceAbility.createForUser(user, spaceId);
-    if (ability.cannot(SpaceCaslAction.Read, SpaceCaslSubject.Page)) {
+    if (!canReadPageScope(ability)) {
       throw new ForbiddenException();
     }
 
@@ -192,6 +208,9 @@ export class PageController {
       spaceId,
       query: dto.query,
       limit: dto.limit,
+      ...(hasAssignedPageAccess(ability) && {
+        pageFilter: this.pagePermissionRepo.assignedReadablePage(user.id),
+      }),
     });
     const accessiblePageIds =
       await this.pagePermissionRepo.filterAccessiblePageIds({
@@ -313,7 +332,7 @@ export class PageController {
       userAccess: {
         canView: true,
         canEdit: permissions.canEdit,
-        canManage: permissions.canEdit,
+        canManage: permissions.canEdit && !permissions.assignedOnly,
       },
     };
   }
@@ -324,8 +343,12 @@ export class PageController {
     @Body() dto: CheckPageAccessDto,
     @AuthUser() user: User,
   ) {
-    const page = await this.findPageForPermissions(dto.pageId, user.workspaceId);
+    const page = await this.findPageForPermissions(
+      dto.pageId,
+      user.workspaceId,
+    );
     await this.pageAccessService.validateCanEdit(page, user);
+    await this.pageAccessService.assertNotAssignedOnly(page, user);
     await this.pageAccessService.assertPagePermissionsAvailable(page);
     return this.pageAccessService.checkUserViewAccess(page, dto.userId);
   }
@@ -660,6 +683,7 @@ export class PageController {
       await this.agentAccessService.assertPageInScope(agentAccess, page);
     }
     await this.pageAccessService.validateCanEdit(page, user);
+    await this.pageAccessService.assertNotAssignedOnly(page, user);
     await this.pageAccessService.assertPagePermissionsAvailable(page);
 
     await executeTx(this.db, async (trx) => {
@@ -673,6 +697,7 @@ export class PageController {
       }
       await update(currentPage, trx);
     });
+    await this.pageService.notifyAccessChange({ spaceId: page.spaceId });
   }
 
   private async assertNormalPermissionUsers(
@@ -795,6 +820,7 @@ export class PageController {
         );
       } else {
         await this.pageAccessService.validateCanEdit(parentPage, user);
+        await this.pageAccessService.assertNotAssignedOnly(parentPage, user);
       }
     } else {
       if (agentAccess) {
@@ -878,7 +904,7 @@ export class PageController {
       throw new NotFoundException('Page not found');
     }
 
-    const { hasRestriction } = agentAccess
+    const { hasRestriction, assignedOnly } = agentAccess
       ? await this.agentAccessService.assertPageWritable(
           agentAccess,
           page,
@@ -886,13 +912,20 @@ export class PageController {
         )
       : await this.pageAccessService.validateCanEdit(page, user);
 
-    const updatedPage = await this.pageService.update(
-      page,
-      updatePageDto,
-      user,
-    );
+    const updated = await this.pageService.update(page, updatePageDto, user);
 
-    const permissions = { canEdit: true, hasRestriction };
+    const parentPageId = assignedOnly
+      ? await this.pagePermissionRepo.getAssignedPageParentId(
+          user.id,
+          updated.parentPageId,
+        )
+      : updated.parentPageId;
+    const updatedPage = { ...updated, parentPageId };
+    const permissions = {
+      canEdit: true,
+      hasRestriction,
+      ...(assignedOnly && { assignedOnly }),
+    };
 
     if (
       updatePageDto.format &&
@@ -959,6 +992,7 @@ export class PageController {
       });
     } else {
       await this.pageAccessService.validateCanEdit(page, user);
+      await this.pageAccessService.assertNotAssignedOnly(page, user);
 
       await this.pageService.removePage(page.id, user.id, workspace.id);
 
@@ -1043,7 +1077,7 @@ export class PageController {
         recentPageDto.spaceId,
       );
 
-      if (ability.cannot(SpaceCaslAction.Read, SpaceCaslSubject.Page)) {
+      if (!canReadPageScope(ability)) {
         throw new ForbiddenException();
       }
 
@@ -1076,7 +1110,7 @@ export class PageController {
     if (dto.spaceId) {
       const ability = await this.spaceAbility.createForUser(user, dto.spaceId);
 
-      if (ability.cannot(SpaceCaslAction.Read, SpaceCaslSubject.Page)) {
+      if (!canReadPageScope(ability)) {
         throw new ForbiddenException();
       }
     }
@@ -1230,6 +1264,8 @@ export class PageController {
           page,
           user,
         );
+      } else {
+        await this.pageAccessService.validateCanView(page, user);
       }
     }
 
@@ -1238,7 +1274,7 @@ export class PageController {
     }
 
     const ability = await this.spaceAbility.createForUser(user, spaceId);
-    if (ability.cannot(SpaceCaslAction.Read, SpaceCaslSubject.Page)) {
+    if (!canReadPageScope(ability)) {
       throw new ForbiddenException();
     }
 
@@ -1253,6 +1289,7 @@ export class PageController {
       pageId,
       user.role === UserRole.OWNER ? undefined : user.id,
       user.role === UserRole.OWNER ? true : spaceCanEdit,
+      ...(hasAssignedPageAccess(ability) ? ([true] as const) : ([] as const)),
     );
   }
 
@@ -1425,8 +1462,11 @@ export class PageController {
       throw new NotFoundException('Page not found');
     }
 
-    await this.pageAccessService.validateCanView(page, user);
-
-    return this.pageService.getPageBreadCrumbs(page.id);
+    const permissions =
+      await this.pageAccessService.validateCanViewWithPermissions(page, user);
+    return this.pageService.getPageBreadCrumbs(
+      page.id,
+      permissions.assignedOnly ? user.id : undefined,
+    );
   }
 }

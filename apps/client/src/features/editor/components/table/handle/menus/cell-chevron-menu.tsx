@@ -3,6 +3,7 @@ import type { Editor } from "@tiptap/react";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { ColorSwatch, Menu } from "@mantine/core";
 import {
+  IconArrowsHorizontal,
   IconBoxMargin,
   IconColumnInsertRight,
   IconColumnRemove,
@@ -15,6 +16,7 @@ import {
 } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { useTableClear } from "../hooks/use-table-clear";
+import { fitExistingTableColumns } from "../../lib/fit-table-columns";
 import { TABLE_COLORS } from "../../table-background-color";
 import { useTableDeleteActions } from "../../use-table-delete-actions";
 import { AlignmentSubmenu } from "./alignment-submenu";
@@ -120,6 +122,15 @@ export const CellChevronMenu = React.memo(function CellChevronMenu({
         onClick={() => editor.chain().focus().toggleHeaderCell().run()}
       >
         {t("Toggle header cell")}
+      </Menu.Item>
+
+      <Menu.Item
+        leftSection={<IconArrowsHorizontal size={16} />}
+        onClick={() => {
+          if (fitExistingTableColumns(editor, tablePos)) editor.commands.focus();
+        }}
+      >
+        {t("Fit columns to content")}
       </Menu.Item>
 
       <Menu.Divider />

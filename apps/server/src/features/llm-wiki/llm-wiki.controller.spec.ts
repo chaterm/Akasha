@@ -503,7 +503,7 @@ describe('LlmWikiController', () => {
       expect.objectContaining({
         userId: 'user-1',
         spaceIds: ['space-2'],
-        supplementalSpaceIds: ['space-1', 'space-2'],
+        robotScope: { boundSpaceIds: ['space-1', 'space-2'] },
       }),
     );
   });
@@ -537,7 +537,7 @@ describe('LlmWikiController', () => {
       expect.objectContaining({ answer: 'Personal-key answer' }),
     );
     expect(chatService.chat).toHaveBeenCalledWith(
-      expect.objectContaining({ supplementalSpaceIds: undefined }),
+      expect.objectContaining({ robotScope: { boundSpaceIds: [] } }),
     );
   });
 

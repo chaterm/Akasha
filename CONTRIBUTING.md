@@ -37,6 +37,7 @@ Requirements: Node.js 22 or later, pnpm 10.4.0 (the version pinned in
 pnpm install
 cp .env.example .env
 openssl rand -hex 32       # write the result into APP_SECRET
+openssl rand -hex 32       # write this separate result into WEB_APP_SECRET
 
 docker compose up -d db    # PostgreSQL 18 + pgvector + pg_jieba
 docker run -d --name akasha-redis -p 6379:6379 redis:7

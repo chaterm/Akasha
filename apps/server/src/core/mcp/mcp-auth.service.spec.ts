@@ -1,38 +1,21 @@
 import { UnauthorizedException } from '@nestjs/common';
 import { McpAuthService } from './mcp-auth.service';
-import { JwtType } from '../auth/dto/jwt-payload';
-import { getApiKeyAccess } from '../../common/auth/api-key-access';
+import { generateApiKeyCredential } from '../../common/auth/api-key-credential';
+import { sign } from 'jsonwebtoken';
 
 describe('McpAuthService', () => {
-  const apiKeyRepo = {
-    findById: jest.fn(),
-    updateLastUsed: jest.fn(),
-  };
-  const tokenService = {
-    verifyJwt: jest.fn(),
-  };
-  const userRepo = {
-    findById: jest.fn(),
-  };
-  const workspaceRepo = {
-    findById: jest.fn(),
-  };
-  const spaceRepo = {
-    findPersonalSpacesForUser: jest.fn(),
-  };
-
+  const apiKeyService = { validatePersonalApiKey: jest.fn() };
+  const legacySecret = 'legacy-app-secret-for-mcp-tests';
   const service = new McpAuthService(
-    apiKeyRepo as any,
-    tokenService as any,
-    userRepo as any,
-    workspaceRepo as any,
-    spaceRepo as any,
+    apiKeyService as any,
+    {} as any,
+    {
+      getAppSecret: () => legacySecret,
+      getAppUrl: () => 'https://akasha.example.test',
+    } as any,
   );
 
-  beforeEach(() => {
-    jest.clearAllMocks();
-    apiKeyRepo.updateLastUsed.mockResolvedValue(undefined);
-  });
+  beforeEach(() => jest.resetAllMocks());
 
   it('rejects requests without a bearer token', async () => {
     await expect(
@@ -40,74 +23,60 @@ describe('McpAuthService', () => {
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
-  it('validates an active API key and returns the user and workspace', async () => {
-    const workspace = { id: 'workspace-1', settings: { ai: { mcp: true } } };
-    const user = { id: 'user-1', workspaceId: 'workspace-1' };
+  it('uses the shared personal credential validation in the routed workspace', async () => {
+    const workspace = { id: 'workspace-1' };
+    const user = { id: 'user-1', workspaceId: workspace.id };
+    const token = generateApiKeyCredential();
+    apiKeyService.validatePersonalApiKey.mockResolvedValue({ user, workspace });
 
-    tokenService.verifyJwt.mockResolvedValue({
-      type: JwtType.API_KEY,
-      apiKeyId: 'key-1',
-      sub: user.id,
-      workspaceId: workspace.id,
-    });
-    apiKeyRepo.findById.mockResolvedValue({
-      id: 'key-1',
-      expiresAt: null,
-    });
-    workspaceRepo.findById.mockResolvedValue(workspace);
-    userRepo.findById.mockResolvedValue(user);
-    spaceRepo.findPersonalSpacesForUser.mockResolvedValue([
-      { id: 'personal-space-1', isDefaultPersonal: true },
-    ]);
-
-    const result = await service.authenticate({
-      headers: { authorization: 'Bearer token' },
-      raw: { workspaceId: workspace.id },
-    } as any);
-    expect(result).toEqual({ user, workspace });
-    expect(getApiKeyAccess(result.user)).toEqual({
-      apiKeyId: 'key-1',
-      personalSpaceId: 'personal-space-1',
-      personalSpaceIds: ['personal-space-1'],
-      keyType: 'personal',
-    });
-    expect(tokenService.verifyJwt).toHaveBeenCalledWith(
-      'token',
-      JwtType.API_KEY,
+    await expect(
+      service.authenticate({
+        headers: { authorization: `Bearer ${token}` },
+        raw: { workspaceId: workspace.id },
+      } as any),
+    ).resolves.toEqual({ user, workspace });
+    expect(apiKeyService.validatePersonalApiKey).toHaveBeenCalledWith(
+      token,
+      workspace.id,
     );
-    expect(apiKeyRepo.updateLastUsed).toHaveBeenCalledWith('key-1');
   });
 
-  it('rejects a token for a different routed workspace', async () => {
-    tokenService.verifyJwt.mockResolvedValue({
-      type: JwtType.API_KEY,
-      apiKeyId: 'key-1',
-      sub: 'user-1',
-      workspaceId: 'workspace-1',
-    });
+  it('rejects the Agent scope header before authenticating', async () => {
+    await expect(
+      service.authenticate({
+        headers: { 'x-akasha-public-key': generateApiKeyCredential() },
+      } as any),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(apiKeyService.validatePersonalApiKey).not.toHaveBeenCalled();
+  });
+
+  it('rejects an old personal key with the reissue URL before requesting a principal', async () => {
+    const token = sign(
+      {
+        type: 'api_key',
+        apiKeyId: 'key-1',
+        sub: 'user-1',
+        workspaceId: 'ws-1',
+      },
+      legacySecret,
+      { issuer: 'Akasha' },
+    );
 
     await expect(
       service.authenticate({
-        headers: { authorization: 'Bearer token' },
-        raw: { workspaceId: 'workspace-2' },
+        headers: { authorization: `Bearer ${token}` },
+        raw: { workspaceId: 'ws-1' },
       } as any),
-    ).rejects.toBeInstanceOf(UnauthorizedException);
-  });
-
-  it('rejects revoked API keys', async () => {
-    tokenService.verifyJwt.mockResolvedValue({
-      type: JwtType.API_KEY,
-      apiKeyId: 'key-1',
-      sub: 'user-1',
-      workspaceId: 'workspace-1',
+    ).rejects.toMatchObject({
+      status: 401,
+      response: {
+        code: 'PERSONAL_API_KEY_ROTATION_REQUIRED',
+        message: expect.stringContaining(
+          'https://akasha.example.test/settings/account/api-keys',
+        ),
+        migrationUrl: 'https://akasha.example.test/settings/account/api-keys',
+      },
     });
-    apiKeyRepo.findById.mockResolvedValue(null);
-
-    await expect(
-      service.authenticate({
-        headers: { authorization: 'Bearer token' },
-        raw: { workspaceId: 'workspace-1' },
-      } as any),
-    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(apiKeyService.validatePersonalApiKey).not.toHaveBeenCalled();
   });
 });

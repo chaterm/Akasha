@@ -79,6 +79,11 @@ import {
   remapAttachmentsInJson,
 } from '../../attachment/services/page-attachment-rehome.service';
 
+import {
+  SPACE_ACCESS_CHANGED,
+  SpaceAccessChange,
+} from '../../../common/events/space-access-events';
+
 @Injectable()
 export class PageService {
   private readonly logger = new Logger(PageService.name);
@@ -362,12 +367,17 @@ export class PageService {
     );
   }
 
+  async notifyAccessChange(change: SpaceAccessChange) {
+    await this.eventEmitter.emitAsync(SPACE_ACCESS_CHANGED, change);
+  }
+
   async getSidebarPages(
     spaceId: string,
     pagination: PaginationOptions,
     pageId?: string,
     userId?: string,
     spaceCanEdit?: boolean,
+    assignedOnly = false,
   ): Promise<CursorPaginationResult<Partial<Page> & { hasChildren: boolean }>> {
     let query = this.db
       .selectFrom('pages')
@@ -387,7 +397,12 @@ export class PageService {
       .where('deletedAt', 'is', null)
       .where('spaceId', '=', spaceId);
 
-    if (pageId) {
+    if (assignedOnly && userId) {
+      query = query.where(this.pagePermissionRepo.assignedReadablePage(userId));
+      query = pageId
+        ? query.where('parentPageId', '=', pageId)
+        : query.where(this.pagePermissionRepo.assignedPageRootFilter(userId));
+    } else if (pageId) {
       query = query.where('parentPageId', '=', pageId);
     } else {
       query = query.where('parentPageId', 'is', null);
@@ -413,10 +428,10 @@ export class PageService {
     });
 
     if (userId && result.items.length > 0) {
-      const hasRestrictions =
-        await this.pagePermissionRepo.hasRestrictedPagesInSpace(spaceId);
-
-      if (!hasRestrictions) {
+      if (
+        !assignedOnly &&
+        !(await this.pagePermissionRepo.hasRestrictedPagesInSpace(spaceId))
+      ) {
         result.items = result.items.map((p: any) => ({
           ...p,
           canEdit: spaceCanEdit ?? true,
@@ -438,7 +453,10 @@ export class PageService {
           .filter((p: any) => permissionMap.has(p.id))
           .map((p: any) => ({
             ...p,
-            canEdit: permissionMap.get(p.id) && (spaceCanEdit ?? true),
+            canEdit:
+              permissionMap.get(p.id) &&
+              (assignedOnly || (spaceCanEdit ?? true)),
+            ...(assignedOnly && { parentPageId: pageId ?? null }),
           }));
 
         const pagesWithChildren = result.items.filter(
@@ -575,6 +593,10 @@ export class PageService {
     });
 
     if (updatedPageIds.length > 0) {
+      await this.notifyAccessChange({
+        spaceId: rootPage.spaceId,
+        pageIds: updatedPageIds,
+      });
       this.eventEmitter.emit(EventName.PAGE_UPDATED, {
         pageIds: updatedPageIds,
         workspaceId: rootPage.workspaceId,
@@ -908,9 +930,12 @@ export class PageService {
       },
       dto.pageId,
     );
+    if (parentPageId !== undefined) {
+      await this.notifyAccessChange({ spaceId: movedPage.spaceId });
+    }
   }
 
-  async getPageBreadCrumbs(childPageId: string) {
+  async getPageBreadCrumbs(childPageId: string, assignedUserId?: string) {
     const ancestors = await this.db
       .withRecursive('page_ancestors', (db) =>
         db
@@ -959,7 +984,36 @@ export class PageService {
       )
       .execute();
 
-    return ancestors.reverse();
+    ancestors.reverse();
+    if (!assignedUserId) return ancestors;
+
+    const readableIds = new Set(
+      await this.pagePermissionRepo.filterAccessiblePageIds({
+        pageIds: ancestors.map(({ id }) => id),
+        userId: assignedUserId,
+      }),
+    );
+    const readableAncestors = ancestors.filter(({ id }) => readableIds.has(id));
+    const parentsWithChildren = new Set(
+      await this.pagePermissionRepo.getParentIdsWithAccessibleChildren(
+        readableAncestors.map(({ id }) => id),
+        assignedUserId,
+      ),
+    );
+    return readableAncestors.map((page) => ({
+      ...page,
+      parentPageId: readableIds.has(page.parentPageId)
+        ? page.parentPageId
+        : null,
+      hasChildren: parentsWithChildren.has(page.id),
+    }));
+  }
+
+  private scopedPageListQuery(userId: string) {
+    return {
+      filter: this.pagePermissionRepo.scopedPageListFilter(userId),
+      parentPageId: this.pagePermissionRepo.scopedParentPageId(userId),
+    };
   }
 
   async getRecentSpacePages(
@@ -970,6 +1024,7 @@ export class PageService {
     const result = await this.pageRepo.getRecentPagesInSpace(
       spaceId,
       pagination,
+      this.scopedPageListQuery(userId),
     );
 
     if (result.items.length > 0) {
@@ -996,6 +1051,7 @@ export class PageService {
       userId,
       pagination,
       allowedSpaceIds,
+      this.scopedPageListQuery(userId),
     );
 
     if (result.items.length > 0) {
@@ -1023,6 +1079,7 @@ export class PageService {
       requestingUserId,
       pagination,
       spaceId,
+      this.scopedPageListQuery(requestingUserId),
     );
 
     if (result.items.length > 0) {

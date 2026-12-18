@@ -30,6 +30,8 @@ import {
   AUDIT_SERVICE,
   IAuditService,
 } from '../../integrations/audit/audit.service';
+import { validate as isUuid } from 'uuid';
+import { FileImportSource } from './utils/file.utils';
 import { ErrorCode, errorBody } from '../../common/errors/error-codes';
 
 @Controller()
@@ -144,7 +146,7 @@ export class ImportController {
     let file = null;
     try {
       file = await req.file({
-        limits: { fileSize: maxFileSize, fields: 5, files: 1 },
+        limits: { fileSize: maxFileSize, fields: 6, files: 1 },
       });
     } catch (err: any) {
       this.logger.error(err.message);
@@ -179,39 +181,48 @@ export class ImportController {
     const confluenceSpaceId = file.fields?.confluenceSpaceId?.value;
     const confluenceSpaceKey = file.fields?.confluenceSpaceKey?.value;
 
-    const validZipSources = ['generic', 'notion', 'confluence'];
-    if (!validZipSources.includes(source)) {
-      throw new BadRequestException(
-        'Invalid import source. Import source must either be generic, notion or confluence.',
-      );
+    const xml = source === FileImportSource.ConfluenceXml;
+    const previewTaskId = file.fields?.previewTaskId?.value;
+    if (!Object.values(FileImportSource).includes(source)) {
+      throw new BadRequestException('Invalid import source');
+    }
+    if (xml && previewTaskId !== undefined && !isUuid(previewTaskId)) {
+      throw new BadRequestException('Invalid Confluence XML preview task ID');
     }
 
     if (!spaceId) {
       throw new BadRequestException('spaceId is required');
     }
 
-    const importMetadata = buildConfluenceImportMetadata(
-      source,
-      confluenceSpaceId,
-      confluenceSpaceKey,
-    );
+    const importMetadata = xml
+      ? { previewTaskId: previewTaskId ?? null }
+      : buildConfluenceImportMetadata(
+          source,
+          confluenceSpaceId,
+          confluenceSpaceKey,
+        );
 
     const ability = await this.spaceAbility.createForUser(user, spaceId);
-    if (ability.cannot(SpaceCaslAction.Edit, SpaceCaslSubject.Page)) {
+    if (
+      xml
+        ? ability.cannot(SpaceCaslAction.Manage, SpaceCaslSubject.Settings)
+        : ability.cannot(SpaceCaslAction.Edit, SpaceCaslSubject.Page)
+    ) {
       throw new ForbiddenException();
     }
 
-    this.auditService.log({
-      event: AuditEvent.PAGE_IMPORTED,
-      resourceType: AuditResource.PAGE,
-      resourceId: spaceId,
-      spaceId,
-      metadata: {
-        fileName: file.filename,
-        source,
+    if (!xml || previewTaskId)
+      this.auditService.log({
+        event: AuditEvent.PAGE_IMPORTED,
+        resourceType: AuditResource.PAGE,
+        resourceId: spaceId,
         spaceId,
-      },
-    });
+        metadata: {
+          fileName: file.filename,
+          source,
+          spaceId,
+        },
+      });
 
     return this.importService.importZip(
       file,

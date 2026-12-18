@@ -41,6 +41,7 @@ declare module '@tiptap/core' {
       setReplaceTerm: (replaceTerm: string) => ReturnType;
       setCaseSensitive: (caseSensitive: boolean) => ReturnType;
       resetIndex: () => ReturnType;
+      setSearchResultIndex: (index: number) => ReturnType;
       nextSearchResult: () => ReturnType;
       previousSearchResult: () => ReturnType;
       replace: () => ReturnType;
@@ -311,6 +312,14 @@ export const SearchAndReplace = Extension.create<
           editor.storage.searchAndReplace.resultIndex = 0;
 
           return false;
+        },
+      setSearchResultIndex:
+        (index) =>
+        ({ editor, dispatch }) => {
+          const storage = editor.storage.searchAndReplace;
+          if (!storage.results[index]) return false;
+          if (dispatch) storage.resultIndex = index;
+          return true;
         },
       nextSearchResult:
         () =>

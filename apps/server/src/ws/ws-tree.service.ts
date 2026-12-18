@@ -23,25 +23,8 @@ export class WsTreeService {
     if (userIds.length === 0) return;
 
     await this.wsService.emitToUsers(userIds, {
-      operation: 'addTreeNode',
+      operation: 'refetchRootTreeNodeEvent',
       spaceId: page.spaceId,
-      payload: {
-        parentId: page.parentPageId ?? null,
-        index: 0,
-        data: {
-          id: page.id,
-          slugId: page.slugId,
-          name: page.title ?? '',
-          title: page.title,
-          icon: page.icon,
-          position: page.position,
-          spaceId: page.spaceId,
-          parentPageId: page.parentPageId,
-          creatorId: page.creatorId,
-          hasChildren: false,
-          children: [],
-        },
-      },
     });
   }
 }

@@ -20,6 +20,7 @@ import { PagePermissionTab } from "@/ee/page-permission";
 import { PublishTab } from "./publish-tab";
 import { PageAccessCheckTab } from "./page-access-check-tab";
 import { useShareForPageQuery } from "@/features/share/queries/share-query";
+import { useShareExpired } from "@/features/share/hooks/use-share-expired";
 import { useHasFeature } from "@/ee/hooks/use-feature";
 import { Feature } from "@/ee/features";
 import { useAtom } from "jotai";
@@ -52,7 +53,8 @@ export function PageShareModal({ readOnly }: PageShareModalProps) {
   const isRestricted = page?.permissions?.hasRestriction ?? false;
 
   const { data: share } = useShareForPageQuery(pageId);
-  const isPubliclyShared = !!share;
+  const shareExpired = useShareExpired(share?.expiresAt);
+  const isPubliclyShared = !!share && !shareExpired;
 
   const {
     data: restrictionInfo,
@@ -67,7 +69,8 @@ export function PageShareModal({ readOnly }: PageShareModalProps) {
     hasPagePermissions &&
     restrictionLoaded &&
     restrictionFetchStatus === "idle" &&
-    restrictionInfo?.userAccess.canEdit;
+    restrictionInfo?.userAccess.canEdit &&
+    !page?.permissions?.assignedOnly;
   const visibleTab = !showAccessTab
     ? "publish"
     : activeTab === "check-access" && !showAccessCheckTab
@@ -158,7 +161,7 @@ export function PageShareModal({ readOnly }: PageShareModalProps) {
             <PublishTab
               pageId={pageId}
               spaceSlug={page?.space?.slug}
-              readOnly={readOnly || !space}
+              readOnly={readOnly || !space || page?.permissions?.assignedOnly}
               isRestricted={isRestricted}
               workspaceSharingDisabled={workspaceSharingDisabled}
               spaceSharingDisabled={spaceSharingDisabled}

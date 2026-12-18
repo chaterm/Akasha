@@ -82,6 +82,7 @@ export interface AnalyticsEvents {
 export interface ApiKeys {
   agentUserId: string | null;
   createdAt: Generated<Timestamp>;
+  credentialHash: string | null;
   credentialVersion: Int8 | null;
   creatorId: string;
   deletedAt: Timestamp | null;
@@ -102,6 +103,7 @@ export interface ApiKeySpaces {
 
 export interface Attachments {
   aiChatId: string | null;
+  confluenceVersion: number | null;
   createdAt: Generated<Timestamp>;
   creatorId: string;
   deletedAt: Timestamp | null;
@@ -828,6 +830,7 @@ export interface PageAccess {
 }
 
 export interface PageHistory {
+  confluenceHistoryKey: string | null;
   content: Json | null;
   contributorIds: Generated<string[] | null>;
   coverPhoto: string | null;
@@ -977,6 +980,7 @@ export interface Shares {
   createdAt: Generated<Timestamp>;
   creatorId: string | null;
   deletedAt: Timestamp | null;
+  expiresAt: Timestamp | null;
   id: Generated<string>;
   includeSubPages: Generated<boolean | null>;
   key: string;

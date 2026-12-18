@@ -1,6 +1,6 @@
 import { embed, generateText } from 'ai';
 import { AiModelConfigTestService } from './ai-model-config-test.service';
-import { AiModelConfigService } from './ai-model-config.service';
+import { fetchModelForTest } from './ai-model-test-endpoint';
 import {
   createEmbeddingModelFromConfig,
   createLanguageModelFromConfig,
@@ -17,22 +17,18 @@ jest.mock('./ai-model-factory', () => ({
 }));
 
 describe('AiModelConfigTestService', () => {
-  let configService: { getResolvedConfig: jest.Mock };
   let service: AiModelConfigTestService;
 
   const input = {
     provider: 'openai-compatible',
     model: 'qwen-max',
-    baseUrl: 'https://api.test/v1',
+    baseUrl: 'https://api.openai.com/v1',
     apiKey: 'form-key',
   };
 
   beforeEach(() => {
     jest.resetAllMocks();
-    configService = { getResolvedConfig: jest.fn() };
-    service = new AiModelConfigTestService(
-      configService as unknown as AiModelConfigService,
-    );
+    service = new AiModelConfigTestService();
   });
 
   it('returns ok with latency for a successful text feature test', async () => {
@@ -52,7 +48,11 @@ describe('AiModelConfigTestService', () => {
         },
       }),
     );
-    expect(configService.getResolvedConfig).not.toHaveBeenCalled();
+    expect(createLanguageModelFromConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ apiKey: input.apiKey }),
+      'akashaConfigTest',
+      { fetch: fetchModelForTest },
+    );
   });
 
   it('tests the embedding feature with the embed call', async () => {
@@ -67,21 +67,44 @@ describe('AiModelConfigTestService', () => {
     expect(embed).toHaveBeenCalledWith(
       expect.objectContaining({ model: 'embed-model', value: 'ping' }),
     );
-  });
-
-  it('falls back to the stored api key when the form key is blank', async () => {
-    configService.getResolvedConfig.mockResolvedValue({ apiKey: 'stored-key' });
-    (createLanguageModelFromConfig as jest.Mock).mockReturnValue('lang-model');
-    (generateText as jest.Mock).mockResolvedValue({ text: 'ok' });
-
-    await service.testConfig('answer', { ...input, apiKey: '' });
-
-    expect(configService.getResolvedConfig).toHaveBeenCalledWith('answer');
-    expect(createLanguageModelFromConfig).toHaveBeenCalledWith(
-      expect.objectContaining({ apiKey: 'stored-key' }),
+    expect(createEmbeddingModelFromConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ apiKey: input.apiKey }),
       'akashaConfigTest',
+      { fetch: fetchModelForTest },
     );
   });
+
+  it.each([undefined, '', '  '])(
+    'uses no credentials when the test key is %p',
+    async (apiKey) => {
+      (createLanguageModelFromConfig as jest.Mock).mockReturnValue(
+        'lang-model',
+      );
+      (generateText as jest.Mock).mockResolvedValue({ text: 'ok' });
+
+      await service.testConfig('answer', { ...input, apiKey });
+
+      expect(createLanguageModelFromConfig).toHaveBeenCalledWith(
+        expect.objectContaining({ apiKey: undefined }),
+        'akashaConfigTest',
+        { fetch: fetchModelForTest },
+      );
+    },
+  );
+
+  it.each(['compiler', 'answer', 'image', 'embedding'] as const)(
+    'rejects an unapproved URL before creating the %s model',
+    async (feature) => {
+      await expect(
+        service.testConfig(feature, {
+          ...input,
+          baseUrl: 'https://models.example.org/v1',
+        }),
+      ).resolves.toMatchObject({ ok: false, code: 'invalid_base_url' });
+      expect(createLanguageModelFromConfig).not.toHaveBeenCalled();
+      expect(createEmbeddingModelFromConfig).not.toHaveBeenCalled();
+    },
+  );
 
   it('returns not_configured when the model cannot be built', async () => {
     (createLanguageModelFromConfig as jest.Mock).mockReturnValue(undefined);
@@ -116,7 +139,7 @@ describe('AiModelConfigTestService', () => {
     );
   });
 
-  it('classifies other errors as provider_error with the message', async () => {
+  it('classifies other errors as provider_error without exposing connection details', async () => {
     (createLanguageModelFromConfig as jest.Mock).mockReturnValue('lang-model');
     (generateText as jest.Mock).mockRejectedValue(
       new Error('ECONNREFUSED upstream'),
@@ -126,6 +149,6 @@ describe('AiModelConfigTestService', () => {
 
     expect(result.ok).toBe(false);
     expect(result.code).toBe('provider_error');
-    expect(result.message).toContain('ECONNREFUSED');
+    expect(result.message).toBe('The provider request failed.');
   });
 });

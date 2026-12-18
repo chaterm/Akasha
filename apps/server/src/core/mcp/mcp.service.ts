@@ -30,6 +30,8 @@ import WorkspaceAbilityFactory from '../casl/abilities/workspace-ability.factory
 import {
   SpaceCaslAction,
   SpaceCaslSubject,
+  canReadPageScope,
+  hasAssignedPageAccess,
 } from '../casl/interfaces/space-ability.type';
 import {
   WorkspaceCaslAction,
@@ -325,8 +327,7 @@ export class McpService {
       'copy_page_to_space',
       {
         title: 'Copy page to space',
-        description:
-          'Copy a page and accessible descendants to another space.',
+        description: 'Copy a page and accessible descendants to another space.',
         inputSchema: {
           pageId: z.string().min(1).describe('Page UUID to copy.'),
           spaceId: z
@@ -369,8 +370,7 @@ export class McpService {
       'move_page_to_space',
       {
         title: 'Move page to space',
-        description:
-          'Move a page and accessible descendants to another space.',
+        description: 'Move a page and accessible descendants to another space.',
         inputSchema: {
           pageId: z.string().min(1).describe('Page UUID to move.'),
           spaceId: z
@@ -985,7 +985,17 @@ export class McpService {
         ctx.user,
       );
 
-    return this.formatPageContent(page, args.format, permissions);
+    const parentPageId = permissions.assignedOnly
+      ? await this.pagePermissionRepo.getAssignedPageParentId(
+          ctx.user.id,
+          page.parentPageId,
+        )
+      : page.parentPageId;
+    return this.formatPageContent(
+      { ...page, parentPageId },
+      args.format,
+      permissions,
+    );
   }
 
   private async createPage(
@@ -1011,6 +1021,7 @@ export class McpService {
         throw new NotFoundException('Parent page not found');
       }
       await this.pageAccessService.validateCanEdit(parentPage, ctx.user);
+      await this.pageAccessService.assertNotAssignedOnly(parentPage, ctx.user);
     } else {
       await this.requireSpaceAbility(
         ctx.user,
@@ -1060,10 +1071,8 @@ export class McpService {
       throw new NotFoundException('Page not found');
     }
 
-    const { hasRestriction } = await this.pageAccessService.validateCanEdit(
-      page,
-      ctx.user,
-    );
+    const { hasRestriction, assignedOnly } =
+      await this.pageAccessService.validateCanEdit(page, ctx.user);
     if (
       args.title === undefined &&
       args.icon === undefined &&
@@ -1086,10 +1095,21 @@ export class McpService {
       format: this.contentFormatFor(args.content, args.format),
     };
     const updatedPage = await this.pageService.update(page, dto, ctx.user);
-    return this.formatPageContent(updatedPage, args.format, {
-      canEdit: true,
-      hasRestriction,
-    });
+    const parentPageId = assignedOnly
+      ? await this.pagePermissionRepo.getAssignedPageParentId(
+          ctx.user.id,
+          updatedPage.parentPageId,
+        )
+      : updatedPage.parentPageId;
+    return this.formatPageContent(
+      { ...updatedPage, parentPageId },
+      args.format,
+      {
+        canEdit: true,
+        hasRestriction,
+        ...(assignedOnly && { assignedOnly }),
+      },
+    );
   }
 
   private async editPage(
@@ -1108,10 +1128,8 @@ export class McpService {
       );
     }
 
-    const { hasRestriction } = await this.pageAccessService.validateCanEdit(
-      page,
-      ctx.user,
-    );
+    const { hasRestriction, assignedOnly } =
+      await this.pageAccessService.validateCanEdit(page, ctx.user);
 
     const outcomes = await this.pageService.editPageContent(
       page.id,
@@ -1128,7 +1146,11 @@ export class McpService {
       title: getPageTitle(updated?.title),
       applied: outcomes,
       content: updated?.content,
-      permissions: { canEdit: true, hasRestriction },
+      permissions: {
+        canEdit: true,
+        hasRestriction,
+        ...(assignedOnly && { assignedOnly }),
+      },
     };
   }
 
@@ -1155,6 +1177,7 @@ export class McpService {
       ctx.user.role === UserRole.OWNER
         ? true
         : ability.can(SpaceCaslAction.Edit, SpaceCaslSubject.Page),
+      ...(hasAssignedPageAccess(ability) ? ([true] as const) : ([] as const)),
     );
   }
 
@@ -1187,6 +1210,7 @@ export class McpService {
       ctx.user.role === UserRole.OWNER
         ? true
         : ability.can(SpaceCaslAction.Edit, SpaceCaslSubject.Page),
+      ...(hasAssignedPageAccess(ability) ? ([true] as const) : ([] as const)),
     );
   }
 
@@ -1436,62 +1460,52 @@ export class McpService {
     const query = `%${args.query.trim()}%`;
     let attachmentsQuery = this.db
       .selectFrom('attachments')
+      .innerJoin('pages', 'pages.id', 'attachments.pageId')
       .select([
-        'id',
-        'fileName',
-        'fileSize',
-        'fileExt',
-        'mimeType',
-        'type',
-        'creatorId',
-        'pageId',
-        'spaceId',
-        'workspaceId',
-        'createdAt',
-        'updatedAt',
+        'attachments.id',
+        'attachments.fileName',
+        'attachments.fileSize',
+        'attachments.fileExt',
+        'attachments.mimeType',
+        'attachments.type',
+        'attachments.creatorId',
+        'attachments.pageId',
+        'attachments.spaceId',
+        'attachments.workspaceId',
+        'attachments.createdAt',
+        'attachments.updatedAt',
       ])
-      .where('workspaceId', '=', ctx.workspace.id)
-      .where('deletedAt', 'is', null)
-      .where('pageId', 'is not', null)
+      .where('attachments.workspaceId', '=', ctx.workspace.id)
+      .where('attachments.deletedAt', 'is', null)
+      .whereRef('pages.workspaceId', '=', 'attachments.workspaceId')
+      .where(this.pagePermissionRepo.readablePageListFilter(ctx.user.id))
       .where((eb) =>
         eb.or([
-          eb('fileName', 'ilike', query),
-          eb(sql`COALESCE(text_content, '')`, 'ilike', query),
+          eb('attachments.fileName', 'ilike', query),
+          eb(sql`COALESCE(attachments.text_content, '')`, 'ilike', query),
         ]),
-      )
-      .limit(args.limit ?? 25);
+      );
 
     if (args.spaceId) {
-      attachmentsQuery = attachmentsQuery.where('spaceId', '=', args.spaceId);
+      attachmentsQuery = attachmentsQuery.where(
+        'pages.spaceId',
+        '=',
+        args.spaceId,
+      );
     } else if (ctx.user.role !== UserRole.OWNER) {
       attachmentsQuery = attachmentsQuery.where(
-        'spaceId',
+        'pages.spaceId',
         'in',
         this.spaceMemberRepo.getUserSpaceIdsQuery(ctx.user.id),
       );
     }
 
-    let attachments = await attachmentsQuery.execute();
-    if (attachments.length === 0) {
-      return { items: [] };
-    }
-
-    const pageIds = attachments
-      .map((attachment) => attachment.pageId)
-      .filter(Boolean);
-    const accessibleIds = await this.pagePermissionRepo.filterAccessiblePageIds(
-      {
-        pageIds,
-        userId: ctx.user.id,
-        spaceId: args.spaceId,
-      },
-    );
-    const accessibleSet = new Set(accessibleIds);
-    attachments = attachments.filter((attachment) =>
-      accessibleSet.has(attachment.pageId),
-    );
-
-    return { items: attachments };
+    const items = await attachmentsQuery
+      .orderBy('attachments.fileName', 'asc')
+      .orderBy('attachments.id', 'asc')
+      .limit(args.limit ?? 25)
+      .execute();
+    return { items };
   }
 
   private async listWorkspaceMembers(
@@ -1595,7 +1609,11 @@ export class McpService {
     subject: SpaceCaslSubject,
   ) {
     const ability = await this.spaceAbility.createForUser(user, spaceId);
-    if (ability.cannot(action, subject)) {
+    if (
+      action === SpaceCaslAction.Read && subject === SpaceCaslSubject.Page
+        ? !canReadPageScope(ability)
+        : ability.cannot(action, subject)
+    ) {
       throw new ForbiddenException();
     }
     return ability;
@@ -1700,7 +1718,11 @@ export class McpService {
   private async formatPageContent(
     page: any,
     format: ContentFormat | undefined,
-    permissions: { canEdit: boolean; hasRestriction: boolean },
+    permissions: {
+      canEdit: boolean;
+      hasRestriction: boolean;
+      assignedOnly?: true;
+    },
   ) {
     if (format && format !== 'json' && page.content) {
       const content =

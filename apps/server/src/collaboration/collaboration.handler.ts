@@ -12,6 +12,7 @@ import { applyPageEdits } from './page-edit/page-edit';
 import type { PageEditOp, PageEditOutcome } from './page-edit/page-edit.types';
 import * as Y from 'yjs';
 import { User } from '@akasha/db/types/entity.types';
+import { withPageMentionActor } from './page-mention-attribution';
 
 export type CollabEventHandlers = ReturnType<
   CollaborationHandler['getHandlers']
@@ -169,7 +170,9 @@ export class CollaborationHandler {
       context,
     );
     try {
-      await connection.transact(fn);
+      await connection.transact((document) =>
+        withPageMentionActor(document, context.user?.id, () => fn(document)),
+      );
     } finally {
       await connection.disconnect();
     }

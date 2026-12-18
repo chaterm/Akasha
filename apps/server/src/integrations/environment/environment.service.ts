@@ -48,6 +48,10 @@ export class EnvironmentService {
     return this.configService.get<string>('APP_SECRET');
   }
 
+  getJwtSigningSecret(): string {
+    return this.configService.getOrThrow<string>('WEB_APP_SECRET');
+  }
+
   getDatabaseURL(): string {
     return this.configService.get<string>('DATABASE_URL');
   }
@@ -102,7 +106,7 @@ export class EnvironmentService {
   }
 
   getFileImportSizeLimit(): string {
-    return this.configService.get<string>('FILE_IMPORT_SIZE_LIMIT', '5gb');
+    return this.configService.get<string>('FILE_IMPORT_SIZE_LIMIT', '10gb');
   }
 
   getAwsS3AccessKeyId(): string {

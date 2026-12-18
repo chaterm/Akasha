@@ -1,10 +1,12 @@
 import {
   IsBoolean,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
 } from 'class-validator';
+import { OmitType } from '@nestjs/mapped-types';
 
 export class CreateShareDto {
   @IsString()
@@ -18,9 +20,15 @@ export class CreateShareDto {
   @IsOptional()
   @IsBoolean()
   searchIndexing: boolean;
+
+  @IsOptional()
+  @IsIn([1, 7, 15, 30])
+  expiresInDays?: 1 | 7 | 15 | 30;
 }
 
-export class UpdateShareDto extends CreateShareDto {
+export class UpdateShareDto extends OmitType(CreateShareDto, [
+  'expiresInDays',
+] as const) {
   @IsString()
   @IsNotEmpty()
   shareId: string;

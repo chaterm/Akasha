@@ -245,11 +245,13 @@ export async function importPage(file: File, spaceId: string) {
 export async function importZip(
   file: File,
   spaceId: string,
-  source?: string,
+  source = "generic",
+  previewTaskId?: string,
 ): Promise<IFileTask> {
   const formData = new FormData();
   formData.append("spaceId", spaceId);
   formData.append("source", source);
+  if (previewTaskId) formData.append("previewTaskId", previewTaskId);
   formData.append("file", file);
 
   const req = await api.post<any>("/pages/import-zip", formData, {

@@ -13,9 +13,11 @@ describe('SpaceMemberService personal space owner protection', () => {
         id: 'personal-1',
         name: 'Personal',
         personalOwnerId,
+        isDefaultPersonal: true,
       }),
     };
     service.spaceMemberRepo = {
+      getSpaceMembersPaginated: jest.fn().mockResolvedValue({ items: [] }),
       getSpaceMemberByTypeId: jest.fn().mockResolvedValue({
         id: 'membership-1',
         userId: personalOwnerId,
@@ -45,6 +47,73 @@ describe('SpaceMemberService personal space owner protection', () => {
       ).rejects.toThrow(ForbiddenException);
     },
   );
+
+  it.each([false, true])(
+    'uses the private member list only for self-created spaces (default: %s)',
+    async (isDefaultPersonal) => {
+      const service = createService();
+      service.spaceRepo.findById.mockResolvedValue({
+        id: 'personal-1',
+        personalOwnerId,
+        isDefaultPersonal,
+      });
+      const pagination = { limit: 20 };
+
+      await service.getSpaceMembers('personal-1', workspaceId, pagination);
+
+      expect(service.spaceMemberRepo.getSpaceMembersPaginated).toHaveBeenCalledWith(
+        'personal-1',
+        pagination,
+        isDefaultPersonal ? undefined : personalOwnerId,
+      );
+    },
+  );
+
+  it('rejects removing members or changing roles in a self-created private space', async () => {
+    const service = createService();
+    service.spaceRepo.findById.mockResolvedValue({
+      personalOwnerId,
+      isDefaultPersonal: false,
+    });
+    const member = { spaceId: 'personal-1', userId: 'user-2' };
+
+    await expect(
+      service.removeMemberFromSpace(member, workspaceId),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(
+      service.updateSpaceMemberRole({ ...member, role: SpaceRole.READER }, workspaceId),
+    ).rejects.toThrow(ForbiddenException);
+    expect(service.spaceMemberRepo.getSpaceMemberByTypeId).not.toHaveBeenCalled();
+  });
+
+  it('does not allow collaborative access in a default personal space', async () => {
+    const service = createService();
+    service.spaceRepo.findById.mockResolvedValue({
+      personalOwnerId,
+      isDefaultPersonal: true,
+    });
+    await expect(
+      service.addMembersToSpaceBatch(
+        {
+          userIds: ['user-2'],
+          spaceId: 'personal-1',
+          role: SpaceRole.COLLABORATOR,
+        },
+        { id: personalOwnerId },
+        workspaceId,
+      ),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      service.updateSpaceMemberRole(
+        {
+          userId: 'user-2',
+          spaceId: 'personal-1',
+          role: SpaceRole.COLLABORATOR,
+        },
+        workspaceId,
+      ),
+    ).rejects.toThrow(BadRequestException);
+  });
 
   it('rejects removing the owner from a personal space', async () => {
     const service = createService();

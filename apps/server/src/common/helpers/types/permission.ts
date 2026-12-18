@@ -14,6 +14,7 @@ export enum InviteUserRole {
 }
 
 export enum SpaceRole {
+  COLLABORATOR = 'collaborator',
   ADMIN = 'admin', // can manage space settings, members, and delete space
   WRITER = 'writer', // can read and write pages in space
   READER = 'reader', // can only read pages in space

@@ -47,6 +47,29 @@ export class SpaceRepo {
     return query.executeTakeFirst();
   }
 
+  async filterSharedOrOwnedSpaceIds(input: {
+    workspaceId: string;
+    userId: string;
+    spaceIds: string[];
+  }): Promise<string[]> {
+    if (input.spaceIds.length === 0) return [];
+
+    const spaces = await this.db
+      .selectFrom('spaces')
+      .select('id')
+      .where('workspaceId', '=', input.workspaceId)
+      .where('id', 'in', input.spaceIds)
+      .where('deletedAt', 'is', null)
+      .where((eb) =>
+        eb.or([
+          eb('personalOwnerId', 'is', null),
+          eb('personalOwnerId', '=', input.userId),
+        ]),
+      )
+      .execute();
+    return spaces.map(({ id }) => id);
+  }
+
   async findPersonalSpaceForUser(opts: {
     userId: string;
     workspaceId: string;

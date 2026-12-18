@@ -13,6 +13,7 @@ export const desktopAsideAtom = atom<boolean>(false);
 type AsideStateType = {
   tab: string;
   isAsideOpen: boolean;
+  focusOnOpen?: boolean;
 };
 
 export const asideStateAtom = atom<AsideStateType>({

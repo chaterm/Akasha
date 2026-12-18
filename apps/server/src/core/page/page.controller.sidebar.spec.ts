@@ -4,6 +4,7 @@ jest.mock('../../collaboration/collaboration.gateway', () => ({
 
 import { PageController } from './page.controller';
 import { SidebarPageDto } from './dto/sidebar-page.dto';
+import { SpaceCaslAction } from '../casl/interfaces/space-ability.type';
 
 const SPACE_ID = '019a1f00-0000-7000-8000-000000000001';
 const PARENT_ID = '019a1f00-0000-7000-8000-000000000002';
@@ -30,8 +31,8 @@ describe('PageController getSidebarPages', () => {
     };
     const spaceAbility = {
       createForUser: jest.fn(async () => ({
-        cannot: () => false,
-        can: () => true,
+        cannot: (): boolean => false,
+        can: (_action?: SpaceCaslAction): boolean => true,
       })),
     };
 
@@ -41,7 +42,7 @@ describe('PageController getSidebarPages', () => {
       {} as any,
       {} as any,
       spaceAbility as any,
-      {} as any,
+      { validateCanView: jest.fn() } as any,
       {} as any,
       {} as any,
       {} as any,
@@ -49,7 +50,7 @@ describe('PageController getSidebarPages', () => {
       {} as any,
     );
 
-    return { controller, pageService };
+    return { controller, pageService, spaceAbility };
   }
 
   it('lists children by page id when given a slug', async () => {
@@ -67,6 +68,29 @@ describe('PageController getSidebarPages', () => {
       pagination,
       PARENT_ID,
       USER_ID,
+      true,
+    );
+  });
+
+  it('asks for the authorized subtree roots for collaborators', async () => {
+    const { controller, pageService, spaceAbility } = makeController();
+    spaceAbility.createForUser.mockResolvedValue({
+      can: (action?: SpaceCaslAction) =>
+        action === SpaceCaslAction.ReadAssigned,
+      cannot: () => true,
+    });
+    const pagination = { limit: 25 };
+    await controller.getSidebarPages(
+      { spaceId: SPACE_ID } as SidebarPageDto,
+      pagination as any,
+      { id: USER_ID } as any,
+    );
+    expect(pageService.getSidebarPages).toHaveBeenCalledWith(
+      SPACE_ID,
+      pagination,
+      undefined,
+      USER_ID,
+      false,
       true,
     );
   });

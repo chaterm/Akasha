@@ -119,6 +119,16 @@
     );
 }
 
+.node[data-find-match] .text {
+    background: #ffff65;
+    color: #212529;
+    border-radius: 2px;
+}
+
+.node[data-find-match="active"] .text {
+    background: #ffc266;
+}
+
 .node[data-selected="true"] .actions {
     opacity: 1;
     pointer-events: auto;

@@ -1,7 +1,7 @@
 import { IconCheck } from "@tabler/icons-react";
 import { Group, Select, SelectProps, Text } from "@mantine/core";
 import React from "react";
-import { spaceRoleData } from "@/features/space/types/space-role-data.ts";
+import { getSpaceRoles } from "@/features/space/types/space-role-data.ts";
 import { useTranslation } from "react-i18next";
 import { IRoleData } from "@/lib/types.ts";
 
@@ -33,18 +33,20 @@ interface SpaceMemberRoleProps {
   onSelect: (value: string) => void;
   defaultRole: string;
   label?: string;
+  allowCollaborator?: boolean;
 }
 
 export function SpaceMemberRole({
   onSelect,
   defaultRole,
   label,
+  allowCollaborator = false,
 }: SpaceMemberRoleProps) {
   const { t } = useTranslation();
 
   return (
     <Select
-      data={spaceRoleData.map((role: IRoleData) => ({
+      data={getSpaceRoles(allowCollaborator).map((role: IRoleData) => ({
         label: t(role.label),
         value: role.value,
         description: t(role.description),

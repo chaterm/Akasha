@@ -13,51 +13,86 @@ import { useGetSpaceBySlugQuery } from "@/features/space/queries/space-query.ts"
 import { useCommentDeepLink } from "@/features/comment/hooks/use-comment-deep-link";
 import { useTranslation } from "react-i18next";
 import React, { useEffect } from "react";
-import { useSetAtom } from "jotai";
-import { asideStateAtom } from "@/components/layouts/global/hooks/atoms/sidebar-atom";
+import { useInitialPageAside } from "@/features/page/hooks/use-initial-page-aside";
 import { EmptyState } from "@/components/ui/empty-state.tsx";
 import { IconAlertTriangle, IconFileOff } from "@tabler/icons-react";
 import { Button, Center, Loader } from "@mantine/core";
 import { Link } from "react-router-dom";
-import { ErrorBoundary } from "react-error-boundary";
+import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
 import {
   PageEditMode,
   PageEditModeProvider,
+  usePageEditMode,
 } from "@/features/editor/page-edit-mode-context";
 import { useOpenInEditModeOnce } from "@/features/editor/use-open-in-edit-mode";
 import { recordPageVisit } from "@/features/page-visit/services/page-visit-service";
 import { queryClient } from "@/main";
 import { RECENT_PAGE_VISITS_QUERY_KEY } from "@/features/page-visit/queries/page-visit-query";
 import { useHistorySnapshot } from "@/features/page-history/hooks";
+import { reloadForUpdatedAssets } from "@/lib/preload-recovery";
 const MemoizedFullEditor = React.memo(FullEditor);
 const MemoizedPageHeader = React.memo(PageHeader);
 const MemoizedHistoryModal = React.memo(HistoryModal);
 
 export default function Page() {
-  const { t } = useTranslation();
   const { pageSlug } = useParams();
+
+  return (
+    <ErrorBoundary resetKeys={[pageSlug]} FallbackComponent={PageLoadError}>
+      <PageContent pageSlug={pageSlug} />
+    </ErrorBoundary>
+  );
+}
+
+function PageLoadError({
+  error,
+  resetErrorBoundary,
+  autoReload = false,
+}: FallbackProps & { autoReload?: boolean }) {
+  const { t } = useTranslation();
+
+  useEffect(() => {
+    if (!autoReload) return;
+    const controller = new AbortController();
+    void reloadForUpdatedAssets(error, controller.signal);
+    return () => controller.abort();
+  }, [autoReload, error]);
+
+  return (
+    <EmptyState
+      icon={IconAlertTriangle}
+      title={t("Failed to load page. An error occurred.")}
+      action={
+        <Button
+          variant="default"
+          size="sm"
+          mt="xs"
+          onClick={resetErrorBoundary}
+        >
+          {t("Try again")}
+        </Button>
+      }
+    />
+  );
+}
+
+function PageEditorBoundary({
+  children,
+  pageSlug,
+}: React.PropsWithChildren<{ pageSlug: string | undefined }>) {
+  const { pageEditMode } = usePageEditMode();
 
   return (
     <ErrorBoundary
       resetKeys={[pageSlug]}
-      fallbackRender={({ resetErrorBoundary }) => (
-        <EmptyState
-          icon={IconAlertTriangle}
-          title={t("Failed to load page. An error occurred.")}
-          action={
-            <Button
-              variant="default"
-              size="sm"
-              mt="xs"
-              onClick={resetErrorBoundary}
-            >
-              {t("Try again")}
-            </Button>
-          }
+      fallbackRender={(props) => (
+        <PageLoadError
+          {...props}
+          autoReload={pageEditMode === PageEditMode.Read}
         />
       )}
     >
-      <PageContent pageSlug={pageSlug} />
+      {children}
     </ErrorBoundary>
   );
 }
@@ -76,11 +111,7 @@ function PageContent({ pageSlug }: { pageSlug: string | undefined }) {
   const { data: space } = useGetSpaceBySlugQuery(
     embedded ? undefined : page?.space?.slug,
   );
-  const setAsideState = useSetAtom(asideStateAtom);
-
-  useEffect(() => {
-    if (!embedded) setAsideState({ tab: "", isAsideOpen: false });
-  }, [page?.id, setAsideState, embedded]);
+  useInitialPageAside(isError || page?.deletedAt ? undefined : page?.id, embedded);
 
   useCommentDeepLink(embedded ? undefined : page?.id);
 
@@ -177,19 +208,21 @@ function PageContent({ pageSlug }: { pageSlug: string | undefined }) {
           }
           onSave={saveHistorySnapshot}
         >
-          <MemoizedPageHeader readOnly={!canEdit} />
+          <PageEditorBoundary pageSlug={pageSlug}>
+            <MemoizedPageHeader readOnly={!canEdit} />
 
-          <MemoizedFullEditor
-            pageId={page.id}
-            title={page.title}
-            content={page.content}
-            slugId={page.slugId}
-            spaceSlug={page?.space?.slug}
-            editable={canEdit}
-            creator={page.creator}
-            contributors={page.contributors}
-            canComment={canComment}
-          />
+            <MemoizedFullEditor
+              pageId={page.id}
+              title={page.title}
+              content={page.content}
+              slugId={page.slugId}
+              spaceSlug={page?.space?.slug}
+              editable={canEdit}
+              creator={page.creator}
+              contributors={page.contributors}
+              canComment={canComment}
+            />
+          </PageEditorBoundary>
         </PageEditModeProvider>
         <MemoizedHistoryModal pageId={page.id} />
       </div>

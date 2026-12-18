@@ -47,7 +47,7 @@ class FakeKyselyQuery {
 }
 
 function createRepo(query: FakeKyselyQuery) {
-  return new SpaceMemberRepo(query as never, undefined, undefined, undefined);
+  return new SpaceMemberRepo(query as never, undefined, undefined);
 }
 
 describe('SpaceMemberRepo.findUserSpaceRolesForSpaces', () => {

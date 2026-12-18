@@ -1,8 +1,9 @@
-import { useAtom } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Text } from "@mantine/core";
+import { Text, useMantineTheme } from "@mantine/core";
+import { useMediaQuery } from "@mantine/hooks";
 import {
   fetchAllAncestorChildren,
   useGetRootSidebarPagesQuery,
@@ -24,7 +25,16 @@ import { treeModel } from "@/features/page/tree/model/tree-model";
 import { getPageBreadcrumbs } from "@/features/page/services/page-service.ts";
 import { IPage } from "@/features/page/types/page.types.ts";
 import { extractPageSlugId } from "@/lib";
-import { DocTree } from "./doc-tree";
+import { DocTree, type DocTreeApi } from "./doc-tree";
+import type { TreeNode } from "../model/tree-model.types";
+import {
+  sidebarFindHighlightAtom,
+  sidebarFindSourceAtom,
+} from "../atoms/sidebar-find-atoms";
+import {
+  desktopSidebarAtom,
+  mobileSidebarAtom,
+} from "@/components/layouts/global/hooks/atoms/sidebar-atom";
 import { SpaceTreeRow } from "./space-tree-row";
 
 interface SpaceTreeProps {
@@ -34,7 +44,15 @@ interface SpaceTreeProps {
 
 export default function SpaceTree({ spaceId, readOnly }: SpaceTreeProps) {
   const { t } = useTranslation();
-  const { pageSlug } = useParams();
+  const { pageSlug, spaceSlug } = useParams();
+  const { breakpoints } = useMantineTheme();
+  const isDesktop = useMediaQuery(`(min-width: ${breakpoints.sm})`);
+  const desktopOpened = useAtomValue(desktopSidebarAtom);
+  const mobileOpened = useAtomValue(mobileSidebarAtom);
+  const sidebarOpened = isDesktop ? desktopOpened : mobileOpened;
+  const treeRef = useRef<DocTreeApi>(null);
+  const setFindSource = useSetAtom(sidebarFindSourceAtom);
+  const findHighlight = useAtomValue(sidebarFindHighlightAtom);
   const [data, setData] = useAtom(treeDataAtom);
   const { handleMove } = useTreeMutation(spaceId);
   const {
@@ -171,19 +189,47 @@ export default function SpaceTree({ spaceId, readOnly }: SpaceTreeProps) {
     [data, spaceId],
   );
 
+  const getDragLabel = useCallback(
+    (n: SpaceTreeNode) => n.name || t("untitled"),
+    [t],
+  );
+
+  const publishFindSource = useCallback(
+    (rows: readonly { node: TreeNode<SpaceTreeNode> }[]) => {
+      if (!spaceSlug || rows.length === 0) {
+        setFindSource(null);
+        return;
+      }
+      setFindSource({
+        spaceSlug,
+        pages: rows.map(({ node }) => ({
+          id: node.id,
+          label: getDragLabel(node),
+        })),
+        scrollTo: (id) => treeRef.current?.scrollTo(id),
+      });
+    },
+    [spaceSlug, getDragLabel, setFindSource],
+  );
+
   const renderRow = useCallback(
-    (rowProps: Parameters<typeof SpaceTreeRow>[0]) => (
-      <SpaceTreeRow {...rowProps} readOnly={readOnly} />
-    ),
-    [readOnly],
+    (rowProps: Parameters<typeof SpaceTreeRow>[0]) => {
+      const { id } = rowProps.node;
+      const findMatch =
+        sidebarOpened && findHighlight?.matchIds.has(id)
+          ? findHighlight.activeId === id
+            ? "active"
+            : "match"
+          : undefined;
+      return (
+        <SpaceTreeRow {...rowProps} readOnly={readOnly} findMatch={findMatch} />
+      );
+    },
+    [readOnly, sidebarOpened, findHighlight],
   );
   const disableDragDrop = useCallback(
     (n: SpaceTreeNode) => n.canEdit === false,
     [],
-  );
-  const getDragLabel = useCallback(
-    (n: SpaceTreeNode) => n.name || t("untitled"),
-    [t],
   );
 
   return (
@@ -195,12 +241,14 @@ export default function SpaceTree({ spaceId, readOnly }: SpaceTreeProps) {
       )}
       {isDataLoaded && filteredData.length > 0 && (
         <DocTree<SpaceTreeNode>
+          ref={treeRef}
           data={filteredData}
           openIds={openIds}
           selectedId={currentPage?.id}
           renderRow={renderRow}
           onMove={handleMove}
           onToggle={handleToggle}
+          onExpandedRowsChange={sidebarOpened ? publishFindSource : undefined}
           readOnly={readOnly}
           disableDrag={disableDragDrop}
           disableDrop={disableDragDrop}

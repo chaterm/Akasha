@@ -4,6 +4,9 @@
   overflow-x: auto;
   & table {
     overflow-x: hidden;
+  }
+
+  & table:not([data-content-fit-columns]) {
     min-width: 700px !important;
   }
 }
@@ -25,6 +28,10 @@
     margin: 0;
     table-layout: fixed;
     width: 100%;
+
+    &[data-content-fit-columns] {
+      overflow-wrap: anywhere;
+    }
 
     td,
     th {

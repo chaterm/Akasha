@@ -1,27 +1,33 @@
-import { Inject, Injectable } from '@nestjs/common';
-import { CACHE_MANAGER } from '@nestjs/cache-manager';
-import { Cache } from 'cache-manager';
+import { Injectable } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
+import {
+  SPACE_ACCESS_CHANGED,
+  SpaceAccessChange,
+} from '../common/events/space-access-events';
 import { Server, Socket } from 'socket.io';
 import { PagePermissionRepo } from '@akasha/db/repos/page/page-permission.repo';
-import {
-  TREE_EVENTS,
-  WS_SPACE_RESTRICTION_CACHE_PREFIX,
-  WS_CACHE_TTL_MS,
-  getSpaceRoomName,
-  getUserRoomName,
-} from './ws.utils';
+import { TREE_EVENTS, getSpaceRoomName, getUserRoomName } from './ws.utils';
 
 @Injectable()
 export class WsService {
   private server: Server;
 
-  constructor(
-    private readonly pagePermissionRepo: PagePermissionRepo,
-    @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
-  ) {}
+  constructor(private readonly pagePermissionRepo: PagePermissionRepo) {}
 
   setServer(server: Server): void {
     this.server = server;
+  }
+
+  @OnEvent(SPACE_ACCESS_CHANGED)
+  refreshSpaceTree(change: SpaceAccessChange) {
+    if (!this.server || !change.spaceId) return;
+    const recipients =
+      change.userIds?.map(getUserRoomName) ?? getSpaceRoomName(change.spaceId);
+    if (recipients.length === 0) return;
+    this.server.to(recipients).emit('message', {
+      operation: 'refetchRootTreeNodeEvent',
+      spaceId: change.spaceId,
+    });
   }
 
   async handleTreeEvent(client: Socket, data: any): Promise<void> {
@@ -31,35 +37,29 @@ export class WsService {
       return;
     }
 
-    if (data.operation === 'refetchRootTreeNodeEvent') {
-      client.broadcast.to(room).emit('message', data);
-      return;
-    }
+    const [sender] = await this.pagePermissionRepo.getSpaceSocketAccess(
+      data.spaceId,
+      [client.data.userId],
+    );
+    if (!sender || sender.assignedOnly) return;
 
-    const hasRestrictions = await this.spaceHasRestrictions(data.spaceId);
-    if (!hasRestrictions) {
-      client.broadcast.to(room).emit('message', data);
+    if (data.operation === 'refetchRootTreeNodeEvent') {
+      await this.emitToSpaceExceptUsers(data.spaceId, [client.data.userId], {
+        operation: 'refetchRootTreeNodeEvent',
+        spaceId: data.spaceId,
+      });
       return;
     }
 
     const pageId = this.extractPageId(data);
-    if (!pageId) {
-      return;
-    }
+    if (!pageId) return;
 
-    const isRestricted =
-      await this.pagePermissionRepo.hasRestrictedAncestor(pageId);
-    if (!isRestricted) {
-      client.broadcast.to(room).emit('message', data);
-      return;
-    }
-
-    await this.broadcastToAuthorizedUsers(room, client.id, pageId, data);
-  }
-
-  async invalidateSpaceRestrictionCache(spaceId: string): Promise<void> {
-    await this.cacheManager.del(
-      `${WS_SPACE_RESTRICTION_CACHE_PREFIX}${spaceId}`,
+    await this.broadcastToAuthorizedUsers(
+      data.spaceId,
+      client.id,
+      pageId,
+      data,
+      true,
     );
   }
 
@@ -68,22 +68,7 @@ export class WsService {
     pageId: string,
     data: any,
   ): Promise<void> {
-    const room = getSpaceRoomName(spaceId);
-
-    const hasRestrictions = await this.spaceHasRestrictions(spaceId);
-    if (!hasRestrictions) {
-      this.server.to(room).emit('message', data);
-      return;
-    }
-
-    const isRestricted =
-      await this.pagePermissionRepo.hasRestrictedAncestor(pageId);
-    if (!isRestricted) {
-      this.server.to(room).emit('message', data);
-      return;
-    }
-
-    await this.broadcastToAuthorizedUsers(room, null, pageId, data);
+    await this.broadcastToAuthorizedUsers(spaceId, null, pageId, data);
   }
 
   async emitToUsers(userIds: string[], data: any): Promise<void> {
@@ -101,10 +86,25 @@ export class WsService {
     const sockets = await this.server.in(room).fetchSockets();
     const excludeSet = new Set(excludeUserIds);
 
+    const access = await this.pagePermissionRepo.getSpaceSocketAccess(spaceId, [
+      ...new Set(
+        sockets.map((socket) => socket.data.userId as string).filter(Boolean),
+      ),
+    ]);
+    const byUserId = new Map(access.map((row) => [row.userId, row]));
     for (const socket of sockets) {
       const userId = socket.data.userId as string;
-      if (userId && !excludeSet.has(userId)) {
-        socket.emit('message', data);
+      const member = byUserId.get(userId);
+      if (member && !excludeSet.has(userId)) {
+        socket.emit(
+          'message',
+          member.assignedOnly
+            ? {
+                operation: 'refetchRootTreeNodeEvent',
+                spaceId,
+              }
+            : data,
+        );
       }
     }
   }
@@ -114,12 +114,15 @@ export class WsService {
   }
 
   private async broadcastToAuthorizedUsers(
-    room: string,
+    spaceId: string,
     excludeSocketId: string | null,
     pageId: string,
     data: any,
+    isTreeEvent = false,
   ): Promise<void> {
-    const sockets = await this.server.in(room).fetchSockets();
+    const sockets = await this.server
+      .in(getSpaceRoomName(spaceId))
+      .fetchSockets();
 
     const otherSockets = excludeSocketId
       ? sockets.filter((s) => s.id !== excludeSocketId)
@@ -141,36 +144,32 @@ export class WsService {
     const candidateUserIds = Array.from(userSocketMap.keys());
     if (candidateUserIds.length === 0) return;
 
+    const access = await this.pagePermissionRepo.getSpaceSocketAccess(
+      spaceId,
+      candidateUserIds,
+    );
     const authorizedUserIds =
       await this.pagePermissionRepo.getUserIdsWithPageAccess(
         pageId,
-        candidateUserIds,
+        access.map((member) => member.userId),
+        spaceId,
       );
-
     const authorizedSet = new Set(authorizedUserIds);
-    for (const [userId, userSockets] of userSocketMap) {
-      if (authorizedSet.has(userId)) {
-        for (const socket of userSockets) {
-          socket.emit('message', data);
-        }
+    for (const { userId, assignedOnly } of access) {
+      if (!authorizedSet.has(userId)) continue;
+      for (const socket of userSocketMap.get(userId) ?? []) {
+        // Tree payloads contain the actual parent id. Scoped users only need a refetch.
+        socket.emit(
+          'message',
+          assignedOnly && isTreeEvent
+            ? {
+                operation: 'refetchRootTreeNodeEvent',
+                spaceId,
+              }
+            : data,
+        );
       }
     }
-  }
-
-  private async spaceHasRestrictions(spaceId: string): Promise<boolean> {
-    const cacheKey = `${WS_SPACE_RESTRICTION_CACHE_PREFIX}${spaceId}`;
-
-    const cached = await this.cacheManager.get<boolean>(cacheKey);
-    if (cached !== undefined && cached !== null) {
-      return cached;
-    }
-
-    const hasRestrictions =
-      await this.pagePermissionRepo.hasRestrictedPagesInSpace(spaceId);
-
-    await this.cacheManager.set(cacheKey, hasRestrictions, WS_CACHE_TTL_MS);
-
-    return hasRestrictions;
   }
 
   private extractPageId(data: any): string | null {

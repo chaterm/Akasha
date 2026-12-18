@@ -32,6 +32,7 @@ export class AttachmentRepo {
     'aiChatId',
     'workspaceId',
     'createdAt',
+    'confluenceVersion',
     'updatedAt',
     'deletedAt',
   ];
@@ -94,14 +95,19 @@ export class AttachmentRepo {
       .execute();
   }
 
-  async findPageAttachments(pageId: string, pagination: PaginationOptions) {
+  async findPageAttachments(
+    pageId: string,
+    pagination: PaginationOptions,
+    archived = false,
+  ) {
     let query = this.db
       .selectFrom('attachments')
       .select(this.baseFields)
       .select((eb) => this.withCreator(eb))
       .where('pageId', '=', pageId)
       .where('type', '=', AttachmentType.File)
-      .where('deletedAt', 'is', null);
+      .where('deletedAt', 'is', null)
+      .where('confluenceVersion', archived ? 'is not' : 'is', null);
 
     if (pagination.query) {
       query = query.where(
@@ -111,6 +117,22 @@ export class AttachmentRepo {
       );
     }
 
+    if (archived)
+      return executeWithCursorPagination(query, {
+        perPage: pagination.limit,
+        cursor: pagination.cursor,
+        beforeCursor: pagination.beforeCursor,
+        fields: [
+          { expression: 'fileName', direction: 'asc' },
+          { expression: 'confluenceVersion', direction: 'desc' },
+          { expression: 'id', direction: 'desc' },
+        ],
+        parseCursor: (cursor) => ({
+          fileName: cursor.fileName,
+          confluenceVersion: Number(cursor.confluenceVersion),
+          id: cursor.id,
+        }),
+      });
     return executeWithCursorPagination(query, {
       perPage: pagination.limit,
       cursor: pagination.cursor,
@@ -161,6 +183,7 @@ export class AttachmentRepo {
       .where('pageId', 'in', pageIds)
       .where('workspaceId', '=', workspaceId)
       .where('deletedAt', 'is', null)
+      .where('confluenceVersion', 'is', null)
       .execute();
   }
 

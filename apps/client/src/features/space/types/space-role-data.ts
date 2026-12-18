@@ -12,6 +12,11 @@ export const spaceRoleData: IRoleData[] = [
     description: "Can create and edit pages in space.",
   },
   {
+    label: "Collaborative access",
+    value: SpaceRole.COLLABORATOR,
+    description: "Can access shared pages and their permitted subpages",
+  },
+  {
     label: "Can view",
     value: SpaceRole.READER,
     description: "Can view pages in space but not edit.",
@@ -21,4 +26,10 @@ export const spaceRoleData: IRoleData[] = [
 export function getSpaceRoleLabel(value: string) {
   const role = spaceRoleData.find((item) => item.value === value);
   return role ? role.label : undefined;
+}
+
+export function getSpaceRoles(allowCollaborator: boolean) {
+  return allowCollaborator
+    ? spaceRoleData
+    : spaceRoleData.filter((role) => role.value !== SpaceRole.COLLABORATOR);
 }

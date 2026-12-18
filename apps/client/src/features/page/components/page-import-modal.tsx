@@ -8,6 +8,7 @@ import {
   Tooltip,
 } from "@mantine/core";
 import {
+  IconArchive,
   IconBrandNotion,
   IconCheck,
   IconFileCode,
@@ -39,6 +40,13 @@ import { queryClient } from "@/main.tsx";
 import { useQueryEmit } from "@/features/websocket/use-query-emit.ts";
 import bytes from "bytes";
 import { getErrorMessage } from "@/lib/errors";
+import { ConfluenceXmlImport } from "./confluence-xml-import";
+import { useSpaceQuery } from "@/features/space/queries/space-query";
+import { useSpaceAbility } from "@/features/space/permissions/use-space-ability";
+import {
+  SpaceCaslAction,
+  SpaceCaslSubject,
+} from "@/features/space/permissions/permissions.type";
 
 interface PageImportModalProps {
   spaceId: string;
@@ -52,6 +60,7 @@ export default function PageImportModal({
   onClose,
 }: PageImportModalProps) {
   const { t } = useTranslation();
+  const [xmlSpaceId, setXmlSpaceId] = useState<string | null>(null);
   return (
     <>
       <Modal.Root
@@ -71,7 +80,19 @@ export default function PageImportModal({
             <Modal.CloseButton aria-label={t("Close")} />
           </Modal.Header>
           <Modal.Body>
-            <ImportFormatSelection spaceId={spaceId} onClose={onClose} />
+            {xmlSpaceId === spaceId ? (
+              <ConfluenceXmlImport
+                key={spaceId}
+                spaceId={spaceId}
+                onBack={() => setXmlSpaceId(null)}
+              />
+            ) : (
+              <ImportFormatSelection
+                spaceId={spaceId}
+                onClose={onClose}
+                onXml={() => setXmlSpaceId(spaceId)}
+              />
+            )}
           </Modal.Body>
         </Modal.Content>
       </Modal.Root>
@@ -82,8 +103,13 @@ export default function PageImportModal({
 interface ImportFormatSelection {
   spaceId: string;
   onClose: () => void;
+  onXml: () => void;
 }
-function ImportFormatSelection({ spaceId, onClose }: ImportFormatSelection) {
+function ImportFormatSelection({
+  spaceId,
+  onClose,
+  onXml,
+}: ImportFormatSelection) {
   const { t } = useTranslation();
   const [treeData, setTreeData] = useAtom(treeDataAtom);
   const [fileTaskId, setFileTaskId] = useState<string | null>(null);
@@ -98,6 +124,11 @@ function ImportFormatSelection({ spaceId, onClose }: ImportFormatSelection) {
   const zipFileRef = useRef<() => void>(null);
 
   const canUseConfluence = useHasFeature(Feature.CONFLUENCE_IMPORT);
+  const { data: space } = useSpaceQuery(spaceId);
+  const ability = useSpaceAbility(space?.membership?.permissions);
+  const canImportHistory =
+    canUseConfluence &&
+    ability.can(SpaceCaslAction.Manage, SpaceCaslSubject.Settings);
   const canUseDocx = useHasFeature(Feature.DOCX_IMPORT);
   const canUsePdf = useHasFeature(Feature.PDF_IMPORT);
   const upgradeLabel = useUpgradeLabel();
@@ -454,6 +485,16 @@ function ImportFormatSelection({ spaceId, onClose }: ImportFormatSelection) {
             </Tooltip>
           )}
         </FileButton>
+        {canImportHistory && (
+          <Button
+            onClick={onXml}
+            justify="start"
+            variant="default"
+            leftSection={<IconArchive size={18} />}
+          >
+            {t("Confluence XML history import")}
+          </Button>
+        )}
       </SimpleGrid>
 
       <Group justify="center" gap="xl" mih={150}>

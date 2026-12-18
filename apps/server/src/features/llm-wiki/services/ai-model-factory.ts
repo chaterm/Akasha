@@ -5,7 +5,7 @@ import { ResolvedAiModelConfig } from './ai-model-config.service';
 export function createLanguageModelFromConfig(
   config: ResolvedAiModelConfig,
   name: string,
-  _options?: { think?: boolean },
+  options?: { think?: boolean; fetch?: typeof fetch },
 ): LanguageModel | undefined {
   const driver = config.driver?.trim().toLowerCase();
   const model = config.model?.trim();
@@ -16,12 +16,14 @@ export function createLanguageModelFromConfig(
     name,
     apiKey: config.apiKey,
     baseURL: config.baseUrl,
+    ...(options?.fetch ? { fetch: options.fetch } : {}),
   })(model);
 }
 
 export function createEmbeddingModelFromConfig(
   config: ResolvedAiModelConfig,
   name: string,
+  options?: { fetch?: typeof fetch },
 ): EmbeddingModel | undefined {
   const driver = config.driver?.trim().toLowerCase();
   const model = config.model?.trim();
@@ -32,5 +34,6 @@ export function createEmbeddingModelFromConfig(
     name,
     apiKey: config.apiKey,
     baseURL: config.baseUrl,
+    ...(options?.fetch ? { fetch: options.fetch } : {}),
   }).embeddingModel(model);
 }

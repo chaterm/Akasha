@@ -13,16 +13,19 @@ import { UserRepo } from '@akasha/db/repos/user/user.repo';
 import { WorkspaceRepo } from '@akasha/db/repos/workspace/workspace.repo';
 import { SpaceRepo } from '@akasha/db/repos/space/space.repo';
 import { SpaceMemberRepo } from '@akasha/db/repos/space/space-member.repo';
-import type { User, Workspace } from '@akasha/db/types/entity.types';
-import { TokenService } from '../../core/auth/services/token.service';
-import { JwtApiKeyPayload, JwtType } from '../../core/auth/dto/jwt-payload';
+import type { ApiKey, User, Workspace } from '@akasha/db/types/entity.types';
 import { UserRole } from '../../common/helpers/types/permission';
 import { PaginationOptions } from '@akasha/db/pagination/pagination-options';
 import { withApiKeyAccess } from '../../common/auth/api-key-access';
 import { ApiKeyType } from '../../common/auth/api-key-type';
+import {
+  generateApiKeyCredential,
+  hashApiKeyCredential,
+  isApiKeyCredential,
+} from '../../common/auth/api-key-credential';
 import { UserType } from '../../common/auth/user-type';
 import { isUserDisabled } from '../../common/helpers';
-import { AgentUserService } from './agent-user.service';
+import { agentUserEmail, AgentUserService } from './agent-user.service';
 import { AuditEvent, AuditResource } from '../../common/events/audit-events';
 import {
   AUDIT_SERVICE,
@@ -36,7 +39,6 @@ export class ApiKeyService {
 
   constructor(
     private readonly apiKeyRepo: ApiKeyRepo,
-    private readonly tokenService: TokenService,
     private readonly userRepo: UserRepo,
     private readonly workspaceRepo: WorkspaceRepo,
     private readonly spaceRepo: SpaceRepo,
@@ -57,7 +59,7 @@ export class ApiKeyService {
     if (!workspace) throw new NotFoundException('Workspace not found');
 
     const user = await this.userRepo.findById(creatorId, workspaceId);
-    if (!user || user.userType === UserType.AGENT) {
+    if (!user || user.userType === UserType.AGENT || isUserDisabled(user)) {
       throw new ForbiddenException();
     }
 
@@ -86,6 +88,7 @@ export class ApiKeyService {
       );
     }
 
+    const token = generateApiKeyCredential();
     const apiKey = await this.apiKeyRepo.create({
       name,
       creatorId,
@@ -94,16 +97,7 @@ export class ApiKeyService {
       expiresAt: expiresDate,
       agentUserId: null,
       credentialVersion: null,
-    });
-
-    const expiresIn = expiresDate
-      ? Math.floor((expiresDate.getTime() - Date.now()) / 1000)
-      : undefined;
-    const token = await this.tokenService.generateApiToken({
-      apiKeyId: apiKey.id,
-      user,
-      workspaceId,
-      expiresIn,
+      credentialHash: hashApiKeyCredential(token),
     });
 
     return {
@@ -199,6 +193,7 @@ export class ApiKeyService {
           agentId,
         );
         const credentialVersion = Date.now();
+        const token = generateApiKeyCredential();
         const apiKey = await this.apiKeyRepo.create(
           {
             name,
@@ -208,16 +203,10 @@ export class ApiKeyService {
             expiresAt: null,
             agentUserId: agentUser.id,
             credentialVersion,
+            credentialHash: hashApiKeyCredential(token),
           },
           trx,
         );
-        const token = await this.tokenService.generateApiToken({
-          apiKeyId: apiKey.id,
-          user: agentUser,
-          workspaceId,
-          credentialVersion,
-        });
-
         return {
           ...apiKey,
           token,
@@ -348,32 +337,48 @@ export class ApiKeyService {
     workspaceId: string;
   }) {
     await this.requireWorkspaceOwner(opts.userId, opts.workspaceId);
+    return this.rotateAgentKey(opts.workspaceId, { apiKeyId: opts.apiKeyId });
+  }
 
+  async rotateAgentApiKeyForPlatform(opts: {
+    agentId: string;
+    workspaceId: string;
+  }) {
+    return this.rotateAgentKey(opts.workspaceId, {
+      email: agentUserEmail(opts.agentId),
+    });
+  }
+
+  private async rotateAgentKey(
+    workspaceId: string,
+    target: { apiKeyId: string } | { email: string },
+  ) {
     const result = await this.apiKeyRepo.transaction(async (trx) => {
-      const key = await this.requireAgentKeyForUpdate(
-        opts.apiKeyId,
-        opts.workspaceId,
-        trx,
-      );
-      const agentUser = await this.agentUserService.requireActive(
+      const key =
+        'apiKeyId' in target
+          ? await this.requireAgentKeyForUpdate(target.apiKeyId, workspaceId, trx)
+          : await this.apiKeyRepo.findActiveAgentByEmailForUpdate(
+              target.email,
+              workspaceId,
+              trx,
+            );
+      if (!key) {
+        throw new NotFoundException('Agent API key not found');
+      }
+      await this.agentUserService.requireActive(
         key.agentUserId!,
-        opts.workspaceId,
+        workspaceId,
         trx,
       );
       const credentialVersion = Math.max(
         Date.now(),
         Number(key.credentialVersion ?? 0) + 1,
       );
-      const token = await this.tokenService.generateApiToken({
-        apiKeyId: key.id,
-        user: agentUser,
-        workspaceId: opts.workspaceId,
-        credentialVersion,
-      });
-      const updated = await this.apiKeyRepo.updateCredentialVersion(
+      const token = generateApiKeyCredential();
+      const updated = await this.apiKeyRepo.rotateAgentCredential(
         key.id,
-        opts.workspaceId,
-        credentialVersion,
+        workspaceId,
+        { credentialHash: hashApiKeyCredential(token), credentialVersion },
         trx,
       );
 
@@ -458,58 +463,50 @@ export class ApiKeyService {
     await this.apiKeyRepo.softDelete(apiKeyId, workspaceId);
   }
 
-  async validateApiKey(
-    payload: JwtApiKeyPayload,
+  async validatePersonalApiKey(
+    token: string,
+    workspaceId?: string,
   ): Promise<{ user: User; workspace: Workspace }> {
-    const key = await this.apiKeyRepo.findById(
-      payload.apiKeyId,
-      payload.workspaceId,
-    );
-    if (!key) throw new UnauthorizedException('API key not found or deleted');
-
-    const workspace = await this.workspaceRepo.findById(payload.workspaceId);
-    if (!workspace) throw new UnauthorizedException();
-
-    if (key.keyType === ApiKeyType.PERSONAL) {
-      return this.validatePersonalApiKey(
-        payload,
-        key.id,
-        key.expiresAt,
-        workspace,
-      );
-    }
+    const key = await this.findByCredential(token, workspaceId);
     if (key.keyType === ApiKeyType.AGENT) {
       throw new UnauthorizedException(
         'Agent API keys cannot authenticate a request; send one in the x-akasha-public-key header alongside a user credential',
       );
     }
-    throw new UnauthorizedException('Unsupported API key type');
+    if (key.keyType !== ApiKeyType.PERSONAL) {
+      throw new UnauthorizedException('Unsupported API key type');
+    }
+    if (key.expiresAt && key.expiresAt <= new Date()) {
+      throw new UnauthorizedException('API key has expired');
+    }
+    const workspace = await this.workspaceRepo.findById(key.workspaceId);
+    if (!workspace) throw new UnauthorizedException();
+    const user = await this.userRepo.findById(key.creatorId, workspace.id);
+    if (!user || user.userType === UserType.AGENT || isUserDisabled(user)) {
+      throw new UnauthorizedException();
+    }
+
+    const personalSpaces = await this.spaceRepo.findPersonalSpacesForUser({
+      userId: user.id,
+      workspaceId: workspace.id,
+    });
+    const authenticatedUser = withApiKeyAccess(user, {
+      apiKeyId: key.id,
+      personalSpaceId:
+        personalSpaces.find((space) => space.isDefaultPersonal)?.id ?? null,
+      personalSpaceIds: personalSpaces.filter(Boolean).map((space) => space.id),
+      keyType: ApiKeyType.PERSONAL,
+    });
+    this.trackLastUsed(key.id);
+    return { user: authenticatedUser, workspace };
   }
 
   async validateAgentApiKeyScope(token: string, workspaceId: string) {
-    let payload: JwtApiKeyPayload;
-    try {
-      payload = await this.tokenService.verifyJwt(token, JwtType.API_KEY);
-    } catch {
-      throw new UnauthorizedException('Invalid Agent API key');
-    }
-    if (payload.workspaceId !== workspaceId) {
-      throw new UnauthorizedException('API key workspace does not match');
-    }
-
-    const key = await this.apiKeyRepo.findById(payload.apiKeyId, workspaceId);
-    if (!key) {
-      throw new UnauthorizedException('API key not found or deleted');
-    }
+    const key = await this.findByCredential(token, workspaceId);
     if (key.keyType !== ApiKeyType.AGENT) {
       throw new UnauthorizedException('An Agent API key is required');
     }
-    if (
-      !key.agentUserId ||
-      payload.sub !== key.agentUserId ||
-      payload.credentialVersion === undefined ||
-      Number(key.credentialVersion) !== payload.credentialVersion
-    ) {
+    if (!key.agentUserId || key.credentialVersion === null) {
       throw new UnauthorizedException('Agent API key is no longer valid');
     }
 
@@ -533,41 +530,28 @@ export class ApiKeyService {
     this.trackLastUsed(key.id);
     return {
       apiKeyId: key.id,
-      credentialVersion: payload.credentialVersion,
+      credentialVersion: Number(key.credentialVersion),
       agentUser,
       workspace,
       spaceIds,
     };
   }
 
-  private async validatePersonalApiKey(
-    payload: JwtApiKeyPayload,
-    apiKeyId: string,
-    expiresAt: Date | null,
-    workspace: Workspace,
-  ): Promise<{ user: User; workspace: Workspace }> {
-    if (expiresAt && expiresAt <= new Date()) {
-      throw new UnauthorizedException('API key has expired');
+  private async findByCredential(
+    token: string,
+    workspaceId?: string,
+  ): Promise<ApiKey> {
+    if (!isApiKeyCredential(token)) {
+      throw new UnauthorizedException('Invalid API key');
     }
-    const user = await this.userRepo.findById(payload.sub, workspace.id);
-    if (!user || user.userType === UserType.AGENT || isUserDisabled(user)) {
-      throw new UnauthorizedException();
+    const key = await this.apiKeyRepo.findByCredentialHash(
+      hashApiKeyCredential(token),
+      workspaceId,
+    );
+    if (!key) {
+      throw new UnauthorizedException('API key not found or revoked');
     }
-    const personalSpaceOptions = {
-      userId: user.id,
-      workspaceId: workspace.id,
-    };
-    const personalSpaces =
-      await this.spaceRepo.findPersonalSpacesForUser(personalSpaceOptions);
-    const authenticatedUser = withApiKeyAccess(user, {
-      apiKeyId,
-      personalSpaceId:
-        personalSpaces.find((space) => space.isDefaultPersonal)?.id ?? null,
-      personalSpaceIds: personalSpaces.filter(Boolean).map((space) => space.id),
-      keyType: ApiKeyType.PERSONAL,
-    });
-    this.trackLastUsed(apiKeyId);
-    return { user: authenticatedUser, workspace };
+    return key;
   }
 
   private async requireWorkspaceOwner(userId: string, workspaceId: string) {

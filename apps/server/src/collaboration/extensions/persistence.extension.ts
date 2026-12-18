@@ -1,4 +1,5 @@
 import {
+  afterLoadDocumentPayload,
   afterUnloadDocumentPayload,
   Extension,
   onChangePayload,
@@ -32,6 +33,7 @@ import {
   IPageMentionNotificationJob,
 } from '../../integrations/queue/constants/queue.interface';
 import { Page } from '@akasha/db/types/entity.types';
+import { PageMentionAttribution } from '../page-mention-attribution';
 import { CollabHistoryService } from '../services/collab-history.service';
 import {
   HISTORY_FAST_INTERVAL,
@@ -47,6 +49,7 @@ import {
 @Injectable()
 export class PersistenceExtension implements Extension {
   private readonly logger = new Logger(PersistenceExtension.name);
+  private readonly mentionAttribution = new PageMentionAttribution();
   private contributors: Map<string, Set<string>> = new Map();
 
   constructor(
@@ -101,12 +104,17 @@ export class PersistenceExtension implements Extension {
     return new Y.Doc();
   }
 
+  async afterLoadDocument({ document }: afterLoadDocumentPayload) {
+    this.mentionAttribution.observe(document);
+  }
+
   async onStoreDocument(data: onStoreDocumentPayload) {
     const { documentName, document, context } = data;
 
     const pageId = getPageId(documentName);
 
     let tiptapJson = TiptapTransformer.fromYdoc(document, 'default');
+    let userMentions = this.mentionAttribution.snapshot(document);
     if (
       await this.rehomeForeignAttachments(
         pageId,
@@ -116,6 +124,7 @@ export class PersistenceExtension implements Extension {
       )
     ) {
       tiptapJson = TiptapTransformer.fromYdoc(document, 'default');
+      userMentions = this.mentionAttribution.snapshot(document);
     }
     const ydocState = Buffer.from(Y.encodeStateAsUpdate(document));
 
@@ -222,26 +231,31 @@ export class PersistenceExtension implements Extension {
     if (page) {
       await this.collabHistory.addContributors(pageId, editingUserIds);
 
-      const mentions = extractMentions(tiptapJson);
-
-      const userMentions = extractUserMentions(mentions);
-      const oldMentions = page.content ? extractMentions(page.content) : [];
-      const oldMentionedUserIds = extractUserMentions(oldMentions).map(
-        (m) => m.entityId,
-      );
-
       if (userMentions.length > 0) {
+        // Only notify for attributed mentions that also exist in the saved
+        // ProseMirror document, not for unrelated raw Yjs structures.
+        const persistedMentions = new Map(
+          extractUserMentions(extractMentions(tiptapJson)).map((mention) => [
+            mention.id,
+            mention.entityId,
+          ]),
+        );
+        userMentions = userMentions.filter(
+          ({ mentionId, userId }) => persistedMentions.get(mentionId) === userId,
+        );
+      }
+      if (userMentions.length > 0) {
+        const oldMentions = page.content ? extractMentions(page.content) : [];
+        const oldMentionedUserIds = extractUserMentions(oldMentions).map(
+          (m) => m.entityId,
+        );
         await this.notificationQueue.add(QueueJob.PAGE_MENTION_NOTIFICATION, {
-          userMentions: userMentions.map((m) => ({
-            userId: m.entityId,
-            mentionId: m.id,
-            creatorId: m.creatorId,
-          })),
+          userMentions,
           oldMentionedUserIds,
           pageId,
           spaceId: page.spaceId,
           workspaceId: page.workspaceId,
-        } as IPageMentionNotificationJob);
+        } satisfies IPageMentionNotificationJob);
       }
 
       await this.enqueuePageHistory(page);

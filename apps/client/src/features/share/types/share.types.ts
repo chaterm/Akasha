@@ -12,6 +12,7 @@ export interface IShare {
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
+  expiresAt: string | null;
   sharedPage?: ISharePage;
 }
 
@@ -60,12 +61,16 @@ export interface ICreateShare {
   pageId?: string;
   includeSubPages?: boolean;
   searchIndexing?: boolean;
+  expiresInDays?: 1 | 7 | 15 | 30;
 }
 
-export type IUpdateShare = ICreateShare & { shareId: string; pageId?: string };
+export type IUpdateShare = Omit<ICreateShare, "expiresInDays"> & {
+  shareId: string;
+};
 
 export interface IShareInfoInput {
   pageId: string;
+  shareId?: string;
 }
 
 export interface ISharedPageTree {

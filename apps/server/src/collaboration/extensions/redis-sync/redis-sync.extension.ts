@@ -12,6 +12,7 @@ import { CollabProxySocket } from './collab-proxy-socket';
 import {
   BaseWebSocket,
   Configuration,
+  CollabAccessChange,
   CustomEvents,
   Pack,
   RSAMessage,
@@ -49,6 +50,7 @@ export class RedisSyncExtension<TCE extends CustomEvents> implements Extension {
   private readonly lockTTL: number;
   private instance!: Hocuspocus;
   private readonly customEvents: TCE;
+  private readonly onAccessChange?: (change: CollabAccessChange) => void;
   private replyIdCounter: number = 0;
   // @ts-ignore
   private pendingReplies: Record<number, PromiseWithResolvers<any>['resolve']> =
@@ -65,6 +67,7 @@ export class RedisSyncExtension<TCE extends CustomEvents> implements Extension {
       customEvents,
       customEventTTL,
     } = configuration;
+    this.onAccessChange = configuration.onAccessChange;
     this.pub = redis.duplicate();
     this.sub = redis.duplicate();
     this.pack = pack;
@@ -154,6 +157,10 @@ export class RedisSyncExtension<TCE extends CustomEvents> implements Extension {
   ) => {
     const msg = this.unpack(packedMessage) as RSAMessage;
     const { type } = msg;
+    if (type === 'accessChange') {
+      if (msg.sender !== this.serverId) this.onAccessChange?.(msg.change);
+      return;
+    }
     if (type === 'proxy') {
       this.handleProxyMessage(msg);
       return;
@@ -352,6 +359,13 @@ export class RedisSyncExtension<TCE extends CustomEvents> implements Extension {
     this.releaseLock(documentName);
     const msg: RSAMessageUnload = { type: 'unload', documentName };
     this.pub.publish(this.msgChannel, this.pack(msg));
+  }
+
+  publishAccessChange(change: CollabAccessChange) {
+    return this.pub.publish(
+      this.msgChannel,
+      this.pack({ type: 'accessChange', change, sender: this.serverId }),
+    );
   }
 
   async onDestroy() {

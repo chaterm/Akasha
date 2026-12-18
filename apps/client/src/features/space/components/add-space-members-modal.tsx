@@ -9,9 +9,11 @@ import { useTranslation } from "react-i18next";
 
 interface AddSpaceMemberModalProps {
   spaceId: string;
+  allowCollaborator?: boolean;
 }
 export default function AddSpaceMembersModal({
   spaceId,
+  allowCollaborator,
 }: AddSpaceMemberModalProps) {
   const { t } = useTranslation();
   const titleId = useId();
@@ -69,6 +71,7 @@ export default function AddSpaceMembersModal({
               <SpaceMemberRole
                 onSelect={handleRoleSelection}
                 defaultRole={role}
+                allowCollaborator={allowCollaborator}
                 label={t("Select role")}
               />
             </Stack>

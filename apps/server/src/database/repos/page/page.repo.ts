@@ -13,12 +13,24 @@ import {
   executeWithCursorPagination,
 } from '@akasha/db/pagination/cursor-pagination';
 import { validate as isValidUUID } from 'uuid';
-import { ExpressionBuilder, sql, UpdateResult } from 'kysely';
+import {
+  AliasedRawBuilder,
+  ExpressionBuilder,
+  RawBuilder,
+  sql,
+  SqlBool,
+  UpdateResult,
+} from 'kysely';
 import { DB } from '@akasha/db/types/db';
 import { jsonArrayFrom, jsonObjectFrom } from 'kysely/helpers/postgres';
 import { SpaceMemberRepo } from '@akasha/db/repos/space/space-member.repo';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { EventName } from '../../../common/events/event.contants';
+
+type ScopedPageListQuery = {
+  filter: RawBuilder<SqlBool>;
+  parentPageId: AliasedRawBuilder<string | null, 'parentPageId'>;
+};
 
 @Injectable()
 export class PageRepo {
@@ -186,6 +198,7 @@ export class PageRepo {
     spaceId: string;
     query: string;
     limit: number;
+    pageFilter?: RawBuilder<SqlBool>;
   }) {
     const escapedQuery = input.query.replace(/[\\%_]/g, '\\$&');
     const pattern = `%${escapedQuery}%`;
@@ -202,6 +215,7 @@ export class PageRepo {
           eb('textContent', 'ilike', pattern),
         ]),
       )
+      .$if(Boolean(input.pageFilter), (qb) => qb.where(input.pageFilter!))
       .limit(input.limit)
       .execute();
   }
@@ -554,10 +568,21 @@ export class PageRepo {
     });
   }
 
-  async getRecentPagesInSpace(spaceId: string, pagination: PaginationOptions) {
+  async getRecentPagesInSpace(
+    spaceId: string,
+    pagination: PaginationOptions,
+    scope?: ScopedPageListQuery,
+  ) {
     const query = this.db
       .selectFrom('pages')
-      .select(this.baseFields)
+      .select(
+        scope
+          ? this.baseFields.filter((field) => field !== 'parentPageId')
+          : this.baseFields,
+      )
+      .$if(Boolean(scope), (qb) =>
+        qb.select(scope!.parentPageId).where(scope!.filter),
+      )
       .select((eb) => this.withSpace(eb))
       .where('spaceId', '=', spaceId)
       .where('deletedAt', 'is', null);
@@ -581,13 +606,21 @@ export class PageRepo {
     userId: string,
     pagination: PaginationOptions,
     allowedSpaceIds?: string[],
+    scope?: ScopedPageListQuery,
   ) {
     if (allowedSpaceIds?.length === 0) {
       return emptyCursorPaginationResult<Page>(pagination.limit);
     }
     let query = this.db
       .selectFrom('pages')
-      .select(this.baseFields)
+      .select(
+        scope
+          ? this.baseFields.filter((field) => field !== 'parentPageId')
+          : this.baseFields,
+      )
+      .$if(Boolean(scope), (qb) =>
+        qb.select(scope!.parentPageId).where(scope!.filter),
+      )
       .select((eb) => this.withSpace(eb))
       .where('spaceId', 'in', this.spaceMemberRepo.getUserSpaceIdsQuery(userId))
       .where('deletedAt', 'is', null);
@@ -616,10 +649,18 @@ export class PageRepo {
     requestingUserId: string,
     pagination: PaginationOptions,
     spaceId?: string,
+    scope?: ScopedPageListQuery,
   ) {
     let query = this.db
       .selectFrom('pages')
-      .select(this.baseFields)
+      .select(
+        scope
+          ? this.baseFields.filter((field) => field !== 'parentPageId')
+          : this.baseFields,
+      )
+      .$if(Boolean(scope), (qb) =>
+        qb.select(scope!.parentPageId).where(scope!.filter),
+      )
       .select((eb) => this.withSpace(eb))
       .where('creatorId', '=', creatorId)
       .where('deletedAt', 'is', null);

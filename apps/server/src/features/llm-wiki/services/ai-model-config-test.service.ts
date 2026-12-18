@@ -1,15 +1,17 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { embed, generateText } from 'ai';
 import { AiModelConfigFeature } from '../../../database/repos/llm-wiki/ai-model-config.repo';
-import {
-  AiModelConfigService,
-  ResolvedAiModelConfig,
-} from './ai-model-config.service';
+import type { ResolvedAiModelConfig } from './ai-model-config.service';
 import {
   createEmbeddingModelFromConfig,
   createLanguageModelFromConfig,
 } from './ai-model-factory';
 import { resolveModelCallOptions } from './ai-model-call-options';
+import {
+  allowedModelTestUrl,
+  fetchModelForTest,
+  INVALID_AI_MODEL_BASE_URL,
+} from './ai-model-test-endpoint';
 
 export type TestAiModelConfigInput = {
   provider: string;
@@ -33,23 +35,48 @@ const FACTORY_NAME = 'akashaConfigTest';
 export class AiModelConfigTestService {
   private readonly logger = new Logger(AiModelConfigTestService.name);
 
-  constructor(private readonly configService: AiModelConfigService) {}
-
   async testConfig(
     feature: AiModelConfigFeature,
     input: TestAiModelConfigInput,
   ): Promise<TestAiModelConfigResult> {
-    const config = await this.buildConfig(feature, input);
+    if (!input.baseUrl) return notConfigured();
+
+    const endpoint = allowedModelTestUrl(input.baseUrl);
+    if (!endpoint) {
+      return {
+        ok: false,
+        code: 'invalid_base_url',
+        message: INVALID_AI_MODEL_BASE_URL,
+      };
+    }
+
+    const config: ResolvedAiModelConfig = {
+      driver: input.provider,
+      model: input.model,
+      apiKey: input.apiKey?.trim() ? input.apiKey : undefined,
+      baseUrl: endpoint.href,
+      parameters: input.parameters ?? {},
+      fromDatabase: false,
+    };
     const signal = AbortSignal.timeout(TEST_TIMEOUT_MS);
     const startedAt = Date.now();
 
     try {
       if (feature === 'embedding') {
-        const model = createEmbeddingModelFromConfig(config, FACTORY_NAME);
+        const model = createEmbeddingModelFromConfig(config, FACTORY_NAME, {
+          fetch: fetchModelForTest,
+        });
         if (!model) return notConfigured();
-        await embed({ model, value: 'ping', abortSignal: signal });
+        await embed({
+          model,
+          value: 'ping',
+          abortSignal: signal,
+          maxRetries: 0,
+        });
       } else {
-        const model = createLanguageModelFromConfig(config, FACTORY_NAME);
+        const model = createLanguageModelFromConfig(config, FACTORY_NAME, {
+          fetch: fetchModelForTest,
+        });
         if (!model) return notConfigured();
         await generateText({
           model,
@@ -59,35 +86,17 @@ export class AiModelConfigTestService {
           }),
           maxOutputTokens: 1,
           abortSignal: signal,
+          maxRetries: 0,
         });
       }
       return { ok: true, latencyMs: Date.now() - startedAt };
     } catch (error) {
       const result = classifyTestError(error, signal);
       this.logger.warn(
-        `Model config test failed for "${feature}": ${result.code} ${result.message ?? ''}`.trim(),
+        `Model config test failed for "${feature}": ${result.code}`,
       );
       return result;
     }
-  }
-
-  private async buildConfig(
-    feature: AiModelConfigFeature,
-    input: TestAiModelConfigInput,
-  ): Promise<ResolvedAiModelConfig> {
-    let apiKey = input.apiKey;
-    if (apiKey === undefined || apiKey === '') {
-      const stored = await this.configService.getResolvedConfig(feature);
-      apiKey = stored.apiKey;
-    }
-    return {
-      driver: input.provider,
-      model: input.model,
-      apiKey,
-      baseUrl: input.baseUrl ?? undefined,
-      parameters: input.parameters ?? {},
-      fromDatabase: false,
-    };
   }
 }
 
@@ -129,7 +138,7 @@ function classifyTestError(
   return {
     ok: false,
     code: 'provider_error',
-    message: errorMessage(error),
+    message: 'The provider request failed.',
   };
 }
 
@@ -145,10 +154,4 @@ function providerStatus(error: unknown): number | undefined {
     if (typeof status === 'number') return status;
   }
   return undefined;
-}
-
-function errorMessage(error: unknown): string {
-  if (error instanceof Error && error.message) return error.message;
-  if (typeof error === 'string' && error) return error;
-  return 'The provider request failed.';
 }

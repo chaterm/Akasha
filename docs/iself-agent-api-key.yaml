@@ -1,6 +1,6 @@
 api:
   name: iself Agent API Key 接口
-  description: 创建、管理 agent 用户及其空间绑定。管理接口仅允许工作区 owner 使用普通 SSO/JWT；绑定更新必须同时提供用户凭证和 agent API Key。
+  description: 创建、管理 agent 用户及其空间绑定。管理接口默认仅允许工作区 owner 使用普通 SSO/JWT；绑定更新必须同时提供用户凭证和 agent API Key。
   note: agent API Key 不构成身份，只圈定空间范围，必须与人类凭据（会话、SSO Token 或个人 API Key）同时提供。单独提供返回 401。
 
 authentication:
@@ -10,11 +10,11 @@ authentication:
   agent:
     header: x-akasha-public-key
     type: string
-    description: agent API Key JWT。只提供空间范围，不构成身份，须与人类凭据同时提供。
+    description: Agent API Key。用于提供空间范围，须与用户凭据同时提供。
   platform:
     header: x-iself-secret
     type: string
-    description: 平台间共享密钥，与服务端环境变量 ISELF_API_KEY_SECRET 常量时间比对。仅用于平台侧免登录创建 agent。
+    description: 平台间共享密钥，与服务端环境变量 ISELF_API_KEY_SECRET 常量时间比对。仅用于平台侧免登录创建和轮换 agent API Key。
 
 endpoints:
   - method: POST
@@ -28,6 +28,15 @@ endpoints:
       agent_name: string（1-100 字符，agent 用户与 API Key 的显示名）
     response: 新建的 agent API Key，含一次性返回的 token、创建者(owner)信息、agentUser 信息及空的 spaces 列表。token 仅返回一次，无法二次取回。
   - method: POST
+    path: /api/iself/api-keys/public/rotate
+    auth: platform
+    headers:
+      x-iself-secret: 平台间共享密钥（对应 ISELF_API_KEY_SECRET）
+    description: 按创建时的 agent_id 轮换当前工作区的 agent API Key。密钥记录和空间绑定保持不变，旧 token 在轮换成功后立即失效。双方应约定切换时间，不支持新旧 token 并行使用。
+    body:
+      agent_id: string（创建时提供的 agent_id，1-100 字符）
+    response: 更新后的 agent API Key，含一次性返回的新 token。
+  - method: POST
     path: /api/iself/space
     auth: SSO（可选叠加 agent）
     body: {}
@@ -36,7 +45,7 @@ endpoints:
     path: /api/iself/space-api-key/update
     auth: agent + 用户凭证（会话、SSO Token 或个人 API Key）
     headers:
-      x-akasha-public-key: agent API Key JWT
+      x-akasha-public-key: Agent API Key
       x-token: 使用 SSO 时提供
       Authorization: 使用个人 API Key 时提供 Bearer 凭证
       Cookie: 使用登录会话时提供
@@ -48,6 +57,6 @@ errors:
   400: 空间 ID 无效、重复，或 agent API Key 名称、agent_id 为空。
   401: 凭据缺失、无效或 agent key 已轮换/删除；仅提供 agent API Key 而无人类凭据；agent API Key 放在 Authorization 头；SSO Token 与 Bearer 同时出现；平台密钥（x-iself-secret）缺失或不匹配。
   403: 非 owner 管理 agent，或操作者没有目标空间管理员权限。
-  404: 平台创建时未找到工作区 owner。
+  404: 平台创建时未找到工作区 owner，或轮换目标不是当前工作区内的有效 agent API Key。
   409: agent API Key 名称或 agent_id 已存在。
-  503: 平台创建接口未配置（未设置 ISELF_API_KEY_SECRET）。
+  503: 平台认证未配置（未设置 ISELF_API_KEY_SECRET）；工作区 owner 仍可轮换。

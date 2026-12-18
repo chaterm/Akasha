@@ -22,8 +22,9 @@ export interface UserSpaceRoleWithSpaceId extends UserSpaceRole {
 interface SpaceUserInfo {
   id: string;
   name: string;
-  email: string;
+  email?: string;
   avatarUrl: string;
+  isAgent?: boolean;
   type: 'user';
 }
 

@@ -7,6 +7,7 @@ import {
 import { CreateShareDto, ShareInfoDto, UpdateShareDto } from './dto/share.dto';
 import { InjectKysely } from 'nestjs-kysely';
 import { KyselyDB } from '@akasha/db/types/kysely.types';
+import { executeTx } from '@akasha/db/utils';
 import { nanoIdGen } from '../../common/helpers';
 import { PageRepo } from '@akasha/db/repos/page/page.repo';
 import { TokenService } from '../auth/services/token.service';
@@ -18,7 +19,7 @@ import {
   removeMarkTypeFromDoc,
 } from '../../common/helpers/prosemirror/utils';
 import { Node } from '@tiptap/pm/model';
-import { ShareRepo } from '@akasha/db/repos/share/share.repo';
+import { activeShare, ShareRepo } from '@akasha/db/repos/share/share.repo';
 import { PagePermissionRepo } from '@akasha/db/repos/page/page-permission.repo';
 import { updateAttachmentAttr } from './share.util';
 import { Page } from '@akasha/db/types/entity.types';
@@ -41,8 +42,11 @@ export class ShareService {
   ) {}
 
   async getShareTree(shareId: string, workspaceId: string) {
-    const share = await this.shareRepo.findById(shareId);
-    if (!share || share.workspaceId !== workspaceId) {
+    const share = await this.shareRepo.findById(shareId, {
+      workspaceId,
+      activeOnly: true,
+    });
+    if (!share) {
       throw new NotFoundException('Share not found');
     }
 
@@ -75,19 +79,42 @@ export class ShareService {
     const { authUserId, workspaceId, page, createShareDto } = opts;
 
     try {
-      const shares = await this.shareRepo.findByPageId(page.id);
-      if (shares) {
-        return shares;
-      }
+      return await executeTx(this.db, async (trx) => {
+        const currentPage = await this.pageRepo.findById(page.id, {
+          workspaceId,
+          withLock: true,
+          trx,
+        });
+        if (
+          !currentPage ||
+          currentPage.deletedAt ||
+          currentPage.spaceId !== page.spaceId
+        ) {
+          throw new BadRequestException('Page changed. Try again.');
+        }
 
-      return await this.shareRepo.insertShare({
-        key: nanoIdGen().toLowerCase(),
-        pageId: page.id,
-        includeSubPages: createShareDto.includeSubPages ?? false,
-        searchIndexing: createShareDto.searchIndexing ?? false,
-        creatorId: authUserId,
-        spaceId: page.spaceId,
-        workspaceId,
+        const existing = await this.shareRepo.findByPageId(page.id, {
+          activeOnly: true,
+          trx,
+        });
+        if (existing) return existing;
+
+        const { expiresInDays } = createShareDto;
+        return this.shareRepo.insertShare(
+          {
+            key: nanoIdGen().toLowerCase(),
+            pageId: page.id,
+            includeSubPages: createShareDto.includeSubPages ?? false,
+            searchIndexing: createShareDto.searchIndexing ?? false,
+            creatorId: authUserId,
+            spaceId: page.spaceId,
+            workspaceId,
+            expiresAt: expiresInDays
+              ? new Date(Date.now() + expiresInDays * 86_400_000)
+              : null,
+          },
+          trx,
+        );
       });
     } catch (err) {
       this.logger.error(err);
@@ -121,6 +148,32 @@ export class ShareService {
       throw new NotFoundException('Shared page not found');
     }
 
+    let expiresAt = share.expiresAt;
+    const shareIds = [share.id];
+    if (
+      dto.shareId &&
+      dto.shareId !== share.id &&
+      dto.shareId.toLowerCase() !== share.key
+    ) {
+      const linkedShare = await this.shareRepo.findById(dto.shareId, {
+        workspaceId,
+        activeOnly: true,
+      });
+      if (
+        !linkedShare ||
+        !(await this.isSharingAllowed(workspaceId, linkedShare.spaceId))
+      ) {
+        throw new NotFoundException('Shared page not found');
+      }
+      shareIds.push(linkedShare.id);
+      if (
+        linkedShare.expiresAt &&
+        (!expiresAt || linkedShare.expiresAt < expiresAt)
+      ) {
+        expiresAt = linkedShare.expiresAt;
+      }
+    }
+
     const includeContent = opts?.includeContent !== false;
     const page = includeContent
       ? await this.pageRepo.findById(dto.pageId, {
@@ -141,10 +194,10 @@ export class ShareService {
     }
 
     if (includeContent) {
-      page.content = await this.updatePublicAttachments(page);
+      page.content = await this.updatePublicAttachments(page, shareIds);
     }
 
-    return { page, share };
+    return { page, share: { ...share, expiresAt } };
   }
 
   async getShareForPage(pageId: string, workspaceId: string) {
@@ -152,7 +205,9 @@ export class ShareService {
       .withRecursive('page_hierarchy', (cte) =>
         cte
           .selectFrom('pages')
-          .leftJoin('shares', 'shares.pageId', 'pages.id')
+          .leftJoin('shares', (join) =>
+            join.onRef('shares.pageId', '=', 'pages.id').on(activeShare()),
+          )
           .select([
             'pages.id',
             'pages.slugId',
@@ -168,15 +223,19 @@ export class ShareService {
             'shares.spaceId',
             'shares.workspaceId',
             'shares.createdAt',
+            'shares.expiresAt',
           ])
           .where(isValidUUID(pageId) ? 'pages.id' : 'pages.slugId', '=', pageId)
           .where('pages.deletedAt', 'is', null)
+          .where('pages.workspaceId', '=', workspaceId)
           .unionAll(
             (union) =>
               union
                 .selectFrom('pages as p')
                 .innerJoin('page_hierarchy as ph', 'ph.parentPageId', 'p.id')
-                .leftJoin('shares as s', 's.pageId', 'p.id')
+                .leftJoin('shares as s', (join) =>
+                  join.onRef('s.pageId', '=', 'p.id').on(activeShare('s')),
+                )
                 .select([
                   'p.id',
                   'p.slugId',
@@ -192,8 +251,10 @@ export class ShareService {
                   's.spaceId',
                   's.workspaceId',
                   's.createdAt',
+                  's.expiresAt',
                 ])
                 .where('p.deletedAt', 'is', null)
+                .where('p.workspaceId', '=', workspaceId)
                 .where(sql`ph.share_id`, 'is', null)
                 .where(sql`ph.level`, '<', sql`25`), // prevent loop
           ),
@@ -201,6 +262,7 @@ export class ShareService {
       .selectFrom('page_hierarchy')
       .selectAll()
       .where('shareId', 'is not', null)
+      .orderBy('level', 'asc')
       .limit(1)
       .executeTakeFirst();
 
@@ -222,6 +284,7 @@ export class ShareService {
       spaceId: share.spaceId,
       workspaceId: share.workspaceId,
       createdAt: share.createdAt,
+      expiresAt: share.expiresAt,
       level: share.level,
       sharedPage: {
         id: share.id,
@@ -298,8 +361,11 @@ export class ShareService {
     references: Array<{ sourcePageId: string; transclusionId: string }>,
     workspaceId: string,
   ): Promise<{ items: TransclusionLookup[] }> {
-    const share = await this.shareRepo.findById(shareId);
-    if (!share || share.workspaceId !== workspaceId) {
+    const share = await this.shareRepo.findById(shareId, {
+      workspaceId,
+      activeOnly: true,
+    });
+    if (!share) {
       throw new NotFoundException('Share not found');
     }
     const sharingAllowed = await this.isSharingAllowed(
@@ -332,26 +398,35 @@ export class ShareService {
         const restricted =
           await this.pagePermissionRepo.hasRestrictedAncestor(pageId);
         if (restricted) return null;
-        return pageId;
+        return [pageId, sourceShare.id] as const;
       }),
     );
-    const accessibleSet = new Set<string>(
-      accessibleResults.filter((id): id is string => id !== null),
+    const accessiblePages = new Map(
+      accessibleResults.filter((entry) => entry !== null),
     );
 
     const { items } = await this.transclusionService.lookupWithAccessSet(
       references,
-      accessibleSet,
+      new Set(accessiblePages.keys()),
       workspaceId,
     );
 
     const tokenized = await Promise.all(
       items.map(async (item) => {
         if ('status' in item) return item;
+        const sourceShareId = accessiblePages.get(item.sourcePageId);
+        if (!sourceShareId) {
+          return {
+            sourcePageId: item.sourcePageId,
+            transclusionId: item.transclusionId,
+            status: 'no_access' as const,
+          };
+        }
         const doc = await this.prepareContentForShare(
           item.content,
           item.sourcePageId,
           workspaceId,
+          [...new Set([share.id, sourceShareId])],
         );
         return { ...item, content: doc?.toJSON() ?? item.content };
       }),
@@ -395,11 +470,12 @@ export class ShareService {
     return !workspaceDisabled && !spaceDisabled;
   }
 
-  async updatePublicAttachments(page: Page): Promise<any> {
+  async updatePublicAttachments(page: Page, shareIds: string[]): Promise<any> {
     const doc = await this.prepareContentForShare(
       page.content,
       page.id,
       page.workspaceId,
+      shareIds,
     );
     return doc?.toJSON() ?? page.content;
   }
@@ -408,6 +484,7 @@ export class ShareService {
     content: unknown,
     attachmentOwnerPageId: string,
     workspaceId: string,
+    shareIds: string[],
   ): Promise<Node | null> {
     const pmJson = getProsemirrorContent(content);
     const attachmentIds = getAttachmentIds(pmJson);
@@ -419,6 +496,7 @@ export class ShareService {
           attachmentId,
           pageId: attachmentOwnerPageId,
           workspaceId,
+          shareIds,
         });
         tokenMap.set(attachmentId, token);
       }),

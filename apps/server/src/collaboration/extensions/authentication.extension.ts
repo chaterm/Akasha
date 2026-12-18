@@ -1,4 +1,8 @@
-import { Extension, onAuthenticatePayload } from '@hocuspocus/server';
+import {
+  Connection,
+  Extension,
+  onAuthenticatePayload,
+} from '@hocuspocus/server';
 import {
   Injectable,
   Logger,
@@ -18,6 +22,7 @@ import {
 } from '../../common/helpers/types/permission';
 import { isUserDisabled } from '../../common/helpers';
 import { getPageId } from '../collaboration.util';
+import type { User } from '@akasha/db/types/entity.types';
 import { JwtCollabPayload, JwtType } from '../../core/auth/dto/jwt-payload';
 
 @Injectable()
@@ -35,10 +40,6 @@ export class AuthenticationExtension implements Extension {
   async onAuthenticate(data: onAuthenticatePayload) {
     const { documentName, token, requestParameters } = data;
     const pageId = getPageId(documentName);
-
-    if (requestParameters.get('readOnly') === 'true') {
-      data.connectionConfig.readOnly = true;
-    }
 
     let jwtPayload: JwtCollabPayload;
 
@@ -61,16 +62,50 @@ export class AuthenticationExtension implements Extension {
       throw new UnauthorizedException();
     }
 
+    const result = await this.pageConnectionAccess(pageId, user, workspaceId);
+    const explicitReadOnly = requestParameters.get('readOnly') === 'true';
+    data.connectionConfig.readOnly ||= explicitReadOnly || result.readOnly;
+    return {
+      user,
+      spaceId: result.spaceId,
+      assignedOnly: result.assignedOnly,
+      explicitReadOnly,
+    };
+  }
+
+  async recheckConnection(connection: Connection) {
+    const context = connection.context;
+    connection.readOnly = true;
+    try {
+      const result = await this.pageConnectionAccess(
+        getPageId(connection.document.name),
+        context.user,
+        context.user.workspaceId,
+      );
+      context.spaceId = result.spaceId;
+      context.assignedOnly = result.assignedOnly;
+      connection.readOnly = context.explicitReadOnly || result.readOnly;
+    } catch {
+      connection.close();
+    }
+  }
+
+  private async pageConnectionAccess(
+    pageId: string,
+    user: User,
+    workspaceId: string,
+  ) {
     const page = await this.pageRepo.findById(pageId);
     if (!page || page.workspaceId !== workspaceId) {
       throw new NotFoundException('Page not found');
     }
 
     if (user.role === UserRole.OWNER) {
-      if (page.deletedAt) {
-        data.connectionConfig.readOnly = true;
-      }
-      return { user };
+      return {
+        spaceId: page.spaceId,
+        assignedOnly: false,
+        readOnly: Boolean(page.deletedAt),
+      };
     }
 
     const userSpaceRole = isWorkspaceAdmin(user.role)
@@ -87,10 +122,12 @@ export class AuthenticationExtension implements Extension {
       throw new UnauthorizedException();
     }
 
-    const { hasAnyRestriction, canAccess, canEdit } =
-      await this.pagePermissionRepo.canUserEditPage(user.id, page.id);
+    const assignedOnly = userSpaceRole === SpaceRole.COLLABORATOR;
+    const { hasAnyRestriction, canAccess, canEdit } = assignedOnly
+      ? await this.pagePermissionRepo.canUserEditPage(user.id, page.id, true)
+      : await this.pagePermissionRepo.canUserEditPage(user.id, page.id);
 
-    if (hasAnyRestriction) {
+    if (hasAnyRestriction || assignedOnly) {
       if (!canAccess) {
         this.logger.warn(
           { userId: user.id, pageId },
@@ -98,20 +135,15 @@ export class AuthenticationExtension implements Extension {
         );
         throw new UnauthorizedException();
       }
-
-      if (!canEdit) {
-        data.connectionConfig.readOnly = true;
-      }
-    } else if (userSpaceRole === SpaceRole.READER) {
-      data.connectionConfig.readOnly = true;
     }
-
-    if (page.deletedAt) {
-      data.connectionConfig.readOnly = true;
-    }
-
     return {
-      user,
+      spaceId: page.spaceId,
+      assignedOnly,
+      readOnly:
+        Boolean(page.deletedAt) ||
+        (hasAnyRestriction || assignedOnly
+          ? !canEdit
+          : userSpaceRole === SpaceRole.READER),
     };
   }
 }

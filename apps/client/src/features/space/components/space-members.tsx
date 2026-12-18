@@ -1,4 +1,5 @@
 import {
+  Badge,
   Center,
   Group,
   Loader,
@@ -22,7 +23,7 @@ import { IRemoveSpaceMember } from "@/features/space/types/space.types.ts";
 import RoleSelectMenu from "@/components/ui/role-select-menu.tsx";
 import {
   getSpaceRoleLabel,
-  spaceRoleData,
+  getSpaceRoles,
 } from "@/features/space/types/space-role-data.ts";
 import { formatMemberCount } from "@/lib";
 import { useTranslation } from "react-i18next";
@@ -148,7 +149,7 @@ export default function SpaceMembersList({
         wrap="wrap"
       >
         <SearchInput onSearch={handleSearch} withMargin={false} />
-        {action}
+        {!readOnly && action}
       </Group>
       <ScrollArea h={450} viewportRef={viewportRef}>
         <Table.ScrollContainer minWidth={500}>
@@ -157,17 +158,17 @@ export default function SpaceMembersList({
               <Table.Tr>
                 <Table.Th>{t("Member")}</Table.Th>
                 <Table.Th>{t("Role")}</Table.Th>
-                <Table.Th aria-label={t("Action")} />
+                {!readOnly && <Table.Th aria-label={t("Action")} />}
               </Table.Tr>
             </Table.Thead>
 
             <Table.Tbody>
-              {members.map((member, index) => {
+              {members.map((member) => {
                 const protectedOwner =
                   member.type === "user" && member.id === personalOwnerId;
 
                 return (
-                  <Table.Tr key={index}>
+                  <Table.Tr key={`${member.type}-${member.id}`}>
                     <Table.Td>
                       <Group gap="sm" wrap="nowrap">
                         {member.type === "user" && (
@@ -186,15 +187,23 @@ export default function SpaceMembersList({
                             maxWidth: 260,
                           }}
                         >
-                          <AutoTooltipText fz="sm" fw={500}>
-                            {member?.name}
-                          </AutoTooltipText>
-                          <Text fz="xs" c="dimmed">
-                            {member.type == "user" && member?.email}
-
-                            {member.type == "group" &&
-                              `${t("Group")} - ${formatMemberCount(member?.memberCount, t)}`}
-                          </Text>
+                          <Group gap={6} wrap="nowrap">
+                            <AutoTooltipText fz="sm" fw={500} miw={0}>
+                              {member.name}
+                            </AutoTooltipText>
+                            {member.type === "user" && member.isAgent && (
+                              <Badge size="xs" color="gray" variant="light">
+                                {t("Agent")}
+                              </Badge>
+                            )}
+                          </Group>
+                          {(member.type === "group" || member.email) && (
+                            <Text fz="xs" c="dimmed">
+                              {member.type === "group"
+                                ? `${t("Group")} - ${formatMemberCount(member.memberCount, t)}`
+                                : member.email}
+                            </Text>
+                          )}
                         </div>
                       </Group>
                     </Table.Td>
@@ -204,7 +213,7 @@ export default function SpaceMembersList({
                         <Text fz="sm">{t(getSpaceRoleLabel(member.role))}</Text>
                       ) : (
                         <RoleSelectMenu
-                          roles={spaceRoleData}
+                          roles={getSpaceRoles(!personalOwnerId)}
                           roleName={getSpaceRoleLabel(member.role)}
                           onChange={(newRole) =>
                             handleRoleChange(
@@ -218,38 +227,40 @@ export default function SpaceMembersList({
                       )}
                     </Table.Td>
 
-                    <Table.Td>
-                      {!readOnly && !protectedOwner && (
-                        <Menu
-                          shadow="xl"
-                          position="bottom-end"
-                          offset={20}
-                          width={200}
-                          withArrow
-                          arrowPosition="center"
-                        >
-                          <Menu.Target>
-                            <ActionIcon
-                              variant="subtle"
-                              c="gray"
-                              aria-label={t("Member actions")}
-                            >
-                              <IconDots size={20} stroke={2} />
-                            </ActionIcon>
-                          </Menu.Target>
+                    {!readOnly && (
+                      <Table.Td>
+                        {!protectedOwner && (
+                          <Menu
+                            shadow="xl"
+                            position="bottom-end"
+                            offset={20}
+                            width={200}
+                            withArrow
+                            arrowPosition="center"
+                          >
+                            <Menu.Target>
+                              <ActionIcon
+                                variant="subtle"
+                                c="gray"
+                                aria-label={t("Member actions")}
+                              >
+                                <IconDots size={20} stroke={2} />
+                              </ActionIcon>
+                            </Menu.Target>
 
-                          <Menu.Dropdown>
-                            <Menu.Item
-                              onClick={() =>
-                                openRemoveModal(member.id, member.type)
-                              }
-                            >
-                              {t("Remove space member")}
-                            </Menu.Item>
-                          </Menu.Dropdown>
-                        </Menu>
-                      )}
-                    </Table.Td>
+                            <Menu.Dropdown>
+                              <Menu.Item
+                                onClick={() =>
+                                  openRemoveModal(member.id, member.type)
+                                }
+                              >
+                                {t("Remove space member")}
+                              </Menu.Item>
+                            </Menu.Dropdown>
+                          </Menu>
+                        )}
+                      </Table.Td>
+                    )}
                   </Table.Tr>
                 );
               })}

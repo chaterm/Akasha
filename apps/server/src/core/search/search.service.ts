@@ -40,6 +40,10 @@ export class SearchService {
     private pagePermissionRepo: PagePermissionRepo,
   ) {}
 
+  hasCollaboratorMembership(userId: string) {
+    return this.spaceMemberRepo.hasCollaboratorMembership(userId);
+  }
+
   async searchPage(
     searchParams: SearchDTO,
     opts: {
@@ -136,8 +140,8 @@ export class SearchService {
         .where('workspaceId', '=', opts.workspaceId);
     } else if (searchParams.shareId && !searchParams.spaceId && !opts.userId) {
       const shareId = searchParams.shareId;
-      const share = await this.shareRepo.findById(shareId);
-      if (!share || share.workspaceId !== opts.workspaceId) {
+      const share = await this.findActiveShare(shareId, opts.workspaceId);
+      if (!share) {
         return { items: [], total: 0 };
       }
 
@@ -174,6 +178,10 @@ export class SearchService {
       return { items: [], total: 0 };
     }
 
+    if (opts.userId)
+      queryResults = queryResults.where(
+        this.pagePermissionRepo.scopedPageListFilter(opts.userId),
+      );
     let candidates = await queryResults.execute();
 
     if (opts.userId && candidates.length > 0) {
@@ -200,7 +208,6 @@ export class SearchService {
         'slugId',
         'title',
         'icon',
-        'parentPageId',
         'creatorId',
         'createdAt',
         'updatedAt',
@@ -213,6 +220,11 @@ export class SearchService {
       ])
       .where('id', 'in', pageIds);
 
+    detailQuery = detailQuery.select(
+      opts.userId
+        ? this.pagePermissionRepo.scopedParentPageId(opts.userId)
+        : 'parentPageId',
+    );
     if (!searchParams.shareId) {
       detailQuery = detailQuery.select((eb) => this.pageRepo.withSpace(eb));
     }
@@ -249,6 +261,10 @@ export class SearchService {
     return { items: searchResults, total };
   }
 
+  async findActiveShare(shareId: string, workspaceId: string) {
+    return this.shareRepo.findById(shareId, { workspaceId, activeOnly: true });
+  }
+
   async searchAttachments(
     searchParams: SearchDTO,
     opts: {
@@ -264,7 +280,6 @@ export class SearchService {
 
     const limit = searchParams.limit || 25;
     const offset = searchParams.offset || 0;
-    const candidateLimit = Math.min((offset + limit) * 5, 500);
 
     let attachmentsQuery = this.db
       .selectFrom('attachments')
@@ -323,9 +338,7 @@ export class SearchService {
               )
           )`,
         ),
-      )
-      .orderBy('attachments.fileName', 'asc')
-      .limit(candidateLimit);
+      );
 
     if (searchParams.spaceId) {
       attachmentsQuery = attachmentsQuery.where(
@@ -341,27 +354,21 @@ export class SearchService {
       );
     }
 
-    const candidates = await attachmentsQuery.execute();
-    if (candidates.length === 0) {
-      return { items: [] };
-    }
-
-    let accessibleSet: Set<string> | undefined;
     if (opts.userRole !== UserRole.OWNER) {
-      const pageIds = [...new Set(candidates.map((item) => item.pageId))];
-      const accessiblePageIds =
-        await this.pagePermissionRepo.filterAccessiblePageIds({
-          pageIds,
-          userId: opts.userId,
-          spaceId: searchParams.spaceId,
-        });
-      accessibleSet = new Set(accessiblePageIds);
+      attachmentsQuery = attachmentsQuery.where(
+        this.pagePermissionRepo.readablePageListFilter(opts.userId),
+      );
     }
 
-    const items = candidates
-      .filter((item) => !accessibleSet || accessibleSet.has(item.pageId))
-      .slice(offset, offset + limit)
-      .map((item) => ({
+    const attachments = await attachmentsQuery
+      .orderBy('attachments.fileName', 'asc')
+      .orderBy('attachments.id', 'asc')
+      .limit(limit)
+      .offset(offset)
+      .execute();
+
+    return {
+      items: attachments.map((item) => ({
         id: item.id,
         fileName: item.fileName,
         pageId: item.pageId,
@@ -381,9 +388,8 @@ export class SearchService {
           title: item.pageTitle,
           slugId: item.pageSlugId,
         },
-      }));
-
-    return { items };
+      })),
+    };
   }
 
   async searchSuggestions(

@@ -210,7 +210,7 @@ function fixture() {
   };
   const pageAccess = {
     validateCanView: jest.fn().mockResolvedValue(undefined),
-    validateCanEdit: jest.fn().mockResolvedValue(undefined),
+    validateCanEdit: jest.fn().mockResolvedValue({ hasRestriction: false }),
   };
   const spaceAbility = {
     createForUser: jest.fn().mockResolvedValue({ cannot: () => false }),
@@ -245,7 +245,7 @@ function fixture() {
     pageAccess as any,
     spaceAbility as any,
     templates as any,
-    { getAppSecret: () => SECRET } as any,
+    { getJwtSigningSecret: () => SECRET } as any,
   );
   const locks = jest
     .spyOn(

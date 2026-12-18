@@ -25,6 +25,8 @@ import {
   AUDIT_SERVICE,
   IAuditService,
 } from '../../../integrations/audit/audit.service';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { SPACE_ACCESS_CHANGED } from '../../../common/events/space-access-events';
 import { ErrorCode, errorBody } from '../../../common/errors/error-codes';
 
 @Injectable()
@@ -39,6 +41,7 @@ export class GroupService {
     private readonly favoriteRepo: FavoriteRepo,
     @InjectKysely() private readonly db: KyselyDB,
     @Inject(AUDIT_SERVICE) private readonly auditService: IAuditService,
+    private readonly events: EventEmitter2,
   ) {}
 
   async getGroupInfo(groupId: string, workspaceId: string): Promise<Group> {
@@ -207,14 +210,12 @@ export class GroupService {
       if (!membersByGroup.has(row.groupId)) {
         membersByGroup.set(row.groupId, []);
       }
-      membersByGroup
-        .get(row.groupId)
-        .push({
-          id: row.id,
-          name: row.name,
-          email: row.email,
-          avatarUrl: row.avatarUrl,
-        });
+      membersByGroup.get(row.groupId).push({
+        id: row.id,
+        name: row.name,
+        email: row.email,
+        avatarUrl: row.avatarUrl,
+      });
     }
 
     const SEPARATOR = '｜';
@@ -325,6 +326,8 @@ export class GroupService {
         );
       }
     });
+
+    await this.events.emitAsync(SPACE_ACCESS_CHANGED, { userIds: userIds });
 
     this.auditService.log({
       event: AuditEvent.GROUP_DELETED,

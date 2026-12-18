@@ -10,6 +10,8 @@ import {
 } from '../utils/file.utils';
 import { StorageService } from '../../storage/storage.service';
 import * as tmp from 'tmp-promise';
+import { createHash } from 'node:crypto';
+import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createWriteStream } from 'node:fs';
 import { ImportService } from './import.service';
@@ -81,6 +83,8 @@ export class FileImportTaskService {
       return;
     }
 
+    const isXml = fileTask.source === FileImportSource.ConfluenceXml;
+    const hash = isXml ? createHash('sha256') : undefined;
     const { path: tmpZipPath, cleanup: cleanupTmpFile } = await tmp.file({
       prefix: 'akasha-import',
       postfix: '.zip',
@@ -96,8 +100,31 @@ export class FileImportTaskService {
       const fileStream = await this.storageService.readStream(
         fileTask.filePath,
       );
-      await pipeline(fileStream, createWriteStream(tmpZipPath));
-      await extractZip(tmpZipPath, tmpExtractDir);
+      if (hash) {
+        await pipeline(
+          fileStream,
+          new Transform({
+            transform(chunk, _enc, callback) {
+              hash.update(chunk);
+              callback(null, chunk);
+            },
+          }),
+          createWriteStream(tmpZipPath),
+        );
+      } else {
+        await pipeline(fileStream, createWriteStream(tmpZipPath));
+      }
+      await extractZip(
+        tmpZipPath,
+        tmpExtractDir,
+        isXml
+          ? {
+              maxEntries: 50_000,
+              maxBytes: 12 * 1024 ** 3,
+              maxEntryBytes: 4 * 1024 ** 3,
+            }
+          : undefined,
+      );
     } catch (err) {
       await cleanupTmpFile();
       await cleanupTmpDir();
@@ -114,6 +141,17 @@ export class FileImportTaskService {
           extractDir: tmpExtractDir,
           fileTask,
         });
+      }
+
+      if (isXml) {
+        // The feature module is optional in community builds.
+        const {
+          ConfluenceXmlHistoryService,
+        } = require('./../../../features/confluence-import/confluence-xml-history.service');
+        const service = this.moduleRef.get<
+          import('../../../features/confluence-import/confluence-xml-history.service').ConfluenceXmlHistoryService
+        >(ConfluenceXmlHistoryService, { strict: false });
+        await service.process(tmpExtractDir, fileTask, hash.digest('hex'));
       }
 
       if (fileTask.source === FileImportSource.Confluence) {

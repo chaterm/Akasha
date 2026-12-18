@@ -21,7 +21,9 @@ describe('ShareController sharing management', () => {
       deleteShare: jest.fn(),
     };
     const pageRepo = { findById: jest.fn().mockResolvedValue(page) };
-    const pageAccessService = { validateCanEdit: jest.fn() };
+    const pageAccessService = {
+      validateCanEdit: jest.fn().mockResolvedValue({ hasRestriction: false }),
+    };
     const shareService = { updateShare: jest.fn() };
     const controller = new ShareController(
       shareService as never,
@@ -71,6 +73,24 @@ describe('ShareController sharing management', () => {
         workspaceId: workspace.id,
       });
       expect(pageAccessService.validateCanEdit).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['update', 'delete'] as const)(
+    'refuses to %s public shares with an assigned-only page edit grant',
+    async (operation) => {
+      const { controller, pageAccessService, shareService, shareRepo } =
+        createSubject();
+      pageAccessService.validateCanEdit.mockResolvedValue({
+        assignedOnly: true,
+        hasRestriction: true,
+      });
+      const editor = { id: 'editor-1', role: UserRole.MEMBER } as User;
+      await expect(
+        controller[operation](dto, editor, workspace),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(shareService.updateShare).not.toHaveBeenCalled();
+      expect(shareRepo.deleteShare).not.toHaveBeenCalled();
     },
   );
 
