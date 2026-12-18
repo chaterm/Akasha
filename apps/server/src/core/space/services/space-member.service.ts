@@ -101,8 +101,9 @@ export class SpaceMemberService {
     }
 
     return await this.spaceMemberRepo.getSpaceMembersPaginated(
-      spaceId,
+      space.id,
       pagination,
+      this.isPrivateSpace(space) ? space.personalOwnerId : undefined,
     );
   }
 
@@ -115,12 +116,8 @@ export class SpaceMemberService {
     if (!space) {
       throw new NotFoundException('Space not found');
     }
+    this.assertMembersEditable(space);
     this.assertRoleAvailable(space, dto.role);
-    if (space.personalOwnerId && !space.isDefaultPersonal) {
-      throw new ForbiddenException(
-        'Members cannot be invited to a self-created personal space',
-      );
-    }
 
     const validUsersQuery = this.db
       .selectFrom('users')
@@ -238,6 +235,7 @@ export class SpaceMemberService {
     if (!space) {
       throw new NotFoundException('Space not found');
     }
+    this.assertMembersEditable(space);
     if (dto.userId && space.personalOwnerId === dto.userId) {
       throw new BadRequestException(
         errorBody(
@@ -342,6 +340,7 @@ export class SpaceMemberService {
     if (!space) {
       throw new NotFoundException('Space not found');
     }
+    this.assertMembersEditable(space);
     this.assertRoleAvailable(space, dto.role);
     if (
       dto.userId &&
@@ -439,6 +438,16 @@ export class SpaceMemberService {
           'There must be at least one space admin with full access',
         ),
       );
+    }
+  }
+
+  private isPrivateSpace(space: Space): boolean {
+    return Boolean(space.personalOwnerId && !space.isDefaultPersonal);
+  }
+
+  private assertMembersEditable(space: Space): void {
+    if (this.isPrivateSpace(space)) {
+      throw new ForbiddenException('Private space members are read-only');
     }
   }
 

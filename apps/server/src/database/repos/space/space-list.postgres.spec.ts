@@ -70,6 +70,31 @@ describePostgres('space list ordering', () => {
     }
   });
 
+  it('limits shared-or-owned results to live spaces in the requested workspace', async () => {
+    await sql`
+      insert into spaces values
+        ('robot-shared', 'Shared', 'robot-workspace', null, 'user', false, null),
+        ('robot-owned', 'Owned', 'robot-workspace', 'user', 'user', false, null),
+        ('robot-private', 'Private', 'robot-workspace', 'other-user', 'other-user', true, null),
+        ('robot-deleted', 'Deleted', 'robot-workspace', null, 'user', false, now())
+    `.execute(db);
+
+    const eligible = await spaceRepo.filterSharedOrOwnedSpaceIds({
+      workspaceId: 'robot-workspace',
+      userId: 'user',
+      spaceIds: [
+        'robot-shared',
+        'robot-owned',
+        'robot-private',
+        'robot-deleted',
+        'public',
+        'missing',
+      ],
+    });
+
+    expect(eligible.sort()).toEqual(['robot-owned', 'robot-shared']);
+  });
+
   it.each(['workspace', 'member'] as const)(
     'puts the default personal space first before paginating the %s list',
     async (scope) => {

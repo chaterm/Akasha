@@ -2,7 +2,8 @@ api:
   name: iself 知识检索接口
   description: >-
     为 iself 智能体检索 Akasha 知识。请求须提供真实用户凭证和 agent API Key。
-    检索范围为用户可读空间与密钥绑定空间的并集，受限页面按该用户的页面授权过滤。
+    共享空间的检索范围为用户可读共享空间与密钥绑定共享空间的并集。
+    个人空间仅限所有者本人检索，页面授权保持原有规则。
   method: POST
   path: /api/iself/llm-wiki/query
   contentType: application/json
@@ -20,8 +21,8 @@ authentication:
       required: true
       type: string
       description: >-
-        agent API Key。不构成身份，只把它绑定的空间追加到该用户的可检索范围上；
-        绑定空间内的受限页面仍需该用户自己有授权。
+        agent API Key。不构成身份，只能把绑定的共享空间追加到该用户的可检索范围；
+        不授予检索他人个人空间或读取受限页面的权限。
 
 request:
   body:
@@ -46,8 +47,8 @@ request:
           type: string
           format: uuid
         description: >-
-          要检索的知识空间。可以是 agent API Key 绑定的空间，也可以是该用户自己
-          有权限的空间；两者都不满足的空间不会返回结果。
+          要检索的知识空间。共享空间须由 agent API Key 绑定，或该用户自己有权限；
+          个人空间仅限所有者本人检索。无权检索的空间不会返回结果。
       labels:
         type: array
         required: false

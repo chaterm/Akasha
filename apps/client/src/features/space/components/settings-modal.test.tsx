@@ -1,5 +1,5 @@
 import { MantineProvider } from "@mantine/core";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import SpaceSettingsModal from "./settings-modal";
 
@@ -35,7 +35,12 @@ vi.mock("./space-details.tsx", () => ({
 }));
 
 vi.mock("./space-members.tsx", () => ({
-  default: () => <div>space-members</div>,
+  default: ({ readOnly, action }: { readOnly: boolean; action?: React.ReactNode }) => (
+    <div>
+      {readOnly ? "readonly-members" : "editable-members"}
+      {action}
+    </div>
+  ),
 }));
 
 vi.mock("./add-space-members-modal.tsx", () => ({
@@ -77,7 +82,7 @@ beforeAll(() => {
 afterAll(() => vi.unstubAllGlobals());
 
 describe("SpaceSettingsModal", () => {
-  it("hides member and security settings for private spaces", () => {
+  it("opens a read-only member list without security settings for private spaces", () => {
     mocks.space = {
       id: "private-space",
       name: "Private space",
@@ -91,9 +96,12 @@ describe("SpaceSettingsModal", () => {
     expect(
       screen.getByRole("tab", { name: "Settings", selected: true }),
     ).toBeTruthy();
-    expect(screen.queryByRole("tab", { name: "Members" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Security" })).toBeNull();
     expect(screen.getByText("space-details")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Members" }));
+    expect(screen.getByRole("tabpanel", { name: "Members" })).toBeTruthy();
+    expect(screen.getByText("readonly-members")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add space members" })).toBeNull();
   });
 
   it("shows member and security settings for user spaces", () => {
@@ -109,5 +117,7 @@ describe("SpaceSettingsModal", () => {
 
     expect(screen.getByRole("tab", { name: "Members" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Security" })).toBeTruthy();
+    expect(screen.getByText("editable-members")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add space members" })).toBeTruthy();
   });
 });

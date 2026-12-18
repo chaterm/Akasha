@@ -57,6 +57,43 @@ describe('KnowledgeRetrievalService', () => {
     expect(capsuleRepo.findLexicalChunkCandidates).not.toHaveBeenCalled();
     expect(capsuleRepo.findExactTitleChunkCandidates).not.toHaveBeenCalled();
   });
+  it('excludes an unreadable bound space before any robot recall', async () => {
+    const spaceAuthorization = {
+      filterReadableSpaceIds: jest.fn().mockResolvedValue([]),
+    };
+    const embeddingProvider = { embedQuery: jest.fn() };
+    const capsuleRepo = {
+      findDenseChunkCandidates: jest.fn(),
+      findLexicalChunkCandidates: jest.fn(),
+      findExactTitleChunkCandidates: jest.fn(),
+    };
+    const robotScope = { boundSpaceIds: ['other-private'] };
+    const result = await createService({
+      spaceAuthorization,
+      embeddingProvider,
+      capsuleRepo,
+    }).retrieve({
+      workspaceId: 'workspace-1',
+      userId: 'user-1',
+      query: 'anything',
+      spaceIds: ['other-private'],
+      robotScope,
+    });
+
+    expect(spaceAuthorization.filterReadableSpaceIds).toHaveBeenCalledWith({
+      user: expect.objectContaining({ id: 'user-1' }),
+      spaceIds: ['other-private'],
+      robotScope,
+    });
+    expect(result.scope.effectiveSpaceIds).toEqual([]);
+    expect(result.chunks).toEqual([]);
+    expect(result.directHitChunkIds).toEqual([]);
+    expect(embeddingProvider.embedQuery).not.toHaveBeenCalled();
+    expect(capsuleRepo.findDenseChunkCandidates).not.toHaveBeenCalled();
+    expect(capsuleRepo.findLexicalChunkCandidates).not.toHaveBeenCalled();
+    expect(capsuleRepo.findExactTitleChunkCandidates).not.toHaveBeenCalled();
+  });
+
   it('passes an upstream cancellation signal to query embedding', async () => {
     const abortController = new AbortController();
     const embeddingProvider = {

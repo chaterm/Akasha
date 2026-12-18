@@ -24,6 +24,7 @@ import { GroupRepo } from '@akasha/db/repos/group/group.repo';
 import { SpaceRepo } from '@akasha/db/repos/space/space.repo';
 import { findHighestUserSpaceRole } from '@akasha/db/repos/space/utils';
 import { UserType } from '../../../common/auth/user-type';
+import { ApiKeyType } from '../../../common/auth/api-key-type';
 import { SpaceRole } from '../../../common/helpers/types/permission';
 
 @Injectable()
@@ -136,6 +137,7 @@ export class SpaceMemberRepo {
   async getSpaceMembersPaginated(
     spaceId: string,
     pagination: PaginationOptions,
+    privateOwnerId?: string,
   ) {
     let baseQuery = this.db
       .selectFrom('spaceMembers')
@@ -147,6 +149,7 @@ export class SpaceMemberRepo {
         'users.name as userName',
         'users.avatarUrl as userAvatarUrl',
         'users.email as userEmail',
+        'users.userType',
         'groups.id as groupId',
         'groups.name as groupName',
         'groups.isDefault as groupIsDefault',
@@ -165,13 +168,37 @@ export class SpaceMemberRepo {
         ),
       )
       .select(sql<string>`coalesce(users.name, groups.name)`.as('memberName'))
-      .where('spaceId', '=', spaceId)
-      .where((eb) =>
+      .where('spaceMembers.spaceId', '=', spaceId);
+
+    if (privateOwnerId) {
+      baseQuery = baseQuery.where((eb) =>
+        eb.or([
+          eb('users.id', '=', privateOwnerId),
+          eb.and([
+            eb('users.userType', '=', UserType.AGENT),
+            eb('users.deletedAt', 'is', null),
+            eb('users.deactivatedAt', 'is', null),
+            eb.exists(
+              eb.selectFrom('apiKeys')
+                .innerJoin('apiKeySpaces', 'apiKeySpaces.apiKeyId', 'apiKeys.id')
+                .select('apiKeys.id')
+                .whereRef('apiKeys.agentUserId', '=', 'users.id')
+                .whereRef('apiKeys.workspaceId', '=', 'users.workspaceId')
+                .whereRef('apiKeySpaces.spaceId', '=', 'spaceMembers.spaceId')
+                .where('apiKeys.keyType', '=', ApiKeyType.AGENT)
+                .where('apiKeys.deletedAt', 'is', null),
+            ),
+          ]),
+        ]),
+      );
+    } else {
+      baseQuery = baseQuery.where((eb) =>
         eb.or([
           eb('users.id', 'is', null),
           eb('users.userType', '=', UserType.NORMAL),
         ]),
       );
+    }
 
     if (pagination.query) {
       baseQuery = baseQuery.where((eb) =>
@@ -220,7 +247,9 @@ export class SpaceMemberRepo {
         memberInfo = {
           id: member.userId,
           name: member.userName,
-          email: member.userEmail,
+          ...(member.userType === UserType.AGENT
+            ? { isAgent: true }
+            : { email: member.userEmail }),
           avatarUrl: member.userAvatarUrl,
           type: 'user',
         };
