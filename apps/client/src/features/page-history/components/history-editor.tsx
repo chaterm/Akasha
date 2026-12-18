@@ -6,12 +6,11 @@ import { Title } from "@mantine/core";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import historyClasses from "./css/history.module.css";
 import { DOMSerializer, Node, Schema } from "@tiptap/pm/model";
-import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { useAtom, useSetAtom } from "jotai";
 import {
   DiffCounts,
   diffCountsAtom,
   diffStateAtom,
-  highlightChangesAtom,
 } from "@/features/page-history/atoms/history-atoms";
 import type { DiffChange } from "@/features/page-history/workers/diff.worker";
 import { IPageHistoryDiff } from "@/features/page-history/types/page.types";
@@ -24,7 +23,7 @@ export interface HistoryEditorProps {
   previousContent?: any;
   prevHistoryId?: string;
   persistedDiff?: IPageHistoryDiff;
-  isDiffLoading: boolean;
+  isDiffLoading?: boolean;
   isPreviousLoading: boolean;
   isPreviousError: boolean;
 }
@@ -136,11 +135,10 @@ export function HistoryEditor({
   previousContent,
   prevHistoryId,
   persistedDiff,
-  isDiffLoading,
+  isDiffLoading = false,
   isPreviousLoading,
   isPreviousError,
 }: HistoryEditorProps) {
-  const highlightChanges = useAtomValue(highlightChangesAtom);
   const [, setDiffCounts] = useAtom(diffCountsAtom);
   const setDiffState = useSetAtom(diffStateAtom);
 
@@ -333,16 +331,15 @@ export function HistoryEditor({
     editor.setOptions({
       editorProps: {
         ...editor.options.editorProps,
-        decorations: () =>
-          highlightChanges ? decorationSetRef.current : DecorationSet.empty,
+        decorations: () => decorationSetRef.current,
       },
     });
-  }, [editor, highlightChanges, decorationVersion]);
+  }, [editor, decorationVersion]);
 
   return (
     <div className={historyClasses.historyEditor}>
       <Title order={1}>
-        {titleDiff && highlightChanges
+        {titleDiff
           ? titleDiff.segments.map((segment, i) =>
               segment.type === "unchanged" ? (
                 <span key={i}>{segment.value}</span>

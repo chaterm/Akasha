@@ -102,6 +102,7 @@ export interface ApiKeySpaces {
 
 export interface Attachments {
   aiChatId: string | null;
+  archivedAt: Timestamp | null;
   confluenceVersion: number | null;
   createdAt: Generated<Timestamp>;
   creatorId: string;

@@ -1,17 +1,18 @@
-import { Modal, Text } from "@mantine/core";
+import { Group, Modal, Text } from "@mantine/core";
+import { IconHistory } from "@tabler/icons-react";
 import { useAtom } from "jotai";
 import { historyAtoms } from "@/features/page-history/atoms/history-atoms";
 import HistoryModalBody from "@/features/page-history/components/history-modal-body";
 import HistoryModalMobile from "@/features/page-history/components/history-modal-mobile";
 import { useTranslation } from "react-i18next";
 import { useMediaQuery } from "@mantine/hooks";
+import classes from "./css/history.module.css";
 
 interface Props {
   pageId: string;
-  pageTitle?: string;
 }
 
-export default function HistoryModal({ pageId, pageTitle }: Props) {
+export default function HistoryModal({ pageId }: Props) {
   const { t } = useTranslation();
   const [isModalOpen, setModalOpen] = useAtom(historyAtoms);
   const isMobile = useMediaQuery("(max-width: 800px)");
@@ -28,9 +29,16 @@ export default function HistoryModal({ pageId, pageTitle }: Props) {
         <Modal.Content style={{ overflow: "hidden" }}>
           <Modal.Header>
             <Modal.Title>
-              <Text size="md" fw={500}>
-                {t("Page history")}
-              </Text>
+              <Group gap={8} wrap="nowrap">
+                <IconHistory
+                  size={17}
+                  stroke={2}
+                  color="var(--mantine-color-indigo-6)"
+                />
+                <Text size="md" fw={600}>
+                  {t("Page history")}
+                </Text>
+              </Group>
             </Modal.Title>
             <Modal.CloseButton aria-label={t("Close")} />
           </Modal.Header>
@@ -38,7 +46,7 @@ export default function HistoryModal({ pageId, pageTitle }: Props) {
             p={0}
             style={{ height: "calc(100vh - 60px)", overflow: "hidden" }}
           >
-            <HistoryModalMobile pageId={pageId} pageTitle={pageTitle} />
+            <HistoryModalMobile pageId={pageId} />
           </Modal.Body>
         </Modal.Content>
       </Modal.Root>
@@ -59,15 +67,22 @@ export default function HistoryModal({ pageId, pageTitle }: Props) {
           maxHeight: "calc(100dvh - 16px)",
         }}
       >
-        <Modal.Header>
+        <Modal.Header className={classes.modalHeader}>
           <Modal.Title>
-            <Text size="md" fw={500}>
-              {t("Page history")}
-            </Text>
+            <Group gap={10} wrap="nowrap">
+              <IconHistory
+                size={17}
+                stroke={2}
+                color="var(--mantine-color-indigo-6)"
+              />
+              <Text size="md" fw={600}>
+                {t("Page history")}
+              </Text>
+            </Group>
           </Modal.Title>
           <Modal.CloseButton aria-label={t("Close")} />
         </Modal.Header>
-        <Modal.Body>
+        <Modal.Body p={0}>
           <HistoryModalBody pageId={pageId} />
         </Modal.Body>
       </Modal.Content>

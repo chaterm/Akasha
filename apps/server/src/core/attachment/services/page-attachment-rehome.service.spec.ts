@@ -48,6 +48,8 @@ function createSubject(attachments: unknown[], canView = true) {
   const attachmentRepo = {
     findByIds: jest.fn().mockResolvedValue(attachments),
     insertAttachment: jest.fn().mockResolvedValue(undefined),
+    findCurrentPageFileAttachments: jest.fn().mockResolvedValue([]),
+    updateAttachmentsArchivedAt: jest.fn().mockResolvedValue(undefined),
   };
   const pageRepo = {
     findById: jest.fn(
@@ -191,6 +193,50 @@ describe('PageAttachmentRehomeService', () => {
     await service.copyForeignAttachments([OLD_ID, OTHER_ID], target, 'user-1');
 
     expect(pageAccessService.validateCanView).toHaveBeenCalledTimes(1);
+  });
+
+  it('页面保存时把不再引用的附件归档到历史附件', async () => {
+    const { service, attachmentRepo } = createSubject([]);
+    attachmentRepo.findCurrentPageFileAttachments.mockResolvedValue([
+      { id: OLD_ID, archivedAt: null },
+      { id: OTHER_ID, archivedAt: null },
+    ]);
+
+    await service.syncPageAttachmentArchive('target-page', [OLD_ID]);
+
+    expect(attachmentRepo.updateAttachmentsArchivedAt).toHaveBeenCalledWith(
+      [OTHER_ID],
+      expect.any(Date),
+      { trx: undefined },
+    );
+  });
+
+  it('附件重新出现在页面内容中时恢复为当前附件', async () => {
+    const { service, attachmentRepo } = createSubject([]);
+    attachmentRepo.findCurrentPageFileAttachments.mockResolvedValue([
+      { id: OLD_ID, archivedAt: new Date() },
+      { id: OTHER_ID, archivedAt: null },
+    ]);
+
+    await service.syncPageAttachmentArchive('target-page', [OLD_ID]);
+
+    expect(attachmentRepo.updateAttachmentsArchivedAt).toHaveBeenCalledWith(
+      [OLD_ID],
+      null,
+      { trx: undefined },
+    );
+  });
+
+  it('归档状态没有变化时不写数据库', async () => {
+    const { service, attachmentRepo } = createSubject([]);
+    attachmentRepo.findCurrentPageFileAttachments.mockResolvedValue([
+      { id: OLD_ID, archivedAt: null },
+      { id: OTHER_ID, archivedAt: new Date() },
+    ]);
+
+    await service.syncPageAttachmentArchive('target-page', [OLD_ID]);
+
+    expect(attachmentRepo.updateAttachmentsArchivedAt).not.toHaveBeenCalled();
   });
 });
 

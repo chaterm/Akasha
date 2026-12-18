@@ -1,46 +1,41 @@
-import { useAtom } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useEffect } from "react";
 import {
-  activeHistoryIdAtom,
-  activeHistoryPrevIdAtom,
-  compareModeAtom,
-  comparePairAtom,
-  compareSelectionAtom,
+  browseHistoryIdAtom,
+  compareBaseIdAtom,
+  compareTargetIdAtom,
   diffCountsAtom,
   diffStateAtom,
+  historyModeAtom,
 } from "@/features/page-history/atoms/history-atoms";
 
 export function useHistoryReset(pageId: string) {
-  const [, setActiveHistoryId] = useAtom(activeHistoryIdAtom);
-  const [, setActiveHistoryPrevId] = useAtom(activeHistoryPrevIdAtom);
+  const [, setMode] = useAtom(historyModeAtom);
+  const [, setBrowseId] = useAtom(browseHistoryIdAtom);
+  const setBaseId = useSetAtom(compareBaseIdAtom);
+  const setTargetId = useSetAtom(compareTargetIdAtom);
   const [, setDiffCounts] = useAtom(diffCountsAtom);
   const [, setDiffState] = useAtom(diffStateAtom);
-  const [, setCompareMode] = useAtom(compareModeAtom);
-  const [, setCompareSelection] = useAtom(compareSelectionAtom);
-  const [, setComparePair] = useAtom(comparePairAtom);
 
   useEffect(() => {
-    const resetCompare = () => {
-      setCompareMode(false);
-      setCompareSelection([]);
-      setComparePair(null);
+    const reset = () => {
+      setMode("browse");
+      setBrowseId("current");
+      setBaseId("");
+      setTargetId("");
+      setDiffCounts(null);
+      setDiffState("idle");
     };
 
-    setActiveHistoryId("");
-    setActiveHistoryPrevId("");
-    setDiffCounts(null);
-    setDiffState("idle");
-    resetCompare();
-
-    return resetCompare;
+    reset();
+    return reset;
   }, [
     pageId,
-    setActiveHistoryId,
-    setActiveHistoryPrevId,
+    setMode,
+    setBrowseId,
+    setBaseId,
+    setTargetId,
     setDiffCounts,
     setDiffState,
-    setCompareMode,
-    setCompareSelection,
-    setComparePair,
   ]);
 }

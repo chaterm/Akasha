@@ -94,7 +94,11 @@ function PageAttachmentsList({ pageId, readOnly }: PageAttachmentsListProps) {
     () =>
       data?.pages
         .flatMap((page) => page.items)
-        .filter((file) => (file.confluenceVersion != null) === archived) ?? [],
+        .filter(
+          (file) =>
+            (file.confluenceVersion != null || file.archivedAt != null) ===
+            archived,
+        ) ?? [],
     [data, archived],
   );
 
@@ -234,7 +238,7 @@ function AttachmentRow({ attachment, onDelete }: AttachmentRowProps) {
       {attachment.confluenceVersion != null && (
         <Badge variant="light">v{attachment.confluenceVersion}</Badge>
       )}
-      {attachment.confluenceVersion == null && attachment.creator && (
+      {attachment.creator && (
         <Tooltip
           label={t("Uploaded by {{name}}", { name: attachment.creator.name })}
           withArrow

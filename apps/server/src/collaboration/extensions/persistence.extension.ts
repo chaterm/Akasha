@@ -138,6 +138,7 @@ export class PersistenceExtension implements Extension {
 
     let page: Page = null;
     const editingUserIds = this.consumeContributors(documentName);
+    const attachmentIds = getAttachmentIds(tiptapJson);
 
     try {
       await executeTx(this.db, async (trx) => {
@@ -195,6 +196,11 @@ export class PersistenceExtension implements Extension {
               contributorIds: contributorIds,
             },
             pageId,
+            trx,
+          );
+          await this.attachmentRehome.syncPageAttachmentArchive(
+            pageId,
+            attachmentIds,
             trx,
           );
         }

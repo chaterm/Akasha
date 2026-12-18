@@ -3,42 +3,46 @@ import {
   prefetchPageHistory,
 } from "@/features/page-history/queries/page-history-query";
 import HistoryItem from "@/features/page-history/components/history-item";
+import { VersionCard, VersionRole } from "@/features/page-history/components/version-card";
 import {
-  activeHistoryIdAtom,
-  activeHistoryPrevIdAtom,
-  compareModeAtom,
-  comparePairAtom,
-  compareSelectionAtom,
-  historyAtoms,
+  browseHistoryIdAtom,
+  compareBaseIdAtom,
+  compareTargetIdAtom,
+  currentVersionId,
+  historyModeAtom,
+  HistoryMode,
 } from "@/features/page-history/atoms/history-atoms";
-import { resolveComparePair } from "@/features/page-history/utils/resolve-compare-pair";
-import { useAtom, useSetAtom } from "jotai";
-import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
-  Button,
-  ScrollArea,
-  Group,
-  Divider,
-  Loader,
-  Center,
-} from "@mantine/core";
+  assignBaseRole,
+  assignTargetRole,
+  canAssignBase,
+  canAssignTarget,
+  toggleCompareSelection,
+} from "@/features/page-history/utils/compare-roles";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import { ScrollArea, Group, Loader, Center, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { useHistoryRestore } from "@/features/page-history/hooks";
+import { formattedDate } from "@/lib/time";
+import type { CurrentPageVersion } from "@/features/page-history/hooks/use-current-page-version";
+import classes from "./css/history.module.css";
 
 const PREFETCH_DELAY_MS = 150;
 
 interface Props {
   pageId: string;
+  currentVersion: CurrentPageVersion;
 }
 
-function HistoryList({ pageId }: Props) {
+function HistoryList({ pageId, currentVersion }: Props) {
   const { t } = useTranslation();
-  const [activeHistoryId, setActiveHistoryId] = useAtom(activeHistoryIdAtom);
-  const setActiveHistoryPrevId = useSetAtom(activeHistoryPrevIdAtom);
-  const setHistoryModalOpen = useSetAtom(historyAtoms);
-  const [compareMode, setCompareMode] = useAtom(compareModeAtom);
-  const [compareSelection, setCompareSelection] = useAtom(compareSelectionAtom);
-  const [comparePair, setComparePair] = useAtom(comparePairAtom);
+  const [mode, setMode] = useAtom(historyModeAtom);
+  const [browseHistoryId, setBrowseHistoryId] = useAtom(browseHistoryIdAtom);
+  const baseId = useAtomValue(compareBaseIdAtom);
+  const setBaseId = useSetAtom(compareBaseIdAtom);
+  const targetId = useAtomValue(compareTargetIdAtom);
+  const setTargetId = useSetAtom(compareTargetIdAtom);
 
   const {
     data: pageHistoryData,
@@ -54,6 +58,11 @@ function HistoryList({ pageId }: Props) {
     [pageHistoryData],
   );
 
+  const orderedIds = useMemo(
+    () => [currentVersionId, ...historyItems.map((item) => item.id)],
+    [historyItems],
+  );
+
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const prefetchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -66,91 +75,25 @@ function HistoryList({ pageId }: Props) {
     }
   }, []);
 
-  const handleHover = useCallback(
-    (historyId: string, index: number) => {
+  const prefetchOnHover = useCallback(
+    (historyId: string) => {
       clearPrefetchTimeout();
       prefetchTimeoutRef.current = setTimeout(() => {
         prefetchPageHistory(historyId);
-        const prevId = historyItems[index + 1]?.id;
-        if (prevId) {
-          prefetchPageHistory(prevId);
-        }
       }, PREFETCH_DELAY_MS);
     },
-    [clearPrefetchTimeout, historyItems],
+    [clearPrefetchTimeout],
   );
 
   useEffect(() => {
     return clearPrefetchTimeout;
   }, [clearPrefetchTimeout]);
 
-  const handleSelect = useCallback(
-    (id: string, index: number) => {
-      setComparePair(null);
-      setActiveHistoryId(id);
-      setActiveHistoryPrevId(historyItems[index + 1]?.id ?? "");
-    },
-    [historyItems, setActiveHistoryId, setActiveHistoryPrevId, setComparePair],
-  );
-
-  const handleToggleCompare = useCallback(
-    (id: string) => {
-      setCompareSelection((prev) => {
-        if (prev.includes(id)) return prev.filter((item) => item !== id);
-        if (prev.length >= 2) return prev;
-        return [...prev, id];
-      });
-    },
-    [setCompareSelection],
-  );
-
-  const handleStartCompare = useCallback(
-    (id: string) => {
-      setComparePair(null);
-      setCompareMode(true);
-      setCompareSelection([id]);
-    },
-    [setComparePair, setCompareMode, setCompareSelection],
-  );
-
-  const handleCancelCompare = useCallback(() => {
-    setCompareMode(false);
-    setCompareSelection([]);
-  }, [setCompareMode, setCompareSelection]);
-
-  const handleConfirmCompare = useCallback(() => {
-    const pair = resolveComparePair(historyItems, compareSelection);
-    if (!pair) return;
-    setComparePair(pair);
-    setCompareMode(false);
-    setCompareSelection([]);
-  }, [
-    historyItems,
-    compareSelection,
-    setComparePair,
-    setCompareMode,
-    setCompareSelection,
-  ]);
-
-  const handleRestoreItem = useCallback(
-    (id: string, index: number) => {
-      handleSelect(id, index);
-      confirmRestore(id);
-    },
-    [handleSelect, confirmRestore],
-  );
-
   useEffect(() => {
-    if (historyItems.length > 0 && !activeHistoryId) {
-      setActiveHistoryId(historyItems[0].id);
-      setActiveHistoryPrevId(historyItems[1]?.id ?? "");
+    if (!browseHistoryId) {
+      setBrowseHistoryId(currentVersionId);
     }
-  }, [
-    historyItems,
-    activeHistoryId,
-    setActiveHistoryId,
-    setActiveHistoryPrevId,
-  ]);
+  }, [browseHistoryId, setBrowseHistoryId]);
 
   useEffect(() => {
     const sentinel = loadMoreRef.current;
@@ -169,100 +112,204 @@ function HistoryList({ pageId }: Props) {
     return () => observer.disconnect();
   }, [fetchNextPage, hasNextPage, isFetchingNextPage]);
 
-  if (isLoading) {
-    return <></>;
-  }
+  const handleModeChange = useCallback(
+    (nextMode: HistoryMode) => {
+      setMode(nextMode);
+      if (nextMode === "browse" && !browseHistoryId) {
+        setBrowseHistoryId(currentVersionId);
+      }
+      if (nextMode === "compare" && !baseId && !targetId) {
+        setBaseId(historyItems[0]?.id ?? "");
+        setTargetId(currentVersionId);
+      }
+    },
+    [
+      setMode,
+      setBrowseHistoryId,
+      setBaseId,
+      setTargetId,
+      browseHistoryId,
+      baseId,
+      targetId,
+      historyItems,
+    ],
+  );
 
-  if (isError) {
-    return <div>{t("Error loading page history.")}</div>;
-  }
+  const handleSelect = useCallback(
+    (id: string) => {
+      if (mode === "browse") {
+        setBrowseHistoryId(id);
+        return;
+      }
+      const next = toggleCompareSelection(
+        { baseId, targetId },
+        id,
+        orderedIds,
+      );
+      if (!next) return;
+      setBaseId(next.baseId);
+      setTargetId(next.targetId);
+    },
+    [mode, baseId, targetId, orderedIds, setBrowseHistoryId, setBaseId, setTargetId],
+  );
 
-  if (historyItems.length === 0) {
-    return <>{t("No page history saved yet.")}</>;
-  }
+  const handleSetBase = useCallback(
+    (id: string) => {
+      const next = assignBaseRole({ baseId, targetId }, id, orderedIds);
+      if (!next) return;
+      setBaseId(next.baseId);
+      setTargetId(next.targetId);
+    },
+    [baseId, targetId, orderedIds, setBaseId, setTargetId],
+  );
+
+  const handleSetTarget = useCallback(
+    (id: string) => {
+      const next = assignTargetRole({ baseId, targetId }, id, orderedIds);
+      if (!next) return;
+      setBaseId(next.baseId);
+      setTargetId(next.targetId);
+    },
+    [baseId, targetId, orderedIds, setBaseId, setTargetId],
+  );
+
+  const selection = useMemo(() => ({ baseId, targetId }), [baseId, targetId]);
+
+  const roleFor = useCallback(
+    (id: string): VersionRole => {
+      if (mode !== "compare") return null;
+      if (baseId === id) return "base";
+      if (targetId === id) return "target";
+      return null;
+    },
+    [mode, baseId, targetId],
+  );
+
+  const isSelectedFor = useCallback(
+    (id: string) => {
+      if (mode === "browse") return browseHistoryId === id;
+      return baseId === id || targetId === id;
+    },
+    [mode, browseHistoryId, baseId, targetId],
+  );
+
+  const handleRestore = useCallback(
+    (id: string) => confirmRestore(id),
+    [confirmRestore],
+  );
 
   return (
-    <div>
+    <div className={classes.sidebarInner}>
+      <div className={classes.sidebarHead}>
+        <div className={classes.sidebarHeadRow}>
+          <span className={classes.sidebarTitle}>{t("Version timeline")}</span>
+        </div>
+        <div className={classes.modeSwitch} role="tablist">
+          <button
+            type="button"
+            className={mode === "browse" ? classes.modeButtonActive : classes.modeButton}
+            onClick={() => handleModeChange("browse")}
+          >
+            {t("Browse versions")}
+          </button>
+          <button
+            type="button"
+            className={mode === "compare" ? classes.modeButtonActive : classes.modeButton}
+            onClick={() => handleModeChange("compare")}
+          >
+            {t("Compare versions")}
+          </button>
+        </div>
+      </div>
+
       <ScrollArea
-        h="min(620px, calc(100dvh - 180px))"
-        w="100%"
+        className={classes.timelineScroll}
         type="scroll"
         scrollbarSize={5}
       >
-        {historyItems.map((historyItem, index) => (
-          <HistoryItem
-            key={historyItem.id}
-            historyItem={historyItem}
-            index={index}
+        <div className={classes.timeline}>
+          <div className={classes.sectionLabel}>{t("Current version")}</div>
+          <VersionCard
+            id={currentVersionId}
+            tag={t("Current")}
+            name={t("Current page content")}
+            authorName={currentVersion.author?.name}
+            authorAvatarUrl={currentVersion.author?.avatarUrl}
+            timeLabel={
+              currentVersion.updatedAt
+                ? formattedDate(new Date(currentVersion.updatedAt))
+                : ""
+            }
+            isCurrent
+            mode={mode}
+            isSelected={isSelectedFor(currentVersionId)}
+            role={roleFor(currentVersionId)}
             onSelect={handleSelect}
-            onHover={handleHover}
-            onHoverEnd={clearPrefetchTimeout}
-            isActive={
-              comparePair
-                ? historyItem.id === comparePair.newerId ||
-                  historyItem.id === comparePair.olderId
-                : historyItem.id === activeHistoryId
+            onSetBase={handleSetBase}
+            onSetTarget={handleSetTarget}
+            canSetBase={
+              roleFor(currentVersionId) === "base" ||
+              canAssignBase(selection, currentVersionId, orderedIds)
             }
-            compareMode={compareMode}
-            isChecked={compareSelection.includes(historyItem.id)}
-            isCheckboxDisabled={
-              !compareSelection.includes(historyItem.id) &&
-              compareSelection.length >= 2
+            canSetTarget={
+              roleFor(currentVersionId) === "target" ||
+              canAssignTarget(selection, currentVersionId, orderedIds)
             }
-            canCompare={historyItems.length >= 2}
-            onToggleCompare={handleToggleCompare}
-            onStartCompare={handleStartCompare}
-            onRestore={canRestore ? handleRestoreItem : undefined}
           />
-        ))}
-        {hasNextPage && <div ref={loadMoreRef} style={{ height: 1 }} />}
-        {isFetchingNextPage && (
-          <Center py="sm">
-            <Loader size="sm" />
-          </Center>
-        )}
-      </ScrollArea>
 
-      {compareMode ? (
-        <>
-          <Divider />
-          <Group p="xs" wrap="nowrap">
-            <Button
-              variant="default"
-              size="compact-md"
-              onClick={handleCancelCompare}
-            >
-              {t("Cancel")}
-            </Button>
-            <Button
-              size="compact-md"
-              disabled={compareSelection.length !== 2}
-              onClick={handleConfirmCompare}
-            >
-              {t("Compare")}
-            </Button>
-          </Group>
-        </>
-      ) : (
-        canRestore &&
-        !comparePair && (
-          <>
-            <Divider />
-            <Group p="xs" wrap="nowrap">
-              <Button
-                variant="default"
-                size="compact-md"
-                onClick={() => setHistoryModalOpen(false)}
+          <div className={classes.sectionLabel}>{t("Historical versions")}</div>
+
+          {isLoading ? (
+            <Center py="sm">
+              <Loader size="sm" />
+            </Center>
+          ) : isError ? (
+            <Text size="sm" c="dimmed" p="xs">
+              {t("Error loading page history.")}
+            </Text>
+          ) : historyItems.length === 0 ? (
+            <Text size="sm" c="dimmed" p="xs">
+              {t("No page history saved yet.")}
+            </Text>
+          ) : (
+            historyItems.map((historyItem, index) => (
+              <div
+                key={historyItem.id}
+                onMouseEnter={() => prefetchOnHover(historyItem.id)}
+                onMouseLeave={clearPrefetchTimeout}
               >
-                {t("Cancel")}
-              </Button>
-              <Button size="compact-md" onClick={() => confirmRestore()}>
-                {t("Restore")}
-              </Button>
-            </Group>
-          </>
-        )
-      )}
+                <HistoryItem
+                  historyItem={historyItem}
+                  versionLabel={`V${historyItems.length - index}`}
+                  isLast={index === historyItems.length - 1}
+                  mode={mode}
+                  isSelected={isSelectedFor(historyItem.id)}
+                  role={roleFor(historyItem.id)}
+                  onSelect={handleSelect}
+                  onSetBase={handleSetBase}
+                  onSetTarget={handleSetTarget}
+                  onRestore={canRestore ? handleRestore : undefined}
+                  canSetBase={
+                    roleFor(historyItem.id) === "base" ||
+                    canAssignBase(selection, historyItem.id, orderedIds)
+                  }
+                  canSetTarget={
+                    roleFor(historyItem.id) === "target" ||
+                    canAssignTarget(selection, historyItem.id, orderedIds)
+                  }
+                />
+              </div>
+            ))
+          )}
+
+          {hasNextPage && <div ref={loadMoreRef} style={{ height: 1 }} />}
+          {isFetchingNextPage && (
+            <Center py="sm">
+              <Loader size="sm" />
+            </Center>
+          )}
+        </div>
+      </ScrollArea>
     </div>
   );
 }
