@@ -23,6 +23,11 @@ import {
   isPostHogEnabled,
 } from "@/lib/config.ts";
 import posthog from "posthog-js";
+import { trackPreloadErrors } from "@/lib/preload-recovery";
+
+if (import.meta.env.PROD) {
+  trackPreloadErrors();
+}
 
 export const queryClient = new QueryClient({
   defaultOptions: {
