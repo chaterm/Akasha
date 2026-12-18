@@ -1,20 +1,18 @@
 import { atom } from "jotai";
 
 export const historyAtoms = atom<boolean>(false);
-export const activeHistoryIdAtom = atom<string>("");
-export const activeHistoryPrevIdAtom = atom<string>("");
-export const highlightChangesAtom = atom<boolean>(true);
+export const currentVersionId = "current";
+export type CurrentVersionId = typeof currentVersionId;
+
+export type HistoryMode = "browse" | "compare";
+export const historyModeAtom = atom<HistoryMode>("browse");
+export const browseHistoryIdAtom = atom<string>("");
+export const compareBaseIdAtom = atom<string>("");
+export const compareTargetIdAtom = atom<string>("");
 
 export type DiffCounts = { added: number; deleted: number; total: number };
 export const diffCountsAtom = atom<DiffCounts | null>(
   null as DiffCounts | null,
-);
-
-export type ComparePair = { newerId: string; olderId: string };
-export const compareModeAtom = atom<boolean>(false);
-export const compareSelectionAtom = atom<string[]>([]);
-export const comparePairAtom = atom<ComparePair | null>(
-  null as ComparePair | null,
 );
 
 export type DiffState =

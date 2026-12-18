@@ -6,7 +6,8 @@ import { modals } from "@mantine/modals";
 import { notifications } from "@mantine/notifications";
 import { useParams } from "react-router-dom";
 import {
-  activeHistoryIdAtom,
+  browseHistoryIdAtom,
+  currentVersionId,
   historyAtoms,
 } from "@/features/page-history/atoms/history-atoms";
 import { fetchPageHistory } from "@/features/page-history/queries/page-history-query";
@@ -25,7 +26,7 @@ import {
 export function useHistoryRestore() {
   const { t } = useTranslation();
 
-  const activeHistoryId = useAtomValue(activeHistoryIdAtom);
+  const browseHistoryId = useAtomValue(browseHistoryIdAtom);
   const mainEditor = useAtomValue(pageEditorAtom);
   const mainEditorTitle = useAtomValue(titleEditorAtom);
   const setHistoryModalOpen = useSetAtom(historyAtoms);
@@ -81,7 +82,11 @@ export function useHistoryRestore() {
 
   const confirmRestore = useCallback(
     (historyId?: string) => {
-      const targetId = historyId ?? activeHistoryId;
+      const targetId =
+        historyId ??
+        (browseHistoryId && browseHistoryId !== currentVersionId
+          ? browseHistoryId
+          : undefined);
       if (!targetId) return;
 
       modals.openConfirmModal({
@@ -97,7 +102,7 @@ export function useHistoryRestore() {
         onConfirm: () => handleRestore(targetId),
       });
     },
-    [t, handleRestore, activeHistoryId],
+    [t, handleRestore, browseHistoryId],
   );
 
   return { canRestore, confirmRestore };

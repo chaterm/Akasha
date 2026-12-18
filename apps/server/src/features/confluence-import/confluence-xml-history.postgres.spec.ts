@@ -35,7 +35,7 @@ describePostgres('Confluence history preview and apply (PostgreSQL)', () => {
       plugins: [new CamelCasePlugin()],
     });
     await sql.raw(`create schema "${schema}"`).execute(db);
-    await sql`create table users (id text primary key, workspace_id text, deleted_at timestamptz, name text, avatar_url text)`.execute(
+    await sql`create table users (id text primary key, workspace_id text, deleted_at timestamptz, name text, avatar_url text, email text, user_type text)`.execute(
       db,
     );
     await sql`create table pages (id text primary key, workspace_id text, space_id text, slug_id text, deleted_at timestamptz, content jsonb)`.execute(
@@ -51,9 +51,10 @@ describePostgres('Confluence history preview and apply (PostgreSQL)', () => {
       db,
     );
     await up(db);
-    await sql`insert into users (id, workspace_id) values ('user', 'ws')`.execute(
-      db,
-    );
+    await sql`insert into users (id, workspace_id, email, user_type) values
+      ('user', 'ws', 'importer@example.com', 'normal'),
+      ('editor-user', 'ws', 'editor@example.com', 'normal'),
+      ('uploader-user', 'ws', 'uploader@example.com', 'normal')`.execute(db);
     await sql`insert into pages (id, workspace_id, space_id, slug_id, content) values ('page', 'ws', 'space', 'slug', '{"original":true}')`.execute(
       db,
     );
@@ -137,10 +138,14 @@ describePostgres('Confluence history preview and apply (PostgreSQL)', () => {
     await service.process(folder, await readTask('apply'), 'same-zip');
     const revisions = await db
       .selectFrom('pageHistory')
-      .select(['id', 'version', 'content'])
+      .select(['id', 'version', 'content', 'lastUpdatedById'])
       .orderBy('id', 'desc')
       .execute();
     expect(revisions.map((x) => x.version)).toEqual([2, 1]);
+    expect(revisions.map((x) => x.lastUpdatedById)).toEqual([
+      'editor-user',
+      'editor-user',
+    ]);
     expect(
       await db.selectFrom('pages').select('content').executeTakeFirst(),
     ).toEqual({ content: { original: true } });
@@ -157,6 +162,7 @@ describePostgres('Confluence history preview and apply (PostgreSQL)', () => {
     expect(archived.items).toHaveLength(1);
     const [old] = archived.items;
     expect(old.confluenceVersion).toBe(1);
+    expect(old.creatorId).toBe('uploader-user');
     expect(sha256(contents.get(old.filePath))).toBe(sha256(olderBytes));
     expect(JSON.stringify(revisions[1].content)).toContain(
       `/api/files/${old.id}/old.png`,

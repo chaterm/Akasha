@@ -2,7 +2,13 @@ import { SaxesParser } from 'saxes';
 
 export const MAX_CONFLUENCE_XML_BYTES = 64 * 1024 * 1024;
 const ID = /^[1-9]\d{0,19}$/;
-const TARGETS = new Set(['Space', 'Page', 'BodyContent', 'Attachment']);
+const TARGETS = new Set([
+  'Space',
+  'Page',
+  'BodyContent',
+  'Attachment',
+  'ConfluenceUserImpl',
+]);
 
 type Node = {
   tag: string;
@@ -11,6 +17,11 @@ type Node = {
   text: string;
   children: Node[];
 };
+export type SourceUser = {
+  key: string;
+  name: string | null;
+  email: string | null;
+};
 export type SourceRevision = {
   objectId: string;
   pageId: string;
@@ -18,6 +29,7 @@ export type SourceRevision = {
   title: string;
   date: Date;
   body: string | undefined;
+  modifier: SourceUser | null;
 };
 export type SourceAttachment = {
   pageId: string;
@@ -28,6 +40,7 @@ export type SourceAttachment = {
   historical: boolean;
   canResolveByName: boolean;
   relativePath: string;
+  creator: SourceUser | null;
 };
 
 export function parseConfluenceXml(bytes: Uint8Array) {
@@ -78,8 +91,12 @@ export function parseConfluenceXml(bytes: Uint8Array) {
       stack[stack.length - 1].children.push(node);
       return;
     }
-    const id = child(node, 'id', 'id')?.text.trim();
-    if (!ID.test(id ?? '')) throw new Error('Invalid source object ID');
+    const isUser = node.cls === 'ConfluenceUserImpl';
+    const id = isUser
+      ? child(node, 'id', 'key')?.text.trim()
+      : child(node, 'id', 'id')?.text.trim();
+    if (isUser ? !id || id.length > 255 : !ID.test(id ?? ''))
+      throw new Error('Invalid source object ID');
     const group = records.get(node.cls) ?? new Map();
     if (group.has(id)) throw new Error('Duplicate source object ID');
     group.set(id, node);
@@ -105,6 +122,16 @@ export function parseConfluenceXml(bytes: Uint8Array) {
   );
   if (!pageIds.size)
     throw new Error('No published pages found in Confluence XML');
+  const users = new Map<string, SourceUser>();
+  for (const [key, node] of records.get('ConfluenceUserImpl') ?? []) {
+    const name = prop(node, 'name')?.trim() || null;
+    const email = prop(node, 'email')?.trim().toLowerCase() || null;
+    users.set(key, { key, name, email });
+  }
+  const user = (node: Node, name: string) => {
+    const key = ref(node, name);
+    return (key && users.get(key)) || null;
+  };
   const bodyByPage = new Map<string, string>();
   for (const node of records.get('BodyContent')?.values() ?? []) {
     const owner = child(node, 'property', 'content');
@@ -133,6 +160,7 @@ export function parseConfluenceXml(bytes: Uint8Array) {
       title: prop(node, 'title') ?? '',
       date: getDate(node),
       body: bodyByPage.get(objectId),
+      modifier: user(node, 'lastModifier'),
     });
   }
   const attachments: SourceAttachment[] = [];
@@ -160,6 +188,7 @@ export function parseConfluenceXml(bytes: Uint8Array) {
       historical: !!base,
       canResolveByName: current(source),
       relativePath: `attachments/${pageId}/${mainId}/${version}`,
+      creator: user(node, 'creator'),
     });
   }
   if (
@@ -177,6 +206,7 @@ export function parseConfluenceXml(bytes: Uint8Array) {
     pageIds,
     revisions,
     attachments,
+    users,
     drafts,
     excludedAttachments,
   };

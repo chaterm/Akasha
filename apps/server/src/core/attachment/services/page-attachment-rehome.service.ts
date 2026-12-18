@@ -80,6 +80,41 @@ export class PageAttachmentRehomeService {
     return remap;
   }
 
+  async syncPageAttachmentArchive(
+    pageId: string,
+    referencedAttachmentIds: string[],
+    trx?: KyselyTransaction,
+  ): Promise<void> {
+    const attachments =
+      await this.attachmentRepo.findCurrentPageFileAttachments(pageId, { trx });
+    if (attachments.length === 0) return;
+
+    const referenced = new Set(referencedAttachmentIds);
+    const toArchive: string[] = [];
+    const toRestore: string[] = [];
+
+    for (const attachment of attachments) {
+      if (referenced.has(attachment.id)) {
+        if (attachment.archivedAt != null) toRestore.push(attachment.id);
+      } else if (attachment.archivedAt == null) {
+        toArchive.push(attachment.id);
+      }
+    }
+
+    if (toArchive.length > 0) {
+      await this.attachmentRepo.updateAttachmentsArchivedAt(
+        toArchive,
+        new Date(),
+        { trx },
+      );
+    }
+    if (toRestore.length > 0) {
+      await this.attachmentRepo.updateAttachmentsArchivedAt(toRestore, null, {
+        trx,
+      });
+    }
+  }
+
   private async canViewPage(
     pageId: string,
     user: User,

@@ -1,6 +1,7 @@
 export interface IAttachment {
   id: string;
   fileName: string;
+  archivedAt?: string | null;
   confluenceVersion?: number | null;
   filePath: string;
   fileSize: number;

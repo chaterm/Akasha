@@ -7,6 +7,7 @@ import { FileTask, Page } from '@akasha/db/types/entity.types';
 import { Json, JsonObject } from '@akasha/db/types/db';
 import { KyselyDB } from '@akasha/db/types/kysely.types';
 import { getMimeType, sanitizeFileName } from '../../common/helpers';
+import { UserType } from '../../common/auth/user-type';
 import { isUserDisabled } from '../../common/helpers/utils';
 import { getProsemirrorContent } from '../../common/helpers/prosemirror/utils';
 import { AttachmentType } from '../../core/attachment/attachment.constants';
@@ -26,6 +27,7 @@ import {
   MAX_CONFLUENCE_XML_BYTES,
   parseConfluenceXml,
   SourceAttachment,
+  SourceUser,
 } from './confluence-xml';
 import {
   ArchivedFile,
@@ -47,6 +49,15 @@ function obj(value: Json | undefined): JsonObject {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value
     : {};
+}
+
+function resolveUserId(
+  source: SourceUser | null,
+  usersByEmail: Map<string, string>,
+) {
+  const email = source?.email ?? source?.name;
+  if (!email || !email.includes('@')) return undefined;
+  return usersByEmail.get(email.trim().toLowerCase());
 }
 
 @Injectable()
@@ -105,6 +116,18 @@ export class ConfluenceXmlHistoryService {
     if ((await fs.stat(xmlPath)).size > MAX_CONFLUENCE_XML_BYTES)
       throw new Error('entities.xml exceeds 64 MiB');
     const source = parseConfluenceXml(await fs.readFile(xmlPath));
+    const workspaceUsers = await this.db
+      .selectFrom('users')
+      .select(['id', 'email'])
+      .where('workspaceId', '=', task.workspaceId)
+      .where('userType', '=', UserType.NORMAL)
+      .where('deletedAt', 'is', null)
+      .execute();
+    const usersByEmail = new Map(
+      workspaceUsers
+        .filter((item) => !!item.email?.trim())
+        .map((item) => [item.email.trim().toLowerCase(), item.id]),
+    );
     let query = this.db
       .selectFrom('fileTasks')
       .select(['id', 'metadata'])
@@ -252,7 +275,12 @@ export class ConfluenceXmlHistoryService {
         throw new Error('The target pages changed; run a new preview');
       for (const plan of plans.values()) {
         if (!plan.revisions.length && !plan.files.size) continue;
-        const inserted = await this.applyPage(plan, source.spaceId, user.id);
+        const inserted = await this.applyPage(
+          plan,
+          source.spaceId,
+          user.id,
+          usersByEmail,
+        );
         report.insertedVersions += inserted.versions;
         report.insertedFiles += inserted.files;
       }
@@ -276,6 +304,7 @@ export class ConfluenceXmlHistoryService {
     plan: Plan,
     sourceSpaceId: string,
     importerId: string,
+    usersByEmail: Map<string, string>,
   ) {
     const page = plan.page;
     const uploads: string[] = [];
@@ -308,7 +337,13 @@ export class ConfluenceXmlHistoryService {
               ).map((x) => x.id)
             : [],
         );
-        for (const { file, diskPath, date, version } of plan.files.values()) {
+        for (const {
+          file,
+          diskPath,
+          date,
+          version,
+          creator,
+        } of plan.files.values()) {
           if (existingFiles.has(file.id)) continue;
           const filePath = `${page.workspaceId}/files/${file.id}/${v7()}/${file.name}`;
           uploads.push(filePath);
@@ -323,7 +358,7 @@ export class ConfluenceXmlHistoryService {
               fileSize: file.size,
               mimeType: file.mime,
               type: AttachmentType.File,
-              creatorId: importerId,
+              creatorId: resolveUserId(creator, usersByEmail) ?? importerId,
               pageId: page.id,
               spaceId: page.spaceId,
               workspaceId: page.workspaceId,
@@ -361,6 +396,8 @@ export class ConfluenceXmlHistoryService {
               title: source.title,
               version: source.version,
               content,
+              lastUpdatedById:
+                resolveUserId(source.modifier, usersByEmail) ?? importerId,
               spaceId: page.spaceId,
               workspaceId: page.workspaceId,
               createdAt: source.date,
