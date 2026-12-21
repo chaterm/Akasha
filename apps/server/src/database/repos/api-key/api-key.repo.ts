@@ -204,7 +204,9 @@ export class ApiKeyRepo {
       .select(['id', 'name'])
       .where('workspaceId', '=', workspaceId)
       .where('deletedAt', 'is', null)
-      .$if(includePersonal, (qb) => qb.select('personalOwnerId'))
+      .$if(includePersonal, (qb) =>
+        qb.select(['personalOwnerId', 'isDefaultPersonal']),
+      )
       .$if(!includePersonal, (qb) => qb.where('personalOwnerId', 'is', null))
       .orderBy('name', 'asc')
       .execute();

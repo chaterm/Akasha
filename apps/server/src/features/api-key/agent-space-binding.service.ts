@@ -10,7 +10,10 @@ import { ApiKeyRepo } from '@akasha/db/repos/api-key/api-key.repo';
 import { SpaceMemberRepo } from '@akasha/db/repos/space/space-member.repo';
 import type { AgentAccessContext } from '../../common/auth/agent-access-context';
 import { ApiKeyType } from '../../common/auth/api-key-type';
-import { isWorkspaceAdmin, SpaceRole } from '../../common/helpers/types/permission';
+import {
+  isWorkspaceAdmin,
+  SpaceRole,
+} from '../../common/helpers/types/permission';
 import { AuditEvent, AuditResource } from '../../common/events/audit-events';
 import {
   AUDIT_SERVICE,
@@ -50,7 +53,16 @@ export class AgentSpaceBindingService {
               .filter((space) => space.personalOwnerId === null)
               .map(({ id, name }) => ({ id, name })),
             manageablePrivateSpaces: manageableSpaces
-              .filter((space) => space.personalOwnerId != null)
+              .filter(
+                (space) =>
+                  space.personalOwnerId != null && !space.isDefaultPersonal,
+              )
+              .map(({ id, name }) => ({ id, name })),
+            manageableUserSpaces: manageableSpaces
+              .filter(
+                (space) =>
+                  space.personalOwnerId != null && space.isDefaultPersonal,
+              )
               .map(({ id, name }) => ({ id, name })),
           }
         : null,
