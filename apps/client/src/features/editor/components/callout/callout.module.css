@@ -2,6 +2,14 @@
   overflow: visible;
 }
 
+/* Alert renders its icon and content as flex items. Allow the content column
+   to shrink to the available width when it contains a wide table. The table
+   wrapper can then provide its own horizontal scrolling instead of expanding
+   beyond the callout. */
+.body {
+  min-width: 0;
+}
+
 .icon {
   font-size: 24px;
   line-height: 1;

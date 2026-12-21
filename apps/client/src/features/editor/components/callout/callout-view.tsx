@@ -24,6 +24,7 @@ export default function CalloutView(props: NodeViewProps) {
         p="xs"
         classNames={{
           root: classes.root,
+          body: classes.body,
           message: classes.message,
           icon: classes.icon,
         }}

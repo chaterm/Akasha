@@ -338,7 +338,7 @@ export function HistoryEditor({
 
   return (
     <div className={historyClasses.historyEditor}>
-      <Title order={1}>
+      <Title order={1} className={historyClasses.historyTitle}>
         {titleDiff
           ? titleDiff.segments.map((segment, i) =>
               segment.type === "unchanged" ? (

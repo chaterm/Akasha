@@ -521,10 +521,13 @@
 
 .sidebarRightSection {
   width: 100%;
-  max-width: rem(860px);
+  /* Match the non-full-width page reader's 900px Container. Its 16px
+     container padding plus the editor's 48px ProseMirror padding gives the
+     same 64px readable-side inset used here. */
+  max-width: rem(900px);
   margin: 0 auto;
   box-sizing: border-box;
-  padding: rem(26px) rem(48px) rem(120px);
+  padding: rem(26px) rem(64px) rem(120px);
 }
 
 .callout {
@@ -594,8 +597,42 @@
 }
 
 .historyEditor {
+  min-width: 0;
+  max-width: 100%;
+
+  .historyTitle {
+    font-size: 2.5rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    line-height: 1.2;
+    margin-top: 0;
+    margin-bottom: 0.75em;
+  }
+
   :global(.ProseMirror) {
     padding: 0 !important;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* History content is narrower than the editor surface. Keep wide layout
+     blocks within the history column after the editor padding is removed. */
+  & :global(.ProseMirror div[data-type="columns"][data-width-mode="wide"]) {
+    margin-left: 0;
+    margin-right: 0;
+    width: 100%;
+  }
+
+  /* Preserve horizontal access to long source lines without expanding the
+     modal's scroll viewport. */
+  & :global(.ProseMirror pre) {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  & :global(.ProseMirror [data-node-view-wrapper]) {
+    min-width: 0;
+    max-width: 100%;
   }
 
   & :global(.history-diff-added) {

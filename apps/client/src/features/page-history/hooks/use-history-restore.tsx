@@ -16,6 +16,10 @@ import {
   pageEditorAtom,
   titleEditorAtom,
 } from "@/features/editor/atoms/editor-atoms";
+import {
+  PageEditMode,
+  usePageEditMode,
+} from "@/features/editor/page-edit-mode-context";
 import { useSpaceAbility } from "@/features/space/permissions/use-space-ability";
 import { useSpaceQuery } from "@/features/space/queries/space-query";
 import {
@@ -25,6 +29,7 @@ import {
 
 export function useHistoryRestore() {
   const { t } = useTranslation();
+  const { pageEditMode } = usePageEditMode();
 
   const browseHistoryId = useAtomValue(browseHistoryIdAtom);
   const mainEditor = useAtomValue(pageEditorAtom);
@@ -42,6 +47,17 @@ export function useHistoryRestore() {
 
   const handleRestore = useCallback(
     async (historyId: string) => {
+      // Restoring writes into the collab editor, which only accepts edits in
+      // edit mode. In read mode the change is silently discarded, so ask the
+      // user to switch to edit mode first.
+      if (pageEditMode !== PageEditMode.Edit) {
+        notifications.show({
+          message: t("Switch to edit mode to restore a version."),
+          color: "yellow",
+        });
+        return;
+      }
+
       let historyData: IPageHistory;
       try {
         historyData = await fetchPageHistory(historyId);
@@ -77,7 +93,7 @@ export function useHistoryRestore() {
       setHistoryModalOpen(false);
       notifications.show({ message: t("Successfully restored") });
     },
-    [mainEditor, mainEditorTitle, setHistoryModalOpen, t],
+    [mainEditor, mainEditorTitle, setHistoryModalOpen, pageEditMode, t],
   );
 
   const confirmRestore = useCallback(
