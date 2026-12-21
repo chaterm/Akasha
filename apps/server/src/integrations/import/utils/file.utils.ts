@@ -121,7 +121,7 @@ function extractZipInternal(
               extractedBytes > limits.maxBytes ||
               entry.uncompressedSize > limits.maxEntryBytes ||
               (path.basename(safe) === 'entities.xml' &&
-                entry.uncompressedSize > 64 * 1024 ** 2) ||
+                entry.uncompressedSize > 512 * 1024 ** 2) ||
               seen.has(path.normalize(safe))
             ) {
               zipfile.close();

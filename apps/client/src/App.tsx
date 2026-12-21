@@ -48,7 +48,6 @@ import KnowledgeGraphPage from "@/features/llm-wiki/pages/knowledge-graph";
 import VerifyEmail from "@/ee/pages/verify-email.tsx";
 import LabelPage from "@/pages/label/label-page";
 import AnalyticsPage from "@/pages/analytics/analytics-page";
-import { ThemeFavicon } from "@/components/common/brand-logo.tsx";
 import ImageViewer from "@/components/ui/image-viewer.tsx";
 
 export default function App() {
@@ -58,7 +57,6 @@ export default function App() {
 
   return (
     <>
-      <ThemeFavicon />
       <ImageViewer />
       <Routes>
         <Route index element={<Navigate to="/home" />} />
