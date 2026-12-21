@@ -31,7 +31,10 @@ endpoints:
     path: /api/iself/space
     auth: SSO（可选叠加 agent）
     body: {}
-    response: 当前用户可管理的空间列表；叠加 agent API Key 时额外返回该密钥已绑定的空间。
+    response: >-
+      当前用户可管理的空间按类型分组：user.manageableSpaces（共享空间）、
+      user.manageablePrivateSpaces（自建私有空间）、user.manageableUserSpaces（默认用户空间）。
+      每组均为 { id, name } 数组，无对应空间时返回空数组。叠加 agent API Key 时额外返回该密钥已绑定的空间。
   - method: POST
     path: /api/iself/space-api-key/update
     auth: agent + 用户凭证（会话、SSO Token 或个人 API Key）

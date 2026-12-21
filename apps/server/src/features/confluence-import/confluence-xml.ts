@@ -1,6 +1,6 @@
 import { SaxesParser } from 'saxes';
 
-export const MAX_CONFLUENCE_XML_BYTES = 64 * 1024 * 1024;
+export const MAX_CONFLUENCE_XML_BYTES = 256 * 1024 * 1024;
 const ID = /^[1-9]\d{0,19}$/;
 const TARGETS = new Set([
   'Space',
@@ -57,7 +57,7 @@ export function parseConfluenceXml(bytes: Uint8Array) {
     throw new Error('XML document type declarations are not allowed');
   });
   parser.on('opentag', ({ name: tag, attributes }) => {
-    if (++elements > 1_500_000 || stack.length >= 64)
+    if (++elements > 8_000_000 || stack.length >= 64)
       throw new Error('entities.xml is too complex');
     const depth = stack.length;
     if (!depth && tag !== 'hibernate-generic')
