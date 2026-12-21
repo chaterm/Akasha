@@ -223,8 +223,8 @@ function PageContent({ pageSlug }: { pageSlug: string | undefined }) {
               canComment={canComment}
             />
           </PageEditorBoundary>
+          <MemoizedHistoryModal pageId={page.id} />
         </PageEditModeProvider>
-        <MemoizedHistoryModal pageId={page.id} />
       </div>
     )
   );

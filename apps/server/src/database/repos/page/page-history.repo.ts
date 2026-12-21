@@ -47,6 +47,7 @@ export class PageHistoryRepo {
     'icon',
     'coverPhoto',
     'lastUpdatedById',
+    'sourceLastUpdatedByName',
     'contributorIds',
     'spaceId',
     'workspaceId',

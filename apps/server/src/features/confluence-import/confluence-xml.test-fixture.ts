@@ -34,10 +34,11 @@ const archive = (xml: string) =>
 export const confluenceXmlFixture = archive(
   userRow('u1', 'Editor', 'Editor@Example.com') +
     userRow('u2', 'Uploader', 'uploader@example.com') +
+    userRow('u3', 'Snapshot Author', '') +
     row('Space', 1, prop('key', 'open')) +
     row('Page', 10, current + ref('space', '1') + prop('version', '4')) +
     row('Page', 20, rev() + prop('version', '1')) +
-    row('Page', 21, rev('missing-user') + prop('version', '2')) +
+    row('Page', 21, rev('u3') + prop('version', '2')) +
     row('Page', 22, rev() + prop('version', '3')) +
     row(
       'Page',

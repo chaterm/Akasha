@@ -15,6 +15,7 @@ import {
   HistorySnapshotResult,
   HistorySnapshotService,
 } from '../../../collaboration/services/history-snapshot.service';
+import { resolvePageAuthorDisplay } from './page-author-display';
 
 @Injectable()
 export class PageHistoryService {
@@ -35,19 +36,24 @@ export class PageHistoryService {
   }
 
   async findById(historyId: string): Promise<PageHistory> {
-    return await this.pageHistoryRepo.findById(historyId, {
+    const history = await this.pageHistoryRepo.findById(historyId, {
       includeContent: true,
     });
+    return history ? resolvePageAuthorDisplay(history) : history;
   }
 
   async findHistoryByPageId(
     pageId: string,
     paginationOptions: PaginationOptions,
   ): Promise<CursorPaginationResult<PageHistory>> {
-    return this.pageHistoryRepo.findPageHistoryByPageId(
+    const result = await this.pageHistoryRepo.findPageHistoryByPageId(
       pageId,
       paginationOptions,
     );
+    return {
+      ...result,
+      items: result.items.map((item) => resolvePageAuthorDisplay(item)),
+    };
   }
 
   async findMetadataById(historyId: string): Promise<PageHistory> {
