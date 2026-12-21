@@ -851,6 +851,7 @@ export interface PageHistory {
   previousHistoryId: string | null;
   slug: string | null;
   slugId: string | null;
+  sourceLastUpdatedByName: string | null;
   spaceId: string;
   title: string | null;
   updatedAt: Generated<Timestamp>;

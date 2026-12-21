@@ -40,6 +40,24 @@ describe('resolvePageAuthorDisplay', () => {
     expect(resolved.lastUpdatedBy).toBe(lastUpdatedBy);
   });
 
+  it('无绑定用户时用快照名构造显示作者（不回退导入者）', () => {
+    expect(
+      resolvePageAuthorDisplay({
+        creator: null,
+        lastUpdatedBy: null,
+        sourceCreatorName: null,
+        sourceLastUpdatedByName: '8a8284cc90bcab660190be87f2470000',
+      }),
+    ).toMatchObject({
+      creator: null,
+      lastUpdatedBy: {
+        id: '',
+        name: '8a8284cc90bcab660190be87f2470000',
+        avatarUrl: null,
+      },
+    });
+  });
+
   it('不修改输入页面和真实用户对象', () => {
     const page = {
       creator,

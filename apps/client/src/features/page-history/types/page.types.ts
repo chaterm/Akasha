@@ -14,6 +14,7 @@ export interface IPageHistory {
   coverPhoto: string;
   version: number;
   lastUpdatedById: string;
+  sourceLastUpdatedByName?: string | null;
   workspaceId: string;
   createdAt: string;
   updatedAt: string;

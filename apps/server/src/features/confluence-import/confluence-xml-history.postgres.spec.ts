@@ -38,13 +38,13 @@ describePostgres('Confluence history preview and apply (PostgreSQL)', () => {
     await sql`create table users (id text primary key, workspace_id text, deleted_at timestamptz, name text, avatar_url text, email text, user_type text)`.execute(
       db,
     );
-    await sql`create table pages (id text primary key, workspace_id text, space_id text, slug_id text, deleted_at timestamptz, content jsonb)`.execute(
+    await sql`create table pages (id text primary key, workspace_id text, space_id text, slug_id text, deleted_at timestamptz, content jsonb, last_updated_by_id text, source_last_updated_by_name text)`.execute(
       db,
     );
     await sql`create table file_tasks (id text primary key, type text, workspace_id text, space_id text, creator_id text, source text, status text, metadata jsonb, deleted_at timestamptz)`.execute(
       db,
     );
-    await sql`create table page_history (id uuid primary key, page_id text, slug_id text, title text, version int, content jsonb, space_id text, workspace_id text, created_at timestamptz)`.execute(
+    await sql`create table page_history (id uuid primary key, page_id text, slug_id text, title text, version int, content jsonb, space_id text, workspace_id text, created_at timestamptz, last_updated_by_id text, source_last_updated_by_name text)`.execute(
       db,
     );
     await sql`create table attachments (id uuid primary key, file_name text, file_path text, file_ext text, file_size bigint, mime_type text, type text, creator_id text, page_id text, space_id text, ai_chat_id text, workspace_id text, created_at timestamptz, updated_at timestamptz, deleted_at timestamptz)`.execute(
@@ -55,7 +55,7 @@ describePostgres('Confluence history preview and apply (PostgreSQL)', () => {
       ('user', 'ws', 'importer@example.com', 'normal'),
       ('editor-user', 'ws', 'editor@example.com', 'normal'),
       ('uploader-user', 'ws', 'uploader@example.com', 'normal')`.execute(db);
-    await sql`insert into pages (id, workspace_id, space_id, slug_id, content) values ('page', 'ws', 'space', 'slug', '{"original":true}')`.execute(
+    await sql`insert into pages (id, workspace_id, space_id, slug_id, content, last_updated_by_id, source_last_updated_by_name) values ('page', 'ws', 'space', 'slug', '{"original":true}', 'user', 'Snapshot Author')`.execute(
       db,
     );
     await sql`insert into file_tasks (id, type, workspace_id, space_id, creator_id, source, status, metadata) values
@@ -138,13 +138,23 @@ describePostgres('Confluence history preview and apply (PostgreSQL)', () => {
     await service.process(folder, await readTask('apply'), 'same-zip');
     const revisions = await db
       .selectFrom('pageHistory')
-      .select(['id', 'version', 'content', 'lastUpdatedById'])
+      .select([
+        'id',
+        'version',
+        'content',
+        'lastUpdatedById',
+        'sourceLastUpdatedByName',
+      ])
       .orderBy('id', 'desc')
       .execute();
     expect(revisions.map((x) => x.version)).toEqual([2, 1]);
     expect(revisions.map((x) => x.lastUpdatedById)).toEqual([
+      'user',
       'editor-user',
-      'editor-user',
+    ]);
+    expect(revisions.map((x) => x.sourceLastUpdatedByName)).toEqual([
+      'Snapshot Author',
+      null,
     ]);
     expect(
       await db.selectFrom('pages').select('content').executeTakeFirst(),
@@ -170,7 +180,9 @@ describePostgres('Confluence history preview and apply (PostgreSQL)', () => {
     expect(JSON.stringify(revisions[1].content)).toContain(
       'see attachment history',
     );
-    // A separate apply task still references the completed preview.
+    // A separate apply task still references the completed preview. Re-running
+    // must stay idempotent: snapshot authors come from the XML modifier, not
+    // from the page's current author, so they are unchanged on retry.
     const retry = {
       ...(await readTask('apply')),
       id: 'retry',
@@ -181,5 +193,14 @@ describePostgres('Confluence history preview and apply (PostgreSQL)', () => {
       await db.selectFrom('pageHistory').select('id').execute(),
     ).toHaveLength(2);
     expect(storage.uploadStream).toHaveBeenCalledTimes(1);
+    const reauthored = await db
+      .selectFrom('pageHistory')
+      .select(['version', 'sourceLastUpdatedByName'])
+      .orderBy('id', 'desc')
+      .execute();
+    expect(reauthored).toEqual([
+      { version: 2, sourceLastUpdatedByName: 'Snapshot Author' },
+      { version: 1, sourceLastUpdatedByName: null },
+    ]);
   });
 });

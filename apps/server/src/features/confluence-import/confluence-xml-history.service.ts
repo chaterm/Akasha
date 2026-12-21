@@ -37,7 +37,15 @@ import {
 const ATTACHMENT_NAMESPACE = 'a3d872cb-f2fc-45c0-9011-dafa5c8ffc34';
 type Archive = SourceAttachment & { diskPath: string; file: ArchivedFile };
 type Plan = {
-  page: Pick<Page, 'id' | 'slugId' | 'spaceId' | 'workspaceId'>;
+  page: Pick<
+    Page,
+    | 'id'
+    | 'slugId'
+    | 'spaceId'
+    | 'workspaceId'
+    | 'lastUpdatedById'
+    | 'sourceLastUpdatedByName'
+  >;
   revisions: {
     source: ReturnType<typeof parseConfluenceXml>['revisions'][number];
     html: string;
@@ -114,7 +122,7 @@ export class ConfluenceXmlHistoryService {
     const folder = await findXmlFolder(extractDir);
     const xmlPath = path.join(folder, 'entities.xml');
     if ((await fs.stat(xmlPath)).size > MAX_CONFLUENCE_XML_BYTES)
-      throw new Error('entities.xml exceeds 64 MiB');
+      throw new Error('entities.xml exceeds 256 MiB');
     const source = parseConfluenceXml(await fs.readFile(xmlPath));
     const workspaceUsers = await this.db
       .selectFrom('users')
@@ -147,7 +155,14 @@ export class ConfluenceXmlHistoryService {
       );
     const pageRows = await this.db
       .selectFrom('pages')
-      .select(['id', 'slugId', 'spaceId', 'workspaceId'])
+      .select([
+        'id',
+        'slugId',
+        'spaceId',
+        'workspaceId',
+        'lastUpdatedById',
+        'sourceLastUpdatedByName',
+      ])
       .where('id', 'in', [...binding.ids.values()])
       .where('spaceId', '=', task.spaceId)
       .where('workspaceId', '=', task.workspaceId)
@@ -381,7 +396,22 @@ export class ConfluenceXmlHistoryService {
         );
         for (const { source, html } of plan.revisions) {
           const key = `${sourceSpaceId}/${source.objectId}`;
-          if (saved.has(key)) continue;
+          const modifierId = resolveUserId(source.modifier, usersByEmail);
+          const author = {
+            lastUpdatedById: modifierId ?? null,
+            sourceLastUpdatedByName: modifierId
+              ? null
+              : source.modifier?.name?.trim() || null,
+          };
+          if (saved.has(key)) {
+            await trx
+              .updateTable('pageHistory')
+              .set(author)
+              .where('pageId', '=', page.id)
+              .where('confluenceHistoryKey', '=', key)
+              .execute();
+            continue;
+          }
           const content = getProsemirrorContent(
             await this.importer.processHTML(html),
           );
@@ -396,8 +426,7 @@ export class ConfluenceXmlHistoryService {
               title: source.title,
               version: source.version,
               content,
-              lastUpdatedById:
-                resolveUserId(source.modifier, usersByEmail) ?? importerId,
+              ...author,
               spaceId: page.spaceId,
               workspaceId: page.workspaceId,
               createdAt: source.date,
