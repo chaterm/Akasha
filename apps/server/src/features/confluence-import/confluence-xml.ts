@@ -45,7 +45,7 @@ export type SourceAttachment = {
 
 export function parseConfluenceXml(bytes: Uint8Array) {
   if (bytes.byteLength > MAX_CONFLUENCE_XML_BYTES)
-    throw new Error('entities.xml exceeds 64 MiB');
+    throw new Error('entities.xml exceeds 256 MiB');
   const parser = new SaxesParser();
   const records = new Map<string, Map<string, Node>>();
   const stack: Array<Node | null> = [];
@@ -57,7 +57,7 @@ export function parseConfluenceXml(bytes: Uint8Array) {
     throw new Error('XML document type declarations are not allowed');
   });
   parser.on('opentag', ({ name: tag, attributes }) => {
-    if (++elements > 8_000_000 || stack.length >= 64)
+    if (++elements > 3_000_000 || stack.length >= 256)
       throw new Error('entities.xml is too complex');
     const depth = stack.length;
     if (!depth && tag !== 'hibernate-generic')

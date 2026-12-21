@@ -21,8 +21,14 @@ function applyNameOverride(
   sourceName: string | null | undefined,
 ) {
   const normalizedName = normalizeSourceName(sourceName);
-  if (!author || !normalizedName) {
+  if (!normalizedName) {
     return author;
+  }
+
+  // No bound user: show the snapshot name as a standalone author so imported
+  // history can display the original Confluence modifier instead of the importer.
+  if (!author) {
+    return { id: '', name: normalizedName, avatarUrl: null };
   }
 
   return {
