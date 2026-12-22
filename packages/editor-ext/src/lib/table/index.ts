@@ -2,6 +2,7 @@ export * from "./row";
 export * from "./cell";
 export * from "./header";
 export * from "./table";
+export * from "./fit-columns";
 export * from "./dnd";
 export * from "./table-view";
 export * from "./header-pin";

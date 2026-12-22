@@ -511,6 +511,39 @@ describe('ConfluenceImportService stripDynamicMacros', () => {
     expect(out).toContain('<p>后</p>');
   });
 
+  it('removes Content Report Table snapshots and their more-results link', () => {
+    const input = [
+      '<p>前</p>',
+      '<table class="aui content-report-table-macro"><tbody><tr><td>页面</td></tr></tbody></table>',
+      '<div class="more-results"><a href="/dosearchsite.action?queryString=labelText%3Aocr">更多结果</a></div>',
+      '<p>后</p>',
+    ].join('');
+
+    const out = strip(input);
+
+    expect(out).not.toContain('content-report-table-macro');
+    expect(out).not.toContain('more-results');
+    expect(out).not.toContain('dosearchsite.action');
+    expect(out).toContain('<p>前</p>');
+    expect(out).toContain('<p>后</p>');
+  });
+
+  it('removes Confluence create-from-template buttons', () => {
+    const input = [
+      '<p>正文</p>',
+      '<p style="text-align:right"><a class="aui-button create-from-template-button" href="https://doc.intsig.net?createDialogSpaceKey=open">Create file list</a></p>',
+      '<p>后续正文</p>',
+    ].join('');
+
+    const out = strip(input);
+
+    expect(out).not.toContain('create-from-template-button');
+    expect(out).not.toContain('Create file list');
+    expect(out).not.toContain('createDialogSpaceKey');
+    expect(out).toContain('<p>正文</p>');
+    expect(out).toContain('<p>后续正文</p>');
+  });
+
   it('leaves html without dynamic macros unchanged', () => {
     const input = '<p>普通段落</p>';
     const out = strip(input);
@@ -600,6 +633,22 @@ describe('ConfluenceImportService transformMermaidMacros', () => {
   });
 });
 
+describe('ConfluenceImportService transformCodeBlocks', () => {
+  const transform = (html: string): string =>
+    (createHarness().service as any).transformCodeBlocks(html);
+
+  it('converts Confluence md-fences JSON blocks to formatted JSON code blocks', () => {
+    const input =
+      '<pre class="md-fences md-end-block" lang="json"><span>{</span><br/><span>&nbsp;&nbsp;"type": "other"</span><br/><span>}</span></pre>';
+
+    const out = transform(input);
+
+    expect(out).toContain('<code class="language-json">');
+    expect(out).toContain('{\n  "type": "other"\n}');
+    expect(out).not.toContain('md-fences');
+  });
+});
+
 describe('ConfluenceImportService transformNoformatMacros', () => {
   const transform = (html: string): string =>
     (createHarness().service as any).transformNoformatMacros(html);
@@ -627,6 +676,16 @@ describe('ConfluenceImportService transformNoformatMacros', () => {
 
     expect(out).toContain('<code class="language-plaintext">');
     expect(out).toContain('raw\ntext');
+  });
+
+  it('keeps br line breaks inside Confluence preformatted table cells', () => {
+    const input =
+      '<table><tbody><tr><td><pre><span>tp50: 0.02</span><br/><span>tp99: 0.11</span></pre></td></tr></tbody></table>';
+
+    const out = transform(input);
+
+    expect(out).toContain('tp50: 0.02\ntp99: 0.11');
+    expect(out).toContain('<code class="language-plaintext">');
   });
 
   it('does not touch a pre that already has a code child (code macro output)', () => {

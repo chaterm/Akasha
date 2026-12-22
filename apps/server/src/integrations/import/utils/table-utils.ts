@@ -1,7 +1,5 @@
 import { CheerioAPI, Cheerio } from 'cheerio';
 
-const DEFAULT_IMPORT_COL_WIDTH_PX = 150;
-
 function parsePixelWidth(el: Cheerio<any>): number | null {
   const attr = el.attr('width');
   if (attr) {
@@ -55,15 +53,8 @@ export function normalizeTableColumnWidths(
     const firstRow = table.find('> tbody > tr, > thead > tr, > tr').first();
     if (!firstRow.length) return;
 
-    let colWidths = deriveColumnWidths($, table);
-    if (!colWidths) {
-      let count = 0;
-      firstRow.children('td, th').each(function () {
-        count += parseInt($(this).attr('colspan') || '1', 10) || 1;
-      });
-      if (count === 0) return;
-      colWidths = new Array(count).fill(DEFAULT_IMPORT_COL_WIDTH_PX);
-    }
+    const colWidths = deriveColumnWidths($, table);
+    if (!colWidths) return;
 
     let col = 0;
     firstRow.children('td, th').each(function () {

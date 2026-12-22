@@ -264,7 +264,11 @@ export function notionFormatter($: CheerioAPI, $root: Cheerio<any>) {
   $root.find('nav.table_of_contents').remove();
 }
 
-export function unwrapFromParagraph($: CheerioAPI, $node: Cheerio<any>) {
+export function unwrapFromParagraph(
+  $: CheerioAPI,
+  $node: Cheerio<any>,
+  options?: { placeAfter?: boolean },
+) {
   const processedWrappers = new Set<any>();
 
   let $wrapper = $node.closest('p, a');
@@ -288,6 +292,8 @@ export function unwrapFromParagraph($: CheerioAPI, $node: Cheerio<any>) {
 
     if (hasOnlyTargetNode) {
       $wrapper.replaceWith($node);
+    } else if (options?.placeAfter) {
+      $wrapper.after($node);
     } else {
       $wrapper.before($node);
     }

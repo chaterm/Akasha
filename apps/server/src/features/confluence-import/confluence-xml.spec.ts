@@ -20,7 +20,16 @@ describe('Confluence XML space export', () => {
           email: 'editor@example.com',
         },
       },
-      { objectId: '21', pageId: '10', version: 2, modifier: null },
+      {
+        objectId: '21',
+        pageId: '10',
+        version: 2,
+        modifier: {
+          key: 'u3',
+          name: 'Snapshot Author',
+          email: null,
+        },
+      },
       { objectId: '22', pageId: '10', version: 3, body: undefined },
     ]);
     expect(parsed.attachments).toMatchObject([
@@ -70,7 +79,7 @@ describe('Confluence historical body conversion', () => {
       ['old.png', undefined, false],
     ]);
     expect(html).toContain('src="/api/files/111/old.png"');
-    expect(html).toContain('see attachment history');
+    expect(html).not.toContain('see attachment history');
   });
 
   it('preserves rich macro content without retaining executable markup or remote media', () => {
@@ -82,5 +91,42 @@ describe('Confluence historical body conversion', () => {
     expect(html).toContain('<p>hello</p>');
     expect(html).toContain('<a>label</a>');
     expect(html).not.toMatch(/discard me|onclick|javascript:|example\.test/);
+  });
+
+  it('drops dynamic macros that have no historical representation', () => {
+    const html = confluenceStorageToHtml(
+      [
+        '<p>正文</p>',
+        '<ac:structured-macro ac:name="attachments" />',
+        '<ac:structured-macro ac:name="livesearch" />',
+        '<ac:structured-macro ac:name="create-from-template" />',
+        '<ac:structured-macro ac:name="content-report-table" />',
+      ].join(''),
+      () => undefined,
+    );
+
+    expect(html).toContain('<p>正文</p>');
+    expect(html).not.toContain('Confluence attachments');
+    expect(html).not.toContain('Confluence macro: livesearch');
+    expect(html).not.toContain('Confluence macro: create-from-template');
+    expect(html).not.toContain('Confluence macro: content-report-table');
+  });
+
+  it('converts expandable and status macros and drops external image placeholders', () => {
+    const html = confluenceStorageToHtml(
+      [
+        '<ac:structured-macro ac:name="expand"><ac:parameter ac:name="title">版本说明</ac:parameter><ac:rich-text-body><p>历史内容</p></ac:rich-text-body></ac:structured-macro>',
+        '<ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">Green</ac:parameter><ac:parameter ac:name="title">已发布</ac:parameter></ac:structured-macro>',
+        '<ac:image><ri:url ri:value="https://example.test/image.png" /></ac:image>',
+      ].join(''),
+      () => undefined,
+    );
+
+    expect(html).toContain('<details open>');
+    expect(html).toContain('data-type="detailsContent"');
+    expect(html).toContain('data-type="status" data-color="green"');
+    expect(html).toContain('已发布');
+    expect(html).not.toContain('Confluence external image');
+    expect(html).not.toContain('example.test');
   });
 });

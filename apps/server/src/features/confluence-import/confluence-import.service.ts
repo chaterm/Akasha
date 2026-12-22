@@ -35,6 +35,10 @@ import { EnvironmentService } from '../../integrations/environment/environment.s
 import { buildPageUrl } from './confluence-page-url';
 import { transformConfluencePanels } from './confluence-panel.utils';
 import { transformConfluenceFileLists } from './confluence-file-list.utils';
+import {
+  detectConfluenceLegacyLinkPrefix,
+  prefixConfluenceLegacyLinks,
+} from './confluence-legacy-links';
 
 interface ConfluencePageNode {
   id: string;
@@ -119,7 +123,9 @@ export class ConfluenceImportService {
       return;
     }
 
-    const attachmentCandidates = await buildAttachmentCandidates(extractDir);
+    const attachmentCandidates = await buildAttachmentCandidates(extractDir, {
+      includeMarkdown: true,
+    });
 
     await this.assignPositions(pagesMap, fileTask.spaceId);
 
@@ -174,6 +180,7 @@ export class ConfluenceImportService {
             cleanedHtml,
             pageAttachments,
             title: confluenceTitle,
+            legacyLinkPrefix,
           } = this.extractAndClean(rawHtml);
 
           const htmlWithCode = this.transformCodeBlocks(cleanedHtml);
@@ -213,8 +220,14 @@ export class ConfluenceImportService {
               isConfluenceImport: true,
             });
 
+          let htmlForFormatting = htmlWithAttachments;
+          if (legacyLinkPrefix) {
+            const $legacy = cheerioLoad(htmlForFormatting);
+            prefixConfluenceLegacyLinks($legacy, legacyLinkPrefix);
+            htmlForFormatting = $legacy.root().html() ?? htmlForFormatting;
+          }
           const { html: finalHtml, backlinks } = await formatImportHtml({
-            html: htmlWithAttachments,
+            html: htmlForFormatting,
             currentFilePath: page.filePath,
             filePathToPageMetaMap,
             creatorId: fileTask.creatorId,
@@ -458,6 +471,7 @@ export class ConfluenceImportService {
     cleanedHtml: string;
     pageAttachments: AttachmentInfo[];
     title?: string;
+    legacyLinkPrefix?: string;
   } {
     if (!rawHtml) {
       return { cleanedHtml: '', pageAttachments: [] };
@@ -470,6 +484,7 @@ export class ConfluenceImportService {
     const rawTitle = $('#title-heading').text().trim().replace(/\s+/g, ' ');
     const title =
       rawTitle.length > 0 ? stripConfluenceSpacePrefix(rawTitle) : undefined;
+    const legacyLinkPrefix = detectConfluenceLegacyLinkPrefix($);
 
     $('script').remove();
     $('style').remove();
@@ -510,7 +525,7 @@ export class ConfluenceImportService {
       content = $('body').html() ?? '';
     }
 
-    return { cleanedHtml: content, pageAttachments, title };
+    return { cleanedHtml: content, pageAttachments, title, legacyLinkPrefix };
   }
 
   private extractAttachmentMetadata($: CheerioAPI): AttachmentInfo[] {
@@ -562,6 +577,20 @@ export class ConfluenceImportService {
     if (!html) return html;
 
     const $ = cheerioLoad(html);
+
+    $('pre.md-fences').each((_, preEl) => {
+      const $pre = $(preEl);
+      const rawLanguage = ($pre.attr('lang') ?? '').trim().toLowerCase();
+      const language = BRUSH_TO_LANGUAGE[rawLanguage] ?? rawLanguage;
+      const $clone = $pre.clone();
+      $clone.find('br').replaceWith('\n');
+      const code = $clone.text().replace(/\u00a0/g, ' ');
+      const $newPre = $('<pre>');
+      const $code = $('<code>').text(code);
+      if (language) $code.addClass(`language-${language}`);
+      $newPre.append($code);
+      $pre.replaceWith($newPre);
+    });
 
     $('div.code.panel, div.codeContent').each((_, panelEl) => {
       const $panel = $(panelEl);
@@ -627,6 +656,12 @@ export class ConfluenceImportService {
 
     const $ = cheerioLoad(html);
 
+    const readPreText = ($pre: ReturnType<typeof $>) => {
+      const $clone = $pre.clone();
+      $clone.find('br').replaceWith('\n');
+      return $clone.text().replace(/\u00a0/g, ' ');
+    };
+
     const toCodeBlock = (text: string) => {
       const $newPre = $('<pre>');
       const $code = $('<code>').addClass('language-plaintext').text(text);
@@ -638,13 +673,13 @@ export class ConfluenceImportService {
       const $panel = $(el);
       const $pre = $panel.find('pre').first();
       if (!$pre.length) return;
-      $panel.replaceWith(toCodeBlock($pre.text()));
+      $panel.replaceWith(toCodeBlock(readPreText($pre)));
     });
 
     $('pre').each((_, el) => {
       const $pre = $(el);
       if ($pre.find('code').length) return;
-      $pre.replaceWith(toCodeBlock($pre.text()));
+      $pre.replaceWith(toCodeBlock(readPreText($pre)));
     });
 
     return $.root().html() ?? html;
@@ -768,12 +803,32 @@ export class ConfluenceImportService {
       'div.toc-macro', // toc 目录宏:目录本身,正文在其【外部】兄弟节点,可安全删除
       'nav.toc-macro', // toc 的另一种导出容器
       'div.search-macro', // livesearch 搜索框:纯交互组件(form action 指向 Confluence),导入后失效,删除
+      'table.content-report-table-macro', // Content Report Table:导出快照和搜索入口依赖 Confluence,导入后失效,删除
+      'div.more-results', // Content Report Table 的动态查询入口
     ];
-    if (!selectors.some((sel) => html.includes(sel.split('.')[1]))) {
+    const hasTemplateButtons = html.includes('create-from-template-button');
+    if (
+      !hasTemplateButtons &&
+      !selectors.some((sel) => html.includes(sel.split('.')[1]))
+    ) {
       return html;
     }
 
     const $ = cheerioLoad(html);
+    $('a.create-from-template-button').each((_, el) => {
+      const $link = $(el);
+      const $paragraph = $link.closest('p');
+      if (
+        $paragraph.length &&
+        $paragraph.contents().filter((__, child) => {
+          return child.type === 'tag' && child !== $link.get(0);
+        }).length === 0
+      ) {
+        $paragraph.remove();
+      } else {
+        $link.remove();
+      }
+    });
     for (const sel of selectors) {
       $(sel).remove();
     }
@@ -860,7 +915,9 @@ export class ConfluenceImportService {
 
     if (htmlFiles.length === 0) return;
 
-    const attachmentCandidates = await buildAttachmentCandidates(extractDir);
+    const attachmentCandidates = await buildAttachmentCandidates(extractDir, {
+      includeMarkdown: true,
+    });
     const firstPos = await this.pageService.nextPagePosition(fileTask.spaceId);
     const space = await this.db
       .selectFrom('spaces')
@@ -888,6 +945,7 @@ export class ConfluenceImportService {
           cleanedHtml,
           pageAttachments,
           title: confluenceTitle,
+          legacyLinkPrefix,
         } = this.extractAndClean(rawHtml);
         const htmlWithCode = this.transformCodeBlocks(cleanedHtml);
         const htmlWithMermaid = this.transformMermaidMacros(htmlWithCode);
@@ -909,6 +967,9 @@ export class ConfluenceImportService {
           const href = $(el).attr('href') ?? '';
           if (/^\d+\.html$/.test(href)) $(el).removeAttr('href');
         });
+        if (legacyLinkPrefix) {
+          prefixConfluenceLegacyLinks($, legacyLinkPrefix);
+        }
         const htmlWithLinks = $.root().html() ?? htmlWithInlineImages;
 
         const pageId = v7();

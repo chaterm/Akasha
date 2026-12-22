@@ -35,6 +35,21 @@ describe('addUniqueIdsToDoc', () => {
   ].join('');
   const doc = generateJSON(html, tiptapExtensions);
 
+  it('keeps a nested table inside a table cell instead of converting it to a blockquote', () => {
+    const nested = generateJSON(
+      '<table><tbody><tr><td>外层</td><td><div class="table-wrap"><table><tbody><tr><th>授权模块</th><th>模块描述</th></tr><tr><td>v2_taxi_ticket</td><td>v2_出租车发票</td></tr></tbody></table></div></td></tr></tbody></table>',
+      tiptapExtensions,
+    );
+    const outerCell = nested.content?.[0]?.content?.[0]?.content?.[1];
+
+    expect(outerCell?.content?.some((node) => node.type === 'table')).toBe(
+      true,
+    );
+    expect(outerCell?.content?.some((node) => node.type === 'blockquote')).toBe(
+      false,
+    );
+  });
+
   it('gives every addressable block an id, at any depth', () => {
     const result = addUniqueIdsToDoc(doc, tiptapExtensions);
 

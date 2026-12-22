@@ -486,7 +486,7 @@ export class ImportAttachmentService {
           .attr('data-attachment-id', attachmentId);
 
         $a.replaceWith($div);
-        unwrapFromParagraph($, $div);
+        unwrapFromParagraph($, $div, { placeAfter: true });
       }
     }
 
