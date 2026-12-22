@@ -31,6 +31,7 @@ import { QueueJob, QueueName } from '../../queue/constants';
 import { ModuleRef } from '@nestjs/core';
 import { load } from 'cheerio';
 import { normalizeImportHtml } from '../utils/import-formatter';
+import { fitImportedTableColumns } from '../utils/import-table-fit';
 import { Json } from '@akasha/db/types/db';
 import { ErrorCode, errorBody } from '../../../common/errors/error-codes';
 
@@ -152,7 +153,7 @@ export class ImportService {
     try {
       const $ = load(htmlInput);
       normalizeImportHtml($, $.root());
-      return htmlToJson($.html() || '');
+      return fitImportedTableColumns(htmlToJson($.html() || ''));
     } catch (err) {
       throw err;
     }

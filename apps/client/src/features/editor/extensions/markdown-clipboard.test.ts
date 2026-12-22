@@ -1,10 +1,14 @@
 import { Callout, CustomTable, TableView } from "@docmost/editor-ext";
 import { Editor, type JSONContent } from "@tiptap/core";
+import { Fragment } from "@tiptap/pm/model";
 import { TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import { StarterKit } from "@tiptap/starter-kit";
 import { afterEach, describe, expect, it } from "vitest";
 import { MarkdownClipboard } from "./markdown-clipboard";
-import { fitExistingTableColumns } from "../components/table/lib/fit-table-columns";
+import {
+  fitExistingTableColumns,
+  fitPastedTableColumns,
+} from "../components/table/lib/fit-table-columns";
 
 let editor: Editor;
 
@@ -321,6 +325,127 @@ describe("fitting Markdown table columns", () => {
     expect(tableWidths()).toEqual([[88, 88]]);
     expect(editor.state.selection.$from.parent.textContent).toContain(
       "继续编辑",
+    );
+  });
+
+  function nestedTableJson() {
+    return {
+      type: "table",
+      content: [
+        {
+          type: "tableRow",
+          content: [
+            {
+              type: "tableCell",
+              content: [
+                { type: "paragraph", content: [{ type: "text", text: "外层" }] },
+              ],
+            },
+            {
+              type: "tableCell",
+              content: [
+                { type: "paragraph", content: [{ type: "text", text: "说明" }] },
+                {
+                  type: "table",
+                  content: [
+                    {
+                      type: "tableRow",
+                      content: [
+                        {
+                          type: "tableHeader",
+                          content: [
+                            {
+                              type: "paragraph",
+                              content: [{ type: "text", text: "模块" }],
+                            },
+                          ],
+                        },
+                        {
+                          type: "tableHeader",
+                          content: [
+                            {
+                              type: "paragraph",
+                              content: [{ type: "text", text: "说明" }],
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                    {
+                      type: "tableRow",
+                      content: [
+                        {
+                          type: "tableCell",
+                          content: [
+                            {
+                              type: "paragraph",
+                              content: [{ type: "text", text: "短" }],
+                            },
+                          ],
+                        },
+                        {
+                          type: "tableCell",
+                          content: [
+                            {
+                              type: "paragraph",
+                              content: [{ type: "text", text: longText }],
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+  }
+
+  it("fits nested tables inner first and sizes the outer column for them", () => {
+    createEditor([{ type: "paragraph" }], 1);
+    Object.defineProperty(editor.view.dom, "clientWidth", { value: 721 });
+    const table = editor.schema.nodeFromJSON(nestedTableJson());
+    const fitted = fitPastedTableColumns(
+      Fragment.from(table),
+      editor.view.dom,
+    );
+    const outer = fitted.firstChild!;
+    const cells = outer.firstChild!.content.content;
+    expect(outer.attrs.contentFitColumns).toBe(true);
+    expect(cells.map((cell) => cell.attrs.colwidth)).toEqual([[88], [440]]);
+    const inner = cells[1].child(1);
+    expect(inner.type.name).toBe("table");
+    expect(inner.attrs.contentFitColumns).toBe(true);
+    expect(
+      inner.firstChild!.content.content.map((cell) => cell.attrs.colwidth),
+    ).toEqual([[88], [320]]);
+  });
+
+  it("refits an existing nested table and updates inner columns before outer ones", () => {
+    createEditor([nestedTableJson() as JSONContent], 1);
+    Object.defineProperty(editor.view.nodeDOM(0)!, "clientWidth", {
+      value: 721,
+    });
+
+    expect(fitExistingTableColumns(editor, 0)).toBe(true);
+    const outer = editor.state.doc.firstChild!;
+    const cells = outer.firstChild!.content.content;
+    expect(outer.attrs.contentFitColumns).toBe(true);
+    expect(cells.map((cell) => cell.attrs.colwidth)).toEqual([[88], [440]]);
+    const inner = cells[1].child(1);
+    expect(inner.attrs.contentFitColumns).toBe(true);
+    expect(
+      inner.firstChild!.content.content.map((cell) => cell.attrs.colwidth),
+    ).toEqual([[88], [320]]);
+
+    expect(editor.commands.undo()).toBe(true);
+    const reverted = editor.state.doc.firstChild!;
+    expect(reverted.attrs.contentFitColumns).toBe(false);
+    expect(reverted.firstChild!.content.content[1].child(1).attrs.contentFitColumns).toBe(
+      false,
     );
   });
 });

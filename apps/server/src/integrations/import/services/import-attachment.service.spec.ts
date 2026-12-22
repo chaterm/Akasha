@@ -80,4 +80,30 @@ describe('ImportAttachmentService.processAttachments', () => {
     expect(pdfNames).toEqual(['附件一.pdf', '附件二.pdf']);
     expect($('div[data-type="attachment"]')).toHaveLength(0);
   });
+
+  it('keeps an inline attachment after the paragraph text that introduces it', async () => {
+    const html =
+      '<table><tbody><tr><td><p>安装说明文档可见附件列表：<a href="attachments/100/readme.md">readme.md</a></p></td></tr></tbody></table>';
+    await fs.writeFile(
+      path.join(extractDir, 'attachments/100/readme.md'),
+      'readme',
+    );
+
+    const result = await createService().processAttachments({
+      html,
+      pageRelativePath: '100.html',
+      extractDir,
+      pageId: 'page-1',
+      fileTask: { workspaceId: 'ws-1' } as never,
+      attachmentCandidates: await buildAttachmentCandidates(extractDir, {
+        includeMarkdown: true,
+      }),
+      pageAttachments: [],
+      isConfluenceImport: true,
+    });
+
+    const $ = load(result);
+    expect($('td').text().startsWith('安装说明文档可见附件列表：')).toBe(true);
+    expect($('td > div[data-type="attachment"]')).toHaveLength(1);
+  });
 });

@@ -28,6 +28,7 @@ export function logSlowImportPage(input: {
 
 export async function buildAttachmentCandidates(
   extractDir: string,
+  options: { includeMarkdown?: boolean } = {},
 ): Promise<Map<string, string>> {
   const map = new Map<string, string>();
   async function walk(dir: string) {
@@ -36,7 +37,11 @@ export async function buildAttachmentCandidates(
       if (ent.isDirectory()) {
         await walk(abs);
       } else {
-        if (['.md', '.html'].includes(path.extname(ent.name).toLowerCase())) {
+        const extension = path.extname(ent.name).toLowerCase();
+        if (extension === '.html') {
+          continue;
+        }
+        if (extension === '.md' && !options.includeMarkdown) {
           continue;
         }
 

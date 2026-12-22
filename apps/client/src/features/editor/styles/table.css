@@ -11,6 +11,11 @@
   }
 }
 
+.ProseMirror .tableWrapper .tableWrapper {
+  margin-left: 8px;
+  margin-right: 8px;
+}
+
 .table-dnd-preview {
   padding: 0;
   background-color: rgba(255, 255, 255, 0.3);
@@ -150,26 +155,30 @@
    the editor (app shell header, page header, fixed toolbar). */
 
 .tableWrapper.tableWrapperNoOverflow,
-.tableWrapper.tableWrapperNoOverflow table {
+.tableWrapper.tableWrapperNoOverflow > table {
   overflow: visible;
 }
 
-.tableWrapper.tableHeaderPinned table tr:first-child {
+.tableWrapper.tableHeaderPinned > table > tbody > tr:first-child,
+.tableWrapper.tableHeaderPinned > table > tr:first-child {
   z-index: 2;
 }
 
-.tableWrapper.tableWrapperNoOverflow.tableHeaderPinned table tr:first-child {
+.tableWrapper.tableWrapperNoOverflow.tableHeaderPinned > table > tbody > tr:first-child,
+.tableWrapper.tableWrapperNoOverflow.tableHeaderPinned > table > tr:first-child {
   position: sticky;
   top: var(--editor-pin-offset, 90px);
 }
 
-.tableWrapper.tableHeaderPinned:not(.tableWrapperNoOverflow) table tr:first-child {
+.tableWrapper.tableHeaderPinned:not(.tableWrapperNoOverflow) > table > tbody > tr:first-child,
+.tableWrapper.tableHeaderPinned:not(.tableWrapperNoOverflow) > table > tr:first-child {
   position: relative;
   transform: translateY(var(--table-pin-offset, 0px));
 }
 
 @media print {
-  .tableWrapper.tableHeaderPinned table tr:first-child {
+  .tableWrapper.tableHeaderPinned > table > tbody > tr:first-child,
+  .tableWrapper.tableHeaderPinned > table > tr:first-child {
     position: static;
     transform: none;
   }

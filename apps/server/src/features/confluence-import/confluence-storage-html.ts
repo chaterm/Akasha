@@ -15,6 +15,18 @@ const drop = new Set([
   'math',
   'template',
 ]);
+const dynamicMacrosWithoutHistory = new Set([
+  'attachments',
+  'livesearch',
+  'create-from-template',
+  'content-report-table',
+  'toc',
+  'children',
+  'pagetree',
+  'change-history',
+  'include',
+  'gallery',
+]);
 export type ArchivedFile = {
   id: string;
   url: string;
@@ -65,8 +77,7 @@ export function confluenceStorageToHtml(
         ref.attr('ri:version-at-save') ?? ref.attr('ri:version'),
         !ref.children().length,
       );
-      if (!file)
-        return `<span>[Confluence attachment: ${escape(name)} — see attachment history]</span>`;
+      if (!file) return '';
       const url = escape(file.url);
       if (image && /^image\/(?:png|jpeg|gif|webp)$/.test(file.mime)) {
         return `<img src="${url}" alt="${escape(file.name)}" data-attachment-id="${file.id}">`;
@@ -77,7 +88,7 @@ export function confluenceStorageToHtml(
     if (tag === 'ac:image' || tag === 'ac:link') {
       const ref = el.children('ri\\:attachment').first();
       if (ref.length) return renderAttachment(ref, tag === 'ac:image');
-      if (tag === 'ac:image') return '<span>[Confluence external image]</span>';
+      if (tag === 'ac:image') return '';
       const named = el.children('ri\\:page').first().attr('ri:content-title');
       const label = children().trim();
       return label || escape(named ?? '');
@@ -90,11 +101,34 @@ export function confluenceStorageToHtml(
         .map((x) => render(x, depth + 1))
         .join('');
       const plain = el.children('ac\\:plain-text-body').text();
-      if (macro === 'attachments')
-        return '<p>[Confluence attachments — see attachment history]</p>';
-      if (macro === 'toc' || macro === 'children') return '';
+      if (dynamicMacrosWithoutHistory.has(macro)) return '';
+      if (macro === 'expand') {
+        if (!rich) return '';
+        const title = macroParameter(el, 'title') || 'Details';
+        return `<details open><summary>${escape(title)}</summary><div data-type="detailsContent">${rich}</div></details>`;
+      }
+      if (macro === 'status') {
+        const title = macroParameter(el, 'title');
+        if (!title) return '';
+        const colour = macroParameter(el, 'colour').toLowerCase();
+        const color =
+          colour === 'green'
+            ? 'green'
+            : colour === 'red'
+              ? 'red'
+              : colour === 'blue'
+                ? 'blue'
+                : colour === 'grey' || colour === 'gray'
+                  ? 'gray'
+                  : colour === 'yellow'
+                    ? 'yellow'
+                    : 'gray';
+        return `<span data-type="status" data-color="${color}">${escape(title)}</span>`;
+      }
       if (macro === 'code' || macro === 'noformat')
         return `<pre><code>${escape(plain)}</code></pre>`;
+      if (macro === 'markdown')
+        return plain ? `<pre><code>${escape(plain)}</code></pre>` : rich;
       const tone = {
         info: 'info',
         tip: 'success',
@@ -106,12 +140,7 @@ export function confluenceStorageToHtml(
       const file = el.find('ri\\:attachment').first();
       if (macro === 'view-file' && file.length)
         return renderAttachment(file, false);
-      return (
-        rich ||
-        (plain
-          ? `<p>${escape(plain)}</p>`
-          : `<p>[Confluence macro: ${escape(macro)}]</p>`)
-      );
+      return rich || (plain ? `<p>${escape(plain)}</p>` : '');
     }
     if (tag === 'ac:task-list') return `<ul>${children()}</ul>`;
     if (tag === 'ac:task') return `<li>${children()}</li>`;
@@ -141,4 +170,15 @@ export function confluenceStorageToHtml(
     .toArray()
     .map((node) => render(node, 0))
     .join('');
+}
+
+function macroParameter(el: any, name: string): string {
+  return (
+    el
+      .children('ac\\:parameter')
+      .filter((_, node) => (node as any).attribs?.['ac:name'] === name)
+      .first()
+      .text()
+      .trim() || ''
+  );
 }
