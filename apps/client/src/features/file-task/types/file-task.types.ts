@@ -26,6 +26,9 @@ export interface ConfluenceXmlImportReport {
   missingBodies: number;
   draftsSkipped: number;
   attachmentVersions: number;
+  pendingAttachmentVersions: number;
+  currentAttachments: number;
+  historyOnlyAttachments: number;
   snapshotFiles: number;
   missingFiles: number;
   unresolvedReferences: number;

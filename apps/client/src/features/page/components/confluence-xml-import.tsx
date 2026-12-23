@@ -55,6 +55,7 @@ export function ConfluenceXmlImport({
     if (!task?.apply || result?.status !== "success") return;
     queryClient.invalidateQueries({ queryKey: ["page-attachments"] });
     queryClient.invalidateQueries({ queryKey: ["page-history-list"] });
+    queryClient.invalidateQueries({ queryKey: ["page-history"] });
     queryClient.invalidateQueries({ queryKey: ["page-history-diff"] });
   }, [queryClient, result?.status, task?.apply]);
 
@@ -160,7 +161,7 @@ export function ConfluenceXmlImport({
             {task.apply ? (
               <Text size="sm">
                 {t(
-                  "Added {{pages}} page versions and {{files}} archived files.",
+                  "Added {{pages}} page versions and {{files}} historical attachments.",
                   {
                     pages: report.insertedVersions,
                     files: report.insertedFiles,
@@ -181,13 +182,18 @@ export function ConfluenceXmlImport({
                 </Text>
                 <Text size="sm">
                   {t(
-                    "{{pages}} page versions · {{files}} older attachment versions · {{linked}} other files needed by snapshots",
+                    "{{pages}} page versions · {{files}} older attachment versions · {{current}} current attachments in XML",
                     {
                       pages: report.pageVersions,
                       files: report.attachmentVersions,
-                      linked: report.snapshotFiles,
+                      current: report.currentAttachments,
                     },
                   )}
+                </Text>
+                <Text size="sm">
+                  {t("New historical attachments to import: {{count}}", {
+                    count: report.pendingAttachmentVersions,
+                  })}
                 </Text>
                 {report.unmatchedPageIds?.length > 0 && (
                   <Text
@@ -213,10 +219,26 @@ export function ConfluenceXmlImport({
                 </Text>
               </>
             )}
+            <Text size="sm">
+              {t(
+                "Current attachments reused by page versions: {{count}}. Only historical attachments are added.",
+                { count: report.snapshotFiles },
+              )}
+            </Text>
+            {report.historyOnlyAttachments > 0 && (
+              <Text size="sm">
+                {t(
+                  "Additional files archived for historical pages only: {{count}}",
+                  {
+                    count: report.historyOnlyAttachments,
+                  },
+                )}
+              </Text>
+            )}
             {report.unresolvedReferences > 0 && (
               <Text size="xs" c="dimmed">
                 {t(
-                  "{{total}} attachment references could not be confirmed. The archive is available under Attachments → Historical attachments.",
+                  "{{total}} inline attachment references could not be resolved.",
                   { total: report.unresolvedReferences },
                 )}
               </Text>

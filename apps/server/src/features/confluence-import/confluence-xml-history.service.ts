@@ -1,9 +1,10 @@
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { InjectKysely } from 'nestjs-kysely';
+import { createHash } from 'node:crypto';
 import { createReadStream, promises as fs, Stats } from 'node:fs';
 import * as path from 'node:path';
 import { v5, v7 } from 'uuid';
-import { FileTask, Page } from '@akasha/db/types/entity.types';
+import { Attachment, FileTask, Page } from '@akasha/db/types/entity.types';
 import { Json, JsonObject } from '@akasha/db/types/db';
 import { KyselyDB } from '@akasha/db/types/kysely.types';
 import { getMimeType, sanitizeFileName } from '../../common/helpers';
@@ -18,6 +19,7 @@ import {
 } from '../../core/casl/interfaces/space-ability.type';
 import { PageAccessService } from '../../core/page/page-access/page-access.service';
 import { ImportService } from '../../integrations/import/services/import.service';
+import { importedAttachmentName } from '../../integrations/import/utils/import.utils';
 import {
   FileImportSource,
   FileTaskStatus,
@@ -32,10 +34,21 @@ import {
 import {
   ArchivedFile,
   confluenceStorageToHtml,
+  hasLeakedConfluenceMarkup,
+  repairHistoricalEntities,
 } from './confluence-storage-html';
 
 const ATTACHMENT_NAMESPACE = 'a3d872cb-f2fc-45c0-9011-dafa5c8ffc34';
 type Archive = SourceAttachment & { diskPath: string; file: ArchivedFile };
+type CurrentFile = Pick<
+  Attachment,
+  'id' | 'fileName' | 'filePath' | 'fileSize' | 'mimeType'
+>;
+type Candidate = {
+  source: SourceAttachment;
+  current?: ArchivedFile;
+  archive?: Archive;
+};
 type Plan = {
   page: Pick<
     Page,
@@ -49,9 +62,94 @@ type Plan = {
   revisions: {
     source: ReturnType<typeof parseConfluenceXml>['revisions'][number];
     html: string;
+    historyOnlyIds: Set<string>;
+    lists: string[][];
   }[];
-  files: Map<string, Archive>;
+  archives: Map<string, Archive>;
+  byName: Map<string, Candidate[]>;
+  byAttachment: Map<string, Candidate[]>;
+  current: CurrentFile[];
 };
+
+// A file can occur both inline and in one or more lists. Checking just the
+// set of attachment IDs misses an absent list, a stale row or a missing date.
+function snapshotNeedsRepair(
+  content: Json,
+  revision: Plan['revisions'][number],
+) {
+  const inline = new Set<string>();
+  const lists: string[][] = [];
+  function visit(value: Json) {
+    const node = obj(value);
+    if (node.type === 'fileList') {
+      const rows = Array.isArray(node.content) ? node.content : [];
+      lists.push(
+        rows.map((row) => {
+          const attrs = obj(obj(row).attrs);
+          return `${attrs.attachmentId}/${attrs.modifiedAt}`;
+        }),
+      );
+      return;
+    }
+    const fileId = obj(node.attrs).attachmentId;
+    if (typeof fileId === 'string') inline.add(fileId);
+    if (Array.isArray(node.content)) node.content.forEach(visit);
+  }
+  visit(content);
+  return (
+    lists.length !== revision.lists.length ||
+    lists.some(
+      (list, i) =>
+        list.length !== revision.lists[i].length ||
+        list.some((row, j) => row !== revision.lists[i][j]),
+    ) ||
+    [...revision.historyOnlyIds].some((id) => !inline.has(id)) ||
+    (revision.source.body.includes('<![CDATA[') &&
+      hasLeakedConfluenceMarkup(content))
+  );
+}
+
+async function fileDigest(stream: AsyncIterable<Buffer>) {
+  const hash = createHash('sha256');
+  for await (const chunk of stream) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+// HTML imports normalize whitespace and extension case. A name and size
+// match alone cannot establish that an existing file has the right bytes.
+async function matchCurrentFile(
+  storage: StorageService,
+  files: CurrentFile[],
+  diskPath: string,
+  name: string,
+  size: number,
+): Promise<ArchivedFile | undefined> {
+  const htmlName = importedAttachmentName(name);
+  const candidates = files.filter(
+    (f) =>
+      (f.fileName === name || f.fileName === htmlName) &&
+      f.fileSize != null &&
+      Number(f.fileSize) === size,
+  );
+  if (!candidates.length) return;
+  const digest = await fileDigest(createReadStream(diskPath));
+  for (const candidate of candidates) {
+    try {
+      const stream = await storage.readStream(candidate.filePath);
+      if ((await fileDigest(stream)) !== digest) continue;
+    } catch (error) {
+      if (!(await storage.exists(candidate.filePath))) continue;
+      throw error;
+    }
+    return {
+      id: candidate.id,
+      url: `/api/files/${candidate.id}/${encodeURIComponent(candidate.fileName)}`,
+      name,
+      mime: candidate.mimeType || getMimeType(name),
+      size,
+    };
+  }
+}
 
 function obj(value: Json | undefined): JsonObject {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -185,10 +283,35 @@ export class ConfluenceXmlHistoryService {
         restrictedPages++;
         continue;
       }
-      plans.set(sourceId, { page, revisions: [], files: new Map() });
+      plans.set(sourceId, {
+        page,
+        revisions: [],
+        archives: new Map(),
+        byName: new Map(),
+        byAttachment: new Map(),
+        current: [],
+      });
     }
     if (!plans.size)
       throw new Error('No matching editable pages found for Confluence XML');
+
+    const byPage = new Map(
+      [...plans.values()].map((plan) => [plan.page.id, plan]),
+    );
+    const currentFiles = await this.db
+      .selectFrom('attachments')
+      .select(['id', 'pageId', 'fileName', 'fileSize', 'filePath', 'mimeType'])
+      .where('workspaceId', '=', task.workspaceId)
+      .where('spaceId', '=', task.spaceId)
+      .where('pageId', 'in', [...byPage.keys()])
+      .where('type', '=', AttachmentType.File)
+      .where('deletedAt', 'is', null)
+      .where('archivedAt', 'is', null)
+      .where('confluenceVersion', 'is', null)
+      .orderBy('id')
+      .execute();
+    for (const file of currentFiles)
+      byPage.get(file.pageId)?.current.push(file);
 
     const report = {
       sourcePages: source.pageIds.size,
@@ -204,14 +327,14 @@ export class ConfluenceXmlHistoryService {
       unresolvedReferences: 0,
       pageVersions: 0,
       attachmentVersions: 0,
+      pendingAttachmentVersions: 0,
+      currentAttachments: 0,
+      historyOnlyAttachments: 0,
       snapshotFiles: 0,
       insertedVersions: 0,
       insertedFiles: 0,
     };
-    const byName = new Map<
-      string,
-      { source: SourceAttachment; archive?: Archive }[]
-    >();
+    const reused = new Set<string>();
     for (const item of source.attachments) {
       const plan = plans.get(item.pageId);
       if (!plan) continue;
@@ -220,6 +343,28 @@ export class ConfluenceXmlHistoryService {
       const safeName =
         sanitizeFileName(item.fileName, { preserveSpaces: true }) ||
         'attachment';
+      const candidate: Candidate = { source: item };
+      const candidates = plan.byName.get(item.fileName) ?? [];
+      candidates.push(candidate);
+      plan.byName.set(item.fileName, candidates);
+      const versions = plan.byAttachment.get(item.mainId) ?? [];
+      versions.push(candidate);
+      plan.byAttachment.set(item.mainId, versions);
+      if (!item.historical) report.currentAttachments++;
+      if (!stat?.isFile()) {
+        report.missingFiles++;
+        continue;
+      }
+      if (!item.historical) {
+        candidate.current = await matchCurrentFile(
+          this.storage,
+          plan.current,
+          diskPath,
+          safeName,
+          stat.size,
+        );
+        if (candidate.current) continue;
+      }
       const id = v5(
         `${plan.page.id}/${source.spaceId}/${item.relativePath}`,
         ATTACHMENT_NAMESPACE,
@@ -229,16 +374,23 @@ export class ConfluenceXmlHistoryService {
         name: safeName,
         url: `/api/files/${id}/${encodeURIComponent(safeName)}`,
         mime: getMimeType(safeName),
-        size: stat?.size ?? 0,
+        size: stat.size,
       };
-      const archive = stat?.isFile() ? { ...item, diskPath, file } : undefined;
-      const key = `${item.pageId}/${item.fileName}`;
-      const candidates = byName.get(key) ?? [];
-      candidates.push({ source: item, archive });
-      byName.set(key, candidates);
+      candidate.archive = { ...item, diskPath, file };
+      // Old versions are always archived. A current XML file absent from the
+      // HTML import is archived only if a revision actually references it.
       if (item.historical) {
-        if (archive) plan.files.set(id, archive);
-        else report.missingFiles++;
+        plan.archives.set(id, candidate.archive);
+        report.attachmentVersions++;
+      }
+    }
+    for (const plan of plans.values()) {
+      for (const candidates of plan.byAttachment.values()) {
+        candidates.sort(
+          (a, b) =>
+            b.source.date.getTime() - a.source.date.getTime() ||
+            b.source.version - a.source.version,
+        );
       }
     }
     for (const revision of source.revisions) {
@@ -248,36 +400,78 @@ export class ConfluenceXmlHistoryService {
         report.missingBodies++;
         continue;
       }
+      const historyOnlyIds = new Set<string>();
+      const lists: string[][] = [];
+      const resolveFile = ({ current, archive }: Candidate) => {
+        if (current) {
+          reused.add(current.id);
+          return current;
+        }
+        if (!archive) return undefined;
+        plan.archives.set(archive.file.id, archive);
+        return archive.file;
+      };
       const html = confluenceStorageToHtml(
         revision.body,
-        (name, version, samePage) => {
-          const candidates = samePage
-            ? (byName.get(`${revision.pageId}/${name}`) ?? [])
-            : [];
-          const matches =
-            version === undefined
-              ? candidates
-              : candidates.filter((x) => String(x.source.version) === version);
-          const archive =
-            matches.length === 1 &&
-            (version !== undefined || matches[0].source.canResolveByName)
-              ? matches[0].archive
-              : undefined;
-          if (!archive) {
-            report.unresolvedReferences++;
-            return undefined;
-          }
-          plan.files.set(archive.file.id, archive);
-          return archive.file;
-        },
+        Object.assign(
+          (name: string, version?: string, samePage?: boolean) => {
+            const candidates = samePage ? (plan.byName.get(name) ?? []) : [];
+            const matches =
+              version === undefined
+                ? candidates
+                : candidates.filter(
+                    (x) => String(x.source.version) === version,
+                  );
+            const match =
+              matches.length === 1 &&
+              (version !== undefined || matches[0].source.canResolveByName)
+                ? matches[0]
+                : undefined;
+            const file = match && resolveFile(match);
+            if (file && match.archive && !match.source.historical)
+              historyOnlyIds.add(file.id);
+            if (!file) report.unresolvedReferences++;
+            return file;
+          },
+          {
+            list: () => {
+              const files: ArchivedFile[] = [];
+              for (const candidates of plan.byAttachment.values()) {
+                const latest = candidates.find(
+                  (c) => c.source.date <= revision.date,
+                );
+                if (!latest) continue;
+                const file = resolveFile(latest);
+                if (file)
+                  files.push({
+                    ...file,
+                    modifiedAt: latest.source.date.toISOString().slice(0, 10),
+                  });
+              }
+              lists.push(files.map((file) => `${file.id}/${file.modifiedAt}`));
+              return files;
+            },
+          },
+        ),
       );
-      plan.revisions.push({ source: revision, html });
+      plan.revisions.push({ source: revision, html, historyOnlyIds, lists });
       report.pageVersions++;
     }
+    report.snapshotFiles = reused.size;
+    const archivedRows = await this.db
+      .selectFrom('attachments')
+      .select(['id', 'pageId'])
+      .where('workspaceId', '=', task.workspaceId)
+      .where('spaceId', '=', task.spaceId)
+      .where('pageId', 'in', [...byPage.keys()])
+      .where('confluenceVersion', 'is not', null)
+      .execute();
+    const archived = new Map(archivedRows.map((row) => [row.id, row.pageId]));
     for (const plan of plans.values()) {
-      for (const item of plan.files.values()) {
-        if (item.historical) report.attachmentVersions++;
-        else report.snapshotFiles++;
+      for (const [id, archive] of plan.archives) {
+        if (!archive.historical) report.historyOnlyAttachments++;
+        if (archived.get(id) !== plan.page.id)
+          report.pendingAttachmentVersions++;
       }
     }
     const bindingHash = v5(
@@ -289,7 +483,7 @@ export class ConfluenceXmlHistoryService {
       if (preview.bindingHash !== bindingHash)
         throw new Error('The target pages changed; run a new preview');
       for (const plan of plans.values()) {
-        if (!plan.revisions.length && !plan.files.size) continue;
+        if (!plan.revisions.length && !plan.archives.size) continue;
         const inserted = await this.applyPage(
           plan,
           source.spaceId,
@@ -338,7 +532,7 @@ export class ConfluenceXmlHistoryService {
           throw new Error('The target page was moved or deleted during import');
         let files = 0;
         let versions = 0;
-        const fileIds = [...plan.files.keys()];
+        const fileIds = [...plan.archives.keys()];
         const existingFiles = new Set(
           fileIds.length
             ? (
@@ -358,7 +552,7 @@ export class ConfluenceXmlHistoryService {
           date,
           version,
           creator,
-        } of plan.files.values()) {
+        } of plan.archives.values()) {
           if (existingFiles.has(file.id)) continue;
           const filePath = `${page.workspaceId}/files/${file.id}/${v7()}/${file.name}`;
           uploads.push(filePath);
@@ -394,7 +588,8 @@ export class ConfluenceXmlHistoryService {
               .execute()
           ).map((x) => x.confluenceHistoryKey),
         );
-        for (const { source, html } of plan.revisions) {
+        for (const revision of plan.revisions) {
+          const { source, html } = revision;
           const key = `${sourceSpaceId}/${source.objectId}`;
           const modifierId = resolveUserId(source.modifier, usersByEmail);
           const author = {
@@ -404,11 +599,25 @@ export class ConfluenceXmlHistoryService {
               : source.modifier?.name?.trim() || null,
           };
           if (saved.has(key)) {
-            await trx
+            const update = trx
               .updateTable('pageHistory')
               .set(author)
               .where('pageId', '=', page.id)
-              .where('confluenceHistoryKey', '=', key)
+              .where('confluenceHistoryKey', '=', key);
+            const { id, content } = await update
+              .returning(['id', 'content'])
+              .executeTakeFirstOrThrow();
+            // Earlier imports skipped files that were only used in history.
+            // Retain the original node IDs when the snapshot is already complete.
+            const rebuild = snapshotNeedsRepair(content, revision);
+            if (!rebuild && !repairHistoricalEntities(content)) continue;
+            const repaired = rebuild
+              ? getProsemirrorContent(await this.importer.processHTML(html))
+              : content;
+            await trx
+              .updateTable('pageHistory')
+              .set({ content: repaired })
+              .where('id', '=', id)
               .execute();
             continue;
           }
