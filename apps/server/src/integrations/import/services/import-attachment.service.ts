@@ -7,13 +7,16 @@ import { StorageService } from '../../storage/storage.service';
 import { createReadStream } from 'node:fs';
 import { promises as fs } from 'fs';
 import { Readable } from 'stream';
-import { getMimeType, sanitizeFileName } from '../../../common/helpers';
+import { getMimeType } from '../../../common/helpers';
 import { v7 } from 'uuid';
 import { FileTask } from '@akasha/db/types/entity.types';
 import { getAttachmentFolderPath } from '../../../core/attachment/attachment.utils';
 import { AttachmentType } from '../../../core/attachment/attachment.constants';
 import { unwrapFromParagraph } from '../utils/import-formatter';
-import { resolveRelativeAttachmentPath } from '../utils/import.utils';
+import {
+  importedAttachmentName,
+  resolveRelativeAttachmentPath,
+} from '../utils/import.utils';
 import { imageDimensionsFromData } from 'image-dimensions';
 import { load } from 'cheerio';
 import pLimit from 'p-limit';
@@ -207,8 +210,7 @@ export class ImportAttachmentService {
       const baseName = realName || path.basename(abs);
       const ext = path.extname(baseName);
 
-      const fileNameWithExt =
-        sanitizeFileName(path.basename(baseName, ext)) + ext.toLowerCase();
+      const fileNameWithExt = importedAttachmentName(baseName);
 
       const storageFilePath = `${getAttachmentFolderPath(
         AttachmentType.File,

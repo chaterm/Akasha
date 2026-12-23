@@ -31,13 +31,13 @@ describe('ImportAttachmentService.processAttachments', () => {
     await fs.rm(extractDir, { recursive: true, force: true });
   });
 
-  function createService() {
+  function createService(upload = jest.fn(async () => true)) {
     const service = new ImportAttachmentService(
       {} as never,
       {} as never,
       {} as never,
     );
-    (service as any).uploadWithRetry = async () => true;
+    service['uploadWithRetry'] = upload;
     return service;
   }
 
@@ -79,6 +79,38 @@ describe('ImportAttachmentService.processAttachments', () => {
       .map((el) => $(el).attr('data-name'));
     expect(pdfNames).toEqual(['附件一.pdf', '附件二.pdf']);
     expect($('div[data-type="attachment"]')).toHaveLength(0);
+  });
+
+  it('uploads a Confluence HTML attachment once and keeps its original name', async () => {
+    const href = 'attachments/100/103.html';
+    await fs.writeFile(path.join(extractDir, href), '<p>Report</p>');
+    const upload = jest.fn(async () => true);
+    const service = createService(upload);
+
+    const result = await service.processAttachments({
+      html: '<p><a href="/download/attachments/100/report.html?version=1">Report</a></p>',
+      pageRelativePath: '100.html',
+      extractDir,
+      pageId: 'page-1',
+      fileTask: { workspaceId: 'ws-1' } as never,
+      attachmentCandidates: await buildAttachmentCandidates(extractDir, {
+        includeHtml: true,
+      }),
+      pageAttachments: [
+        { href, fileName: 'report.html', mimeType: 'text/html' },
+      ],
+      isConfluenceImport: true,
+    });
+
+    const $ = load(result);
+    const file = $('div[data-type="attachment"]');
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect($('a')).toHaveLength(0);
+    expect(file).toHaveLength(1);
+    expect(file.attr('data-attachment-name')).toBe('report.html');
+    expect(file.attr('data-attachment-url')).toMatch(
+      /^\/api\/files\/[^/]+\/report\.html$/,
+    );
   });
 
   it('keeps an inline attachment after the paragraph text that introduces it', async () => {
