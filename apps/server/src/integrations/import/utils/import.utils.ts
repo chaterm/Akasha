@@ -1,11 +1,17 @@
 import { Logger } from '@nestjs/common';
 import { promises as fs } from 'fs';
 import * as path from 'path';
+import { sanitizeFileName } from '../../../common/helpers/utils';
 import { ExportMetadata } from '../../../common/helpers/types/export-metadata.types';
 
 const logger = new Logger('ImportUtils');
 
 export const SLOW_IMPORT_PAGE_MS = 5_000;
+
+export function importedAttachmentName(name: string) {
+  const ext = path.extname(name);
+  return sanitizeFileName(path.basename(name, ext)) + ext.toLowerCase();
+}
 
 export function logSlowImportPage(input: {
   fileTaskId: string;
@@ -28,7 +34,7 @@ export function logSlowImportPage(input: {
 
 export async function buildAttachmentCandidates(
   extractDir: string,
-  options: { includeMarkdown?: boolean } = {},
+  options: { includeMarkdown?: boolean; includeHtml?: boolean } = {},
 ): Promise<Map<string, string>> {
   const map = new Map<string, string>();
   async function walk(dir: string) {
@@ -38,7 +44,7 @@ export async function buildAttachmentCandidates(
         await walk(abs);
       } else {
         const extension = path.extname(ent.name).toLowerCase();
-        if (extension === '.html') {
+        if (extension === '.html' && !options.includeHtml) {
           continue;
         }
         if (extension === '.md' && !options.includeMarkdown) {

@@ -50,6 +50,7 @@ export function NotificationPopover() {
   return (
     <Popover
       position="bottom-end"
+      middlewares={{ size: { padding: 8 } }}
       shadow="lg"
       opened={opened}
       onChange={setOpened}
@@ -83,7 +84,11 @@ export function NotificationPopover() {
 
       <Popover.Dropdown
         p={0}
-        style={{ width: "min(420px, calc(100vw - 24px))" }}
+        style={{
+          width: "min(420px, calc(100vw - 24px))",
+          display: "flex",
+          flexDirection: "column",
+        }}
       >
         <Group justify="space-between" px="md" py="sm">
           <Title order={2} fz="sm" fw={600}>

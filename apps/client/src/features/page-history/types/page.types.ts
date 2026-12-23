@@ -1,3 +1,5 @@
+import type { HistoryDiffChange } from "@docmost/editor-ext";
+
 interface IPageHistoryUser {
   id: string;
   name: string;
@@ -29,15 +31,7 @@ export type PageHistoryDiffStatus =
   | "failed"
   | "too_large";
 
-export interface IPageHistoryDiffChange {
-  fromA: number;
-  toA: number;
-  fromB: number;
-  toB: number;
-  deletedText: string;
-  addedSpecialNode: { pos: number; nodeEnd: number } | null;
-  deletedSpecialNode: { nodeJSON: unknown } | null;
-}
+export type IPageHistoryDiffChange = HistoryDiffChange;
 
 export interface IPageHistoryDiff {
   status: PageHistoryDiffStatus;

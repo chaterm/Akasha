@@ -52,7 +52,7 @@ describe('logSlowImportPage', () => {
 });
 
 describe('buildAttachmentCandidates', () => {
-  it('can include Markdown files used as Confluence attachments', async () => {
+  it('can include Markdown and HTML files used as Confluence attachments', async () => {
     const extractDir = await mkdtemp(
       path.join(tmpdir(), 'attachment-candidates-'),
     );
@@ -63,15 +63,19 @@ describe('buildAttachmentCandidates', () => {
         'utf8',
       );
       await writeFile(path.join(extractDir, 'image.png'), 'png', 'utf8');
+      await writeFile(path.join(extractDir, 'attachment.HTML'), '<p>file</p>');
 
       const genericCandidates = await buildAttachmentCandidates(extractDir);
       expect(genericCandidates.has('attachments.md')).toBe(false);
+      expect(genericCandidates.has('attachment.HTML')).toBe(false);
 
       const candidates = await buildAttachmentCandidates(extractDir, {
         includeMarkdown: true,
+        includeHtml: true,
       });
 
       expect(candidates.has('attachments.md')).toBe(true);
+      expect(candidates.has('attachment.HTML')).toBe(true);
       expect(candidates.has('image.png')).toBe(true);
     } finally {
       await rm(extractDir, { recursive: true, force: true });

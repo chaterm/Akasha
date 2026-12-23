@@ -247,6 +247,7 @@ export function SearchSpotlightFilters({
         width={280}
         position="bottom-start"
         zIndex={getDefaultZIndex("max")}
+        middlewares={{ size: { padding: 8 } }}
       >
         <Menu.Target>
           <Button
@@ -263,7 +264,7 @@ export function SearchSpotlightFilters({
               : t("Creator")}
           </Button>
         </Menu.Target>
-        <Menu.Dropdown>
+        <Menu.Dropdown style={{ display: "flex", flexDirection: "column" }}>
           <TextInput
             placeholder={t("Find a creator")}
             data-autofocus
@@ -326,6 +327,7 @@ export function SearchSpotlightFilters({
         width={280}
         position="bottom-start"
         zIndex={getDefaultZIndex("max")}
+        middlewares={{ size: { padding: 8 } }}
       >
         <Menu.Target>
           <Button
@@ -342,7 +344,7 @@ export function SearchSpotlightFilters({
               : t("Labels")}
           </Button>
         </Menu.Target>
-        <Menu.Dropdown>
+        <Menu.Dropdown style={{ display: "flex", flexDirection: "column" }}>
           <TextInput
             placeholder={t("Find a label")}
             data-autofocus

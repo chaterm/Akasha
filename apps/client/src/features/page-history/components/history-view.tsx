@@ -2,6 +2,7 @@ import { usePageHistoryQuery } from "@/features/page-history/queries/page-histor
 import { HistoryEditor } from "@/features/page-history/components/history-editor";
 import { useTranslation } from "react-i18next";
 import { Center, Loader, Text } from "@mantine/core";
+import { ErrorBoundary } from "react-error-boundary";
 import type { CurrentPageVersion } from "@/features/page-history/hooks/use-current-page-version";
 import { currentVersionId } from "@/features/page-history/atoms/history-atoms";
 
@@ -65,21 +66,25 @@ function HistoryView({ target, base, currentVersion }: Props) {
     return <div>{t("Error fetching page data.")}</div>;
   }
 
-  const previousTitle =
-    base && !isBaseError ? resolvedBase?.title : undefined;
+  const previousTitle = base && !isBaseError ? resolvedBase?.title : undefined;
 
   return (
-    <div>
+    <ErrorBoundary
+      resetKeys={[target.id, base?.id]}
+      fallback={<Text role="alert">{t("Error fetching page data.")}</Text>}
+    >
       <HistoryEditor
         content={resolvedTarget.content}
         title={resolvedTarget.title}
         previousTitle={previousTitle}
-        previousContent={base && !isBaseError ? resolvedBase?.content : undefined}
+        previousContent={
+          base && !isBaseError ? resolvedBase?.content : undefined
+        }
         prevHistoryId={base ? base.id : undefined}
         isPreviousLoading={!!base && isBaseLoading}
         isPreviousError={!!base && isBaseError}
       />
-    </div>
+    </ErrorBoundary>
   );
 }
 

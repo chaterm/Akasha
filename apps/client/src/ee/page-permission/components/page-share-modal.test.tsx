@@ -82,11 +82,14 @@ describe("page permissions after a page moves to another space", () => {
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     }));
-    vi.stubGlobal("ResizeObserver", class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    });
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
   });
 
   afterAll(() => vi.unstubAllGlobals());
@@ -203,8 +206,15 @@ describe("page permissions after a page moves to another space", () => {
       fireEvent.click(input);
       fireEvent.change(input, { target: { value: "zhang@example.com" } });
       expect((input as HTMLInputElement).value).toBe("zhang@example.com");
-      fireEvent.click(
-        await screen.findByText("小张 (zhang@example.com)", {}, { timeout: 2000 }),
+      const email = await screen.findByText("zhang@example.com");
+      const option = email.closest('[role="option"]');
+      expect(email.previousElementSibling?.textContent).toBe("小张");
+      expect(
+        option.closest("[data-position]")?.getAttribute("data-position"),
+      ).toBe("bottom");
+      fireEvent.click(option);
+      expect((input as HTMLInputElement).value).toBe(
+        "小张 (zhang@example.com)",
       );
       fireEvent.click(screen.getByRole("button", { name: "Check access" }));
 
