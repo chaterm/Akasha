@@ -5,6 +5,7 @@ import { useDebouncedValue } from "@mantine/hooks";
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useWorkspaceMembersQuery } from "@/features/workspace/queries/workspace-query";
+import { renderMemberOption } from "@/features/space/components/member-select-option";
 import { checkPageAccess } from "@/ee/page-permission/services/page-permission-service";
 
 export function PageAccessCheckTab({ pageId }: { pageId: string }) {
@@ -16,11 +17,14 @@ export function PageAccessCheckTab({ pageId }: { pageId: string }) {
   const members = useWorkspaceMembersQuery({ query, limit: 20 });
   const check = useMutation({ mutationFn: checkPageAccess });
   const result = search ? undefined : check.data;
-  const options =
+  const options: ComboboxItem[] =
     query === search && !members.isPlaceholderData
       ? (members.data?.items ?? []).map((user) => ({
           value: user.id,
           label: `${user.name} (${user.email})`,
+          name: user.name,
+          email: user.email,
+          avatarUrl: user.avatarUrl,
         }))
       : [];
   if (
@@ -33,9 +37,11 @@ export function PageAccessCheckTab({ pageId }: { pageId: string }) {
 
   return (
     <Stack gap="md">
-      <Group align="flex-end" gap="sm" wrap="nowrap">
+      <Group align="flex-end" gap="xs" wrap="nowrap">
         <Select
           flex={1}
+          miw={0}
+          variant="filled"
           label={t("Select a user")}
           placeholder={t("Search by name or email")}
           data={options}
@@ -46,7 +52,24 @@ export function PageAccessCheckTab({ pageId }: { pageId: string }) {
             check.reset();
           }}
           searchable
-          comboboxProps={{ withinPortal: false }}
+          renderOption={renderMemberOption}
+          maxDropdownHeight="min(300px, var(--member-list-height, 300px))"
+          comboboxProps={{
+            withinPortal: true,
+            position: "bottom",
+            middlewares: {
+              flip: false,
+              size: {
+                padding: 8,
+                apply: ({ availableHeight, elements }) => {
+                  elements.floating.style.setProperty(
+                    "--member-list-height",
+                    `${Math.max(0, availableHeight - 10)}px`,
+                  );
+                },
+              },
+            },
+          }}
           searchValue={searchValue}
           onSearchChange={setSearchValue}
           filter={({ options }) => options}
