@@ -18,12 +18,20 @@ import { notifyError } from "@/lib/errors";
 import classes from "./file-list.module.css";
 
 export function FileListRow({ node }: Pick<NodeViewProps, "node">) {
+  return (
+    <NodeViewWrapper className={classes.row} data-drag-handle>
+      <FileListRowContent node={node} />
+    </NodeViewWrapper>
+  );
+}
+
+export function FileListRowContent({ node }: Pick<NodeViewProps, "node">) {
   const { t } = useTranslation();
   const { url, name, mime, modifiedAt, modifiedBy, comment } = node.attrs;
   const fileExt = name?.match(/\.[^.]+$/)?.[0];
 
   return (
-    <NodeViewWrapper className={classes.row} data-drag-handle>
+    <>
       <div className={classes.filename} contentEditable={false}>
         <AttachmentFileIcon fileExt={fileExt} mimeType={mime} size={22} />
         <div>
@@ -39,10 +47,14 @@ export function FileListRow({ node }: Pick<NodeViewProps, "node">) {
       </div>
       <div className={classes.modified} contentEditable={false}>
         {modifiedAt && <time dateTime={modifiedAt}>{modifiedAt}</time>}
-        {modifiedAt && modifiedBy && " "}
-        {modifiedBy}
+        {modifiedBy && (
+          <span data-file-author>
+            {modifiedAt && " "}
+            {modifiedBy}
+          </span>
+        )}
       </div>
-    </NodeViewWrapper>
+    </>
   );
 }
 

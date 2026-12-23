@@ -1,20 +1,26 @@
 import "@/features/editor/styles/index.css";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactPortal } from "react";
+import { createPortal } from "react-dom";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { mainExtensions } from "@/features/editor/extensions/extensions";
 import { Title } from "@mantine/core";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import historyClasses from "./css/history.module.css";
 import { DOMSerializer, Node, Schema } from "@tiptap/pm/model";
-import { useAtom, useSetAtom } from "jotai";
+import { useSetAtom } from "jotai";
 import {
-  DiffCounts,
   diffCountsAtom,
   diffStateAtom,
 } from "@/features/page-history/atoms/history-atoms";
-import type { DiffChange } from "@/features/page-history/workers/diff.worker";
+import type {
+  DiffChange,
+  DiffWorkerResult,
+  DiffWorkerError,
+} from "@/features/page-history/workers/diff.worker";
 import { IPageHistoryDiff } from "@/features/page-history/types/page.types";
 import { computeTitleDiff } from "@/features/page-history/utils/title-diff";
+import { FileListRowContent } from "@/features/editor/components/attachment/file-list-view";
+import fileClasses from "@/features/editor/components/attachment/file-list.module.css";
 
 export interface HistoryEditorProps {
   title: string;
@@ -64,68 +70,86 @@ function buildDecorations(
   content: any,
   changes: DiffChange[],
   indexOffset = 0,
-): DecorationSet {
+) {
   const newContent = Node.fromJSON(schema, content);
   const decorations: Decoration[] = [];
+  const portals: ReactPortal[] = [];
+  const base = DOMSerializer.fromSchema(schema);
+  // Deleted rows are widgets outside Tiptap's node views. Portals keep them
+  // under the same React providers as the live editor, even in a deleted table.
+  const serializer = new DOMSerializer(
+    {
+      ...base.nodes,
+      attachment(node) {
+        const row = document.createElement("div");
+        row.className = fileClasses.row;
+        row.dataset.type = "attachment";
+        portals.push(createPortal(<FileListRowContent node={node} />, row));
+        return row;
+      },
+    },
+    base.marks,
+  );
   let changeIndex = indexOffset;
 
   for (const change of changes) {
     if (change.fromB < change.toB) {
-      changeIndex++;
-      const idx = String(changeIndex);
-
-      if (change.addedSpecialNode) {
-        decorations.push(
-          Decoration.node(
-            change.addedSpecialNode.pos,
-            change.addedSpecialNode.nodeEnd,
-            { class: "history-diff-node-added", "data-diff-index": idx },
-          ),
-        );
+      const addedSpecialNodes =
+        change.addedSpecialNodes ??
+        (change.addedSpecialNode ? [change.addedSpecialNode] : []);
+      if (addedSpecialNodes.length) {
+        for (const special of addedSpecialNodes) {
+          changeIndex++;
+          decorations.push(
+            Decoration.node(special.pos, special.nodeEnd, {
+              class: "history-diff-node-added",
+              "data-diff-index": String(changeIndex),
+            }),
+          );
+        }
       } else {
+        changeIndex++;
         decorations.push(
           Decoration.inline(change.fromB, change.toB, {
             class: "history-diff-added",
-            "data-diff-index": idx,
+            "data-diff-index": String(changeIndex),
           }),
         );
       }
     }
 
     if (change.fromA < change.toA) {
-      changeIndex++;
-      const idx = String(changeIndex);
-
-      if (change.deletedSpecialNode) {
-        const nodeJSON = change.deletedSpecialNode.nodeJSON;
-        decorations.push(
-          Decoration.widget(change.fromB, () => {
-            const wrapper = document.createElement("div");
-            wrapper.className = "history-diff-node-deleted";
-            wrapper.setAttribute("data-diff-index", idx);
-            const serializer = DOMSerializer.fromSchema(schema);
-            const node = schema.nodeFromJSON(nodeJSON);
-            const dom = serializer.serializeNode(node);
-            wrapper.appendChild(dom);
-            return wrapper;
-          }),
-        );
+      const deletedSpecialNodes =
+        change.deletedSpecialNodes ??
+        (change.deletedSpecialNode ? [change.deletedSpecialNode] : []);
+      if (deletedSpecialNodes.length) {
+        for (const special of deletedSpecialNodes) {
+          const wrapper = document.createElement("div");
+          wrapper.className = "history-diff-node-deleted";
+          wrapper.dataset.diffIndex = String(++changeIndex);
+          // Serialize inside applyResult's try/catch so invalid cached nodes
+          // fail the comparison without taking the document down.
+          wrapper.appendChild(
+            serializer.serializeNode(schema.nodeFromJSON(special.nodeJSON)),
+          );
+          decorations.push(
+            Decoration.widget(change.fromB, wrapper, { side: -1 }),
+          );
+        }
       } else if (change.deletedText) {
-        const text = change.deletedText;
-        decorations.push(
-          Decoration.widget(change.fromB, () => {
-            const span = document.createElement("span");
-            span.className = "history-diff-deleted";
-            span.setAttribute("data-diff-index", idx);
-            span.textContent = text;
-            return span;
-          }),
-        );
+        const span = document.createElement("span");
+        span.className = "history-diff-deleted";
+        span.dataset.diffIndex = String(++changeIndex);
+        span.textContent = change.deletedText;
+        decorations.push(Decoration.widget(change.fromB, span));
       }
     }
   }
 
-  return DecorationSet.create(newContent, decorations);
+  return {
+    decorations: DecorationSet.create(newContent, decorations),
+    portals,
+  };
 }
 
 export function HistoryEditor({
@@ -139,18 +163,9 @@ export function HistoryEditor({
   isPreviousLoading,
   isPreviousError,
 }: HistoryEditorProps) {
-  const [, setDiffCounts] = useAtom(diffCountsAtom);
+  const setDiffCounts = useSetAtom(diffCountsAtom);
   const setDiffState = useSetAtom(diffStateAtom);
-
-  const updateDiffCounts = (v: DiffCounts | null) => {
-    setDiffCounts(v);
-  };
   const decorationSetRef = useRef<DecorationSet>(DecorationSet.empty);
-  const [decorationVersion, setDecorationVersion] = useState(0);
-  const setDecorations = (decorations: DecorationSet) => {
-    decorationSetRef.current = decorations;
-    setDecorationVersion((v) => v + 1);
-  };
 
   const editor = useEditor({
     extensions: mainExtensions,
@@ -173,168 +188,147 @@ export function HistoryEditor({
     editor.commands.setContent(content);
   }, [editor, content]);
 
-  useEffect(() => {
-    if (!editor || !content || !prevHistoryId) {
-      setDiffState("idle");
-      updateDiffCounts(null);
-      setDecorations(DecorationSet.empty);
-      return;
-    }
-
-    const applyResult = (
-      changes: DiffChange[],
-      addedCount: number,
-      deletedCount: number,
-    ) => {
-      try {
-        const added = addedCount + titleAdded;
-        const deleted = deletedCount + titleDeleted;
-        setDecorations(
-          buildDecorations(
-            editor.schema,
-            content,
-            changes,
-            titleAdded + titleDeleted,
-          ),
-        );
-        updateDiffCounts({ added, deleted, total: added + deleted });
-        setDiffState("ready");
-      } catch (error) {
-        console.error("History diff decorations failed:", error);
-        setDecorations(DecorationSet.empty);
-        updateDiffCounts(null);
-        setDiffState("error");
-      }
+  const cached =
+    persistedDiff?.status === "ready" &&
+    persistedDiff.fromHistoryId === prevHistoryId
+      ? persistedDiff
+      : null;
+  const tooLarge = persistedDiff?.status === "too_large";
+  const pending =
+    isDiffLoading ||
+    persistedDiff?.status === "pending" ||
+    persistedDiff?.status === "running";
+  const request = useMemo(() => {
+    if (
+      !editor ||
+      !content ||
+      !prevHistoryId ||
+      cached ||
+      tooLarge ||
+      pending ||
+      isPreviousLoading ||
+      !previousContent
+    )
+      return null;
+    return {
+      schemaSpec: extractSchemaSpec(editor.schema),
+      previousContent,
+      content,
     };
+  }, [
+    editor,
+    content,
+    prevHistoryId,
+    cached,
+    tooLarge,
+    pending,
+    isPreviousLoading,
+    previousContent,
+  ]);
+  const [computed, setComputed] = useState<{
+    request: typeof request;
+    result: DiffWorkerResult | DiffWorkerError;
+  } | null>(null);
 
-    if (
-      persistedDiff?.status === "ready" &&
-      persistedDiff.fromHistoryId === prevHistoryId
-    ) {
-      applyResult(
-        persistedDiff.changes,
-        persistedDiff.addedCount,
-        persistedDiff.deletedCount,
-      );
-      return;
-    }
-
-    if (persistedDiff?.status === "too_large") {
-      setDecorations(DecorationSet.empty);
-      updateDiffCounts(
-        titleAdded + titleDeleted > 0
-          ? {
-              added: titleAdded,
-              deleted: titleDeleted,
-              total: titleAdded + titleDeleted,
-            }
-          : null,
-      );
-      setDiffState("tooLarge");
-      return;
-    }
-
-    if (
-      isDiffLoading ||
-      persistedDiff?.status === "pending" ||
-      persistedDiff?.status === "running"
-    ) {
-      setDecorations(DecorationSet.empty);
-      updateDiffCounts(null);
-      setDiffState("computing");
-      return;
-    }
-
-    if (isPreviousLoading || !previousContent) {
-      setDecorations(DecorationSet.empty);
-      updateDiffCounts(null);
-      setDiffState(isPreviousError ? "error" : "loadingPrevious");
-      return;
-    }
-
-    setDiffState("computing");
-
-    let worker: Worker;
+  useEffect(() => {
+    if (!request) return;
+    let worker: Worker | undefined;
+    const fail = (error: unknown) => {
+      console.error("History diff worker failed:", error);
+      setComputed({
+        request,
+        result: { type: "error", message: String(error) },
+      });
+      worker?.terminate();
+    };
     try {
       worker = new Worker(
         new URL("../workers/diff.worker.ts", import.meta.url),
         { type: "module" },
       );
+      worker.onmessage = ({
+        data,
+      }: MessageEvent<DiffWorkerResult | DiffWorkerError>) => {
+        setComputed({ request, result: data });
+        worker.terminate();
+      };
+      worker.onerror = fail;
+      worker.onmessageerror = fail;
+      worker.postMessage(request);
     } catch (error) {
-      console.error("History diff worker creation failed:", error);
-      setDecorations(DecorationSet.empty);
-      updateDiffCounts(null);
-      setDiffState("error");
-      return;
+      fail(error);
     }
-
-    worker.onmessage = (e: MessageEvent) => {
-      if (e.data.type === "result") {
-        const { changes, addedCount, deletedCount } = e.data;
-        applyResult(changes, addedCount, deletedCount);
-      } else {
-        console.error("History diff worker failed:", e.data.message);
-        setDecorations(DecorationSet.empty);
-        updateDiffCounts(null);
-        setDiffState("error");
-      }
-      worker.terminate();
-    };
-
-    worker.onerror = (err) => {
-      console.error("History diff worker error:", err);
-      setDecorations(DecorationSet.empty);
-      updateDiffCounts(null);
-      setDiffState("error");
-      worker.terminate();
-    };
-
-    worker.onmessageerror = (err) => {
-      console.error("History diff worker message error:", err);
-      setDecorations(DecorationSet.empty);
-      updateDiffCounts(null);
-      setDiffState("error");
-      worker.terminate();
-    };
-
-    try {
-      const schemaSpec = extractSchemaSpec(editor.schema);
-      worker.postMessage({ schemaSpec, previousContent, content });
-    } catch (error) {
-      console.error("History diff worker start failed:", error);
-      setDecorations(DecorationSet.empty);
-      updateDiffCounts(null);
-      setDiffState("error");
-      worker.terminate();
-    }
-
     return () => {
+      if (!worker) return;
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.onmessageerror = null;
       worker.terminate();
     };
-  }, [
-    editor,
-    content,
-    previousContent,
-    prevHistoryId,
-    persistedDiff,
-    isDiffLoading,
-    isPreviousLoading,
-    isPreviousError,
-    titleAdded,
-    titleDeleted,
-    setDiffCounts,
-    setDiffState,
-  ]);
+  }, [request]);
+
+  const result =
+    cached ??
+    (request && computed?.request === request ? computed.result : null);
+  const view = useMemo(() => {
+    if (!editor || !content || !prevHistoryId || !result) return null;
+    if ("type" in result && result.type === "error")
+      return { error: result.message };
+    try {
+      return {
+        ...buildDecorations(
+          editor.schema,
+          content,
+          result.changes,
+          titleAdded + titleDeleted,
+        ),
+        added: result.addedCount + titleAdded,
+        deleted: result.deletedCount + titleDeleted,
+      };
+    } catch (error) {
+      return { error };
+    }
+  }, [editor, content, prevHistoryId, result, titleAdded, titleDeleted]);
 
   useEffect(() => {
     if (!editor) return;
+    const ready = view && "decorations" in view ? view : null;
+    decorationSetRef.current = ready?.decorations ?? DecorationSet.empty;
     editor.setOptions({
       editorProps: {
         ...editor.options.editorProps,
         decorations: () => decorationSetRef.current,
       },
     });
-  }, [editor, decorationVersion]);
+    const added = ready?.added ?? (tooLarge ? titleAdded : 0);
+    const deleted = ready?.deleted ?? (tooLarge ? titleDeleted : 0);
+    setDiffCounts(
+      ready || added + deleted
+        ? { added, deleted, total: added + deleted }
+        : null,
+    );
+    if (!content || !prevHistoryId) setDiffState("idle");
+    else if (view && "error" in view) {
+      console.error("History diff failed:", view.error);
+      setDiffState("error");
+    } else if (ready) setDiffState("ready");
+    else if (tooLarge) setDiffState("tooLarge");
+    else if (pending || request) setDiffState("computing");
+    else setDiffState(isPreviousError ? "error" : "loadingPrevious");
+  }, [
+    editor,
+    view,
+    content,
+    prevHistoryId,
+    request,
+    pending,
+    tooLarge,
+    titleAdded,
+    titleDeleted,
+    isPreviousError,
+    setDiffCounts,
+    setDiffState,
+  ]);
 
   return (
     <div className={historyClasses.historyEditor}>
@@ -360,6 +354,7 @@ export function HistoryEditor({
           : title}
       </Title>
       {editor && <EditorContent editor={editor} />}
+      {view && "portals" in view && view.portals}
     </div>
   );
 }

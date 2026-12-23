@@ -657,7 +657,12 @@
     border-radius: rem(4px);
   }
 
+  & :global([data-file-author]) {
+    display: none;
+  }
+
   & :global(.history-diff-node-deleted) {
+    --file-list-columns: minmax(0, 3fr) minmax(115px, 1fr);
     opacity: 0.5;
     outline: rem(2px) dashed
       light-dark(var(--mantine-color-red-4), var(--mantine-color-red-6));
