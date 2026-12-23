@@ -69,13 +69,12 @@ export default function CopyPageModal({
       onClose={onClose}
       size={500}
       padding="xl"
-      yOffset="10vh"
+      yOffset="10dvh"
       xOffset={0}
-      mah={400}
       onClick={(e) => e.stopPropagation()}
     >
       <Modal.Overlay />
-      <Modal.Content style={{ overflow: "hidden" }}>
+      <Modal.Content>
         <Modal.Header py={0}>
           <Modal.Title fw={500}>{t("Copy page")}</Modal.Title>
           <Modal.CloseButton aria-label={t("Close")} />

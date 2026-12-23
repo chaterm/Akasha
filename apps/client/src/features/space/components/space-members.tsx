@@ -147,11 +147,12 @@ export default function SpaceMembersList({
         mt="md"
         mb="sm"
         wrap="wrap"
+        style={{ flexShrink: 0 }}
       >
         <SearchInput onSearch={handleSearch} withMargin={false} />
         {!readOnly && action}
       </Group>
-      <ScrollArea h={450} viewportRef={viewportRef}>
+      <ScrollArea flex={1} mih={80} viewportRef={viewportRef}>
         <Table.ScrollContainer minWidth={500}>
           <Table highlightOnHover verticalSpacing={8}>
             <Table.Thead>

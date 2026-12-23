@@ -1,4 +1,4 @@
-import { Modal, Text, ScrollArea } from "@mantine/core";
+import { Modal, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import ReadonlyPageEditor from "@/features/editor/readonly-page-editor.tsx";
 
@@ -21,7 +21,7 @@ export default function TrashPageContentModal({
   return (
     <Modal.Root size={1200} opened={opened} onClose={onClose} aria-label={t("Preview")}>
       <Modal.Overlay />
-      <Modal.Content style={{ overflow: "hidden" }}>
+      <Modal.Content>
         <Modal.Header>
           <Modal.Title>
             <Text size="md" fw={500}>
@@ -30,10 +30,8 @@ export default function TrashPageContentModal({
           </Modal.Title>
           <Modal.CloseButton aria-label={t("Close")} />
         </Modal.Header>
-        <Modal.Body p={0}>
-          <ScrollArea h="650" w="100%" scrollbarSize={5}>
-            <ReadonlyPageEditor title={title} content={pageContent} />
-          </ScrollArea>
+        <Modal.Body p={0} h={650}>
+          <ReadonlyPageEditor title={title} content={pageContent} />
         </Modal.Body>
       </Modal.Content>
     </Modal.Root>

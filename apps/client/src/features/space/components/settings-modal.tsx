@@ -1,4 +1,4 @@
-import { Modal, Tabs, rem, ScrollArea, Text } from "@mantine/core";
+import { Modal, Tabs, Text } from "@mantine/core";
 import SpaceMembersList from "@/features/space/components/space-members.tsx";
 import AddSpaceMembersModal from "@/features/space/components/add-space-members-modal.tsx";
 import SpaceDetails from "@/features/space/components/space-details.tsx";
@@ -50,12 +50,12 @@ export default function SpaceSettingsModal({
         onClose={onClose}
         size={600}
         padding="xl"
-        yOffset="10vh"
+        yOffset="10dvh"
         xOffset={0}
-        mah={400}
+        styles={{ content: { display: "flex", flexDirection: "column" } }}
       >
         <Modal.Overlay />
-        <Modal.Content style={{ overflow: "hidden" }}>
+        <Modal.Content>
           <Modal.Header py={0}>
             <Modal.Title>
               <Text fw={500} lineClamp={1}>
@@ -64,69 +64,68 @@ export default function SpaceSettingsModal({
             </Modal.Title>
             <Modal.CloseButton aria-label={t("Close")} />
           </Modal.Header>
-          <Modal.Body>
-            <div style={{ height: rem(600) }}>
-              <Tabs
-                color="dark"
-                key={`${space?.id ?? spaceId}-${defaultTab}`}
-                defaultValue={defaultTab}
-              >
-                <Tabs.List>
-                  <Tabs.Tab fw={500} value="general">
-                    {t("Settings")}
-                  </Tabs.Tab>
-                  {showMembers && (
-                    <Tabs.Tab fw={500} value="members">
-                      {t("Members")}
-                    </Tabs.Tab>
-                  )}
-                  {showSecurity && (
-                    <Tabs.Tab fw={500} value="security">
-                      {t("Security")}
-                    </Tabs.Tab>
-                  )}
-                </Tabs.List>
-
-                <Tabs.Panel value="general">
-                  <ScrollArea h={580} scrollbarSize={5} pr={8}>
-                    <div style={{ paddingBottom: "100px" }}>
-                      <SpaceDetails
-                        spaceId={space?.id}
-                        canManageSettings={canManageSettings}
-                      />
-                    </div>
-                  </ScrollArea>
-                </Tabs.Panel>
-
+          <Modal.Body h={632} mih={0}>
+            <Tabs
+              h="100%"
+              style={{
+                display: "grid",
+                gridTemplateRows: "auto minmax(0, 1fr)",
+              }}
+              styles={{ panel: { overflowY: "auto" } }}
+              color="dark"
+              key={`${space?.id ?? spaceId}-${defaultTab}`}
+              defaultValue={defaultTab}
+            >
+              <Tabs.List>
+                <Tabs.Tab fw={500} value="general">
+                  {t("Settings")}
+                </Tabs.Tab>
                 {showMembers && (
-                  <Tabs.Panel value="members">
-                    <SpaceMembersList
-                      spaceId={space.id}
-                      personalOwnerId={space.personalOwnerId}
-                      readOnly={!canManageMembers}
-                      action={
-                        canManageMembers ? (
-                          <AddSpaceMembersModal
-                            spaceId={space.id}
-                            allowCollaborator={!space.personalOwnerId}
-                          />
-                        ) : undefined
-                      }
-                    />
-                  </Tabs.Panel>
+                  <Tabs.Tab fw={500} value="members">
+                    {t("Members")}
+                  </Tabs.Tab>
                 )}
-
                 {showSecurity && (
-                  <Tabs.Panel value="security">
-                    <ScrollArea h={580} scrollbarSize={5} pr={8}>
-                      <div style={{ paddingBottom: "100px" }}>
-                        <SpaceSecuritySettings space={space} />
-                      </div>
-                    </ScrollArea>
-                  </Tabs.Panel>
+                  <Tabs.Tab fw={500} value="security">
+                    {t("Security")}
+                  </Tabs.Tab>
                 )}
-              </Tabs>
-            </div>
+              </Tabs.List>
+
+              <Tabs.Panel value="general" pr={8}>
+                <SpaceDetails
+                  spaceId={space?.id}
+                  canManageSettings={canManageSettings}
+                />
+              </Tabs.Panel>
+
+              {showMembers && (
+                <Tabs.Panel
+                  value="members"
+                  style={{ display: "flex", flexDirection: "column" }}
+                >
+                  <SpaceMembersList
+                    spaceId={space.id}
+                    personalOwnerId={space.personalOwnerId}
+                    readOnly={!canManageMembers}
+                    action={
+                      canManageMembers ? (
+                        <AddSpaceMembersModal
+                          spaceId={space.id}
+                          allowCollaborator={!space.personalOwnerId}
+                        />
+                      ) : undefined
+                    }
+                  />
+                </Tabs.Panel>
+              )}
+
+              {showSecurity && (
+                <Tabs.Panel value="security" pr={8}>
+                  <SpaceSecuritySettings space={space} />
+                </Tabs.Panel>
+              )}
+            </Tabs>
           </Modal.Body>
         </Modal.Content>
       </Modal.Root>
