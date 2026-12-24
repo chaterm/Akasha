@@ -46,6 +46,7 @@ export class PageHistoryRepo {
     'title',
     'icon',
     'coverPhoto',
+    'version',
     'lastUpdatedById',
     'sourceLastUpdatedByName',
     'contributorIds',
@@ -218,13 +219,25 @@ export class PageHistoryRepo {
       .select((eb) => this.withContributors(eb))
       .where('pageId', '=', pageId);
 
-    return executeWithCursorPagination(query, {
-      perPage: pagination.limit,
-      cursor: pagination.cursor,
-      beforeCursor: pagination.beforeCursor,
-      fields: [{ expression: 'id', direction: 'desc' }],
-      parseCursor: (cursor) => ({ id: cursor.id }),
-    });
+    const [result, count] = await Promise.all([
+      executeWithCursorPagination(query, {
+        perPage: pagination.limit,
+        cursor: pagination.cursor,
+        beforeCursor: pagination.beforeCursor,
+        fields: [{ expression: 'id', direction: 'desc' }],
+        parseCursor: (cursor) => ({ id: cursor.id }),
+      }),
+      this.db
+        .selectFrom('pageHistory')
+        .select((eb) => eb.fn.countAll<number>().as('total'))
+        .where('pageId', '=', pageId)
+        .executeTakeFirstOrThrow(),
+    ]);
+
+    return {
+      ...result,
+      meta: { ...result.meta, total: Number(count.total) },
+    };
   }
 
   async findPageLastHistory(

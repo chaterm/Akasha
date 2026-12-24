@@ -61,6 +61,7 @@ export default function HistoryModalMobile({ pageId }: Props) {
     baseId,
     targetId,
     historyItems,
+    totalHistoryCount,
     orderedIds,
     isLoading,
     isCompare,
@@ -91,13 +92,13 @@ export default function HistoryModalMobile({ pageId }: Props) {
         const date = formattedDate(new Date(item.createdAt));
         return {
           value: item.id,
-          label: `V${historyItems.length - index}`,
+          label: `V${item.version ?? totalHistoryCount - index}`,
           userName: names ? `${date} · ${names}` : date,
         };
       }),
     ];
     return items;
-  }, [historyItems, currentVersion.author?.name, t]);
+  }, [historyItems, totalHistoryCount, currentVersion.author?.name, t]);
 
   const baseSelectData = useMemo(
     () =>

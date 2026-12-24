@@ -57,6 +57,8 @@ function HistoryList({ pageId, currentVersion }: Props) {
     () => pageHistoryData?.pages.flatMap((page) => page.items) ?? [],
     [pageHistoryData],
   );
+  const totalHistoryCount =
+    pageHistoryData?.pages[0]?.meta.total ?? historyItems.length;
 
   const orderedIds = useMemo(
     () => [currentVersionId, ...historyItems.map((item) => item.id)],
@@ -280,7 +282,7 @@ function HistoryList({ pageId, currentVersion }: Props) {
               >
                 <HistoryItem
                   historyItem={historyItem}
-                  versionLabel={`V${historyItems.length - index}`}
+                  versionLabel={`V${historyItem.version ?? totalHistoryCount - index}`}
                   isLast={index === historyItems.length - 1}
                   mode={mode}
                   isSelected={isSelectedFor(historyItem.id)}
