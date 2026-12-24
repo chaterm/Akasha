@@ -38,6 +38,8 @@ import {
 import { PageTemplate } from "../api/template.types";
 import { TemplateCard } from "../components/template-card";
 import { TemplatePreview } from "../components/template-preview";
+import { useAtomValue } from "jotai";
+import { lightboxRequestAtom } from "@/features/editor/atoms/editor-atoms";
 import { TemplateCreator } from "../components/template-creator";
 import { CopyTemplateId } from "../components/copy-template-id";
 import { useSpaceDirectory } from "../lib/use-space-names";
@@ -343,11 +345,14 @@ function PreviewModal({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { data: tpl } = useTemplate(templateId);
+  const mediaPreviewOpen = !!useAtomValue(lightboxRequestAtom);
 
   return (
     <Modal
       opened={!!templateId}
       onClose={onClose}
+      closeOnEscape={!mediaPreviewOpen}
+      trapFocus={!mediaPreviewOpen}
       size="xl"
       title={
         tpl && (

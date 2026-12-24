@@ -1,6 +1,7 @@
 import { Group, Modal, Text } from "@mantine/core";
 import { IconHistory } from "@tabler/icons-react";
-import { useAtom } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
+import { lightboxRequestAtom } from "@/features/editor/atoms/editor-atoms";
 import { historyAtoms } from "@/features/page-history/atoms/history-atoms";
 import HistoryModalBody from "@/features/page-history/components/history-modal-body";
 import HistoryModalMobile from "@/features/page-history/components/history-modal-mobile";
@@ -15,6 +16,7 @@ interface Props {
 export default function HistoryModal({ pageId }: Props) {
   const { t } = useTranslation();
   const [isModalOpen, setModalOpen] = useAtom(historyAtoms);
+  const mediaPreviewOpen = !!useAtomValue(lightboxRequestAtom);
   const isMobile = useMediaQuery("(max-width: 800px)");
 
   if (isMobile) {
@@ -22,6 +24,8 @@ export default function HistoryModal({ pageId }: Props) {
       <Modal.Root
         opened={isModalOpen}
         onClose={() => setModalOpen(false)}
+        closeOnEscape={!mediaPreviewOpen}
+        trapFocus={!mediaPreviewOpen}
         fullScreen
         aria-label={t("Page history")}
       >
@@ -58,6 +62,8 @@ export default function HistoryModal({ pageId }: Props) {
       size={1400}
       opened={isModalOpen}
       onClose={() => setModalOpen(false)}
+      closeOnEscape={!mediaPreviewOpen}
+      trapFocus={!mediaPreviewOpen}
       aria-label={t("Page history")}
     >
       <Modal.Overlay />

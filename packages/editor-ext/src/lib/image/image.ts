@@ -2,17 +2,11 @@ import Image from '@tiptap/extension-image';
 import { ImageOptions as DefaultImageOptions } from '@tiptap/extension-image';
 import { ReactNodeViewRenderer } from '@tiptap/react';
 import { mergeAttributes, Range } from '@tiptap/core';
+import type { Editor } from '@tiptap/core';
 import { ResizableNodeView } from '../resizable-nodeview';
 import type { ResizableNodeViewDirection } from '../resizable-nodeview';
 import { normalizeFileUrl, syncAltBadge } from '../media-utils';
 
-export const IMAGE_VIEWER_EVENT = 'akasha:open-image-viewer';
-
-export function openImageLightbox(src: string, alt?: string): void {
-  document.dispatchEvent(
-    new CustomEvent(IMAGE_VIEWER_EVENT, { detail: { src, alt } }),
-  );
-}
 export type ImageResizeOptions = {
   enabled: boolean;
   directions?: ResizableNodeViewDirection[];
@@ -31,6 +25,7 @@ export type ImageResizeOptions = {
 export interface ImageOptions extends DefaultImageOptions {
   view: any;
   resize: ImageResizeOptions | false;
+  onPreview?: (editor: Editor, src: string, alt: string, pos?: number) => void;
 }
 
 export interface ImageAttributes {
@@ -257,13 +252,18 @@ export const TiptapImage = Image.extend<ImageOptions>({
       el.style.display = 'block';
       el.style.maxWidth = '100%';
       el.style.borderRadius = '8px';
-      el.style.cursor = 'zoom-in';
-
-      el.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        openImageLightbox(el.src, el.alt);
-      });
+      let currentNode = node;
+      const { onPreview } = this.options;
+      if (onPreview) {
+        el.style.cursor = 'zoom-in';
+        el.addEventListener('click', (event) => {
+          const { src } = currentNode.attrs;
+          if (typeof src !== 'string' || !src.trim()) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onPreview(editor, src, el.alt, getPos());
+        });
+      }
 
       if (typeof node.attrs.width === 'number' && node.attrs.width > 0) {
         el.style.width = `${node.attrs.width}px`;
@@ -271,8 +271,6 @@ export const TiptapImage = Image.extend<ImageOptions>({
           el.style.height = `${node.attrs.height}px`;
         }
       }
-
-      let currentNode = node;
 
       const nodeView = new ResizableNodeView({
         element: el,

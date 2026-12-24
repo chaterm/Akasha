@@ -48,7 +48,7 @@ import KnowledgeGraphPage from "@/features/llm-wiki/pages/knowledge-graph";
 import VerifyEmail from "@/ee/pages/verify-email.tsx";
 import LabelPage from "@/pages/label/label-page";
 import AnalyticsPage from "@/pages/analytics/analytics-page";
-import ImageViewer from "@/components/ui/image-viewer.tsx";
+import LightboxView from "@/features/editor/components/common/lightbox-view";
 
 export default function App() {
   const { t } = useTranslation();
@@ -57,7 +57,7 @@ export default function App() {
 
   return (
     <>
-      <ImageViewer />
+      <LightboxView />
       <Routes>
         <Route index element={<Navigate to="/home" />} />
         <Route path={"/login"} element={<LoginPage />} />
