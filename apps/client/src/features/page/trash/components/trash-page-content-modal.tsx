@@ -1,6 +1,8 @@
 import { Modal, Text } from "@mantine/core";
+import { useAtomValue } from "jotai";
 import { useTranslation } from "react-i18next";
 import ReadonlyPageEditor from "@/features/editor/readonly-page-editor.tsx";
+import { lightboxRequestAtom } from "@/features/editor/atoms/editor-atoms";
 
 interface Props {
   opened: boolean;
@@ -16,10 +18,18 @@ export default function TrashPageContentModal({
   pageContent,
 }: Props) {
   const { t } = useTranslation();
+  const mediaPreviewOpen = !!useAtomValue(lightboxRequestAtom);
   const title = pageTitle || t("Untitled");
 
   return (
-    <Modal.Root size={1200} opened={opened} onClose={onClose} aria-label={t("Preview")}>
+    <Modal.Root
+      size={1200}
+      opened={opened}
+      onClose={onClose}
+      closeOnEscape={!mediaPreviewOpen}
+      trapFocus={!mediaPreviewOpen}
+      aria-label={t("Preview")}
+    >
       <Modal.Overlay />
       <Modal.Content>
         <Modal.Header>

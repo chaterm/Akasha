@@ -1,6 +1,10 @@
 import { EditorProvider } from "@tiptap/react";
-import { useMemo } from "react";
-import { mainExtensions } from "@/features/editor/extensions/extensions";
+import { useContext, useMemo } from "react";
+import {
+  mainExtensions,
+  mainExtensionsWithoutImagePreview,
+} from "@/features/editor/extensions/extensions";
+import { ImagePreviewEnabledContext } from "@/features/editor/components/common/lightbox-view";
 import { UniqueID, ADDRESSABLE_NODE_TYPES } from "@docmost/editor-ext";
 
 type Props = {
@@ -8,8 +12,12 @@ type Props = {
 };
 
 export default function TransclusionContent({ content }: Props) {
+  const imagePreviewEnabled = useContext(ImagePreviewEnabledContext);
   const extensions = useMemo(() => {
-    const filtered = mainExtensions.filter(
+    const source = imagePreviewEnabled
+      ? mainExtensions
+      : mainExtensionsWithoutImagePreview;
+    const filtered = source.filter(
       (e: any) => e.name !== "uniqueID" && e.name !== "globalDragHandle",
     );
     return [
@@ -19,7 +27,7 @@ export default function TransclusionContent({ content }: Props) {
         updateDocument: false,
       }),
     ];
-  }, []);
+  }, [imagePreviewEnabled]);
 
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
 

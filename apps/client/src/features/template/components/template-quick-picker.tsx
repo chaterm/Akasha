@@ -20,6 +20,8 @@ import { PageTemplate } from "../api/template.types";
 import { useSpaceDirectory } from "../lib/use-space-names";
 import { TemplateToneBanner } from "./template-card";
 import { TemplatePreview } from "./template-preview";
+import { useAtomValue } from "jotai";
+import { lightboxRequestAtom } from "@/features/editor/atoms/editor-atoms";
 import { TemplateCreator } from "./template-creator";
 import classes from "./template-quick-picker.module.css";
 
@@ -137,10 +139,14 @@ export function TemplateQuickPicker({
     }
   };
 
+  const mediaPreviewOpen = !!useAtomValue(lightboxRequestAtom);
+
   return (
     <Modal
       opened={opened}
       onClose={onClose}
+      closeOnEscape={!mediaPreviewOpen}
+      trapFocus={!mediaPreviewOpen}
       size={880}
       padding={0}
       withCloseButton={false}
