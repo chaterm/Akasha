@@ -61,7 +61,7 @@ function useActiveViewId(databaseId: string | null) {
   return [viewId, select] as const;
 }
 
-function TitleInput({
+function DatabaseTitle({
   value,
   align,
   editable,
@@ -77,14 +77,22 @@ function TitleInput({
   const { t } = useTranslation();
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
-  if (!editable && !value) return null;
+  const titleProps = { className: classes.title, style: { textAlign: align } };
+  if (!editable) {
+    if (!value) return null;
+    return (
+      <div className={classes.titleRow}>
+        <span {...titleProps} onMouseDown={(event) => event.stopPropagation()}>
+          {value}
+        </span>
+      </div>
+    );
+  }
   return (
     <div className={classes.titleRow}>
       <input
-        className={classes.title}
-        style={{ textAlign: align }}
+        {...titleProps}
         value={draft}
-        readOnly={!editable}
         placeholder={t("Untitled database")}
         onChange={(event) => setDraft(event.currentTarget.value)}
         onBlur={() => draft !== value && onCommit(draft)}
@@ -93,13 +101,11 @@ function TitleInput({
             event.currentTarget.blur();
         }}
       />
-      {editable && (
-        <AlignPicker
-          value={align}
-          onChange={onAlign}
-          className={classes.titleAlign}
-        />
-      )}
+      <AlignPicker
+        value={align}
+        onChange={onAlign}
+        className={classes.titleAlign}
+      />
     </div>
   );
 }
@@ -249,6 +255,8 @@ export default function DatabaseView(props: NodeViewProps) {
       }}
       tabIndex={-1}
       onKeyDown={(event: KeyboardEvent) => {
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
+          return;
         if (
           !ownsEvent(event) ||
           isTextTarget(event.target) ||
@@ -264,7 +272,7 @@ export default function DatabaseView(props: NodeViewProps) {
         else commands.undo?.();
       }}
     >
-      <TitleInput
+      <DatabaseTitle
         value={String(node.attrs.title || "")}
         align={normalizeDatabaseAlign(node.attrs.titleAlign) ?? "left"}
         editable={editable}
@@ -294,7 +302,7 @@ export default function DatabaseView(props: NodeViewProps) {
       ) : view.type === "calendar" ? (
         <DatabaseCalendarView db={db} />
       ) : view.type === "timeline" ? (
-        <DatabaseTimelineView db={db} />
+        <DatabaseTimelineView key={view.id} db={db} />
       ) : view.type === "agenda" ? (
         <DatabaseAgendaView db={db} />
       ) : view.type === "mine" && !mineColumn ? (

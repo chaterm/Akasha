@@ -177,9 +177,9 @@ export function DatabaseTableHeader({
               </Text>
             </UnstyledButton>
           );
-          const sort = db.view.sorts.find(
-            (item) => item.columnId === column.id,
-          );
+          const sort = db.editable
+            ? db.view.sorts.find((item) => item.columnId === column.id)
+            : undefined;
           const SortIcon =
             sort?.direction === "desc" ? IconSortDescending : IconSortAscending;
           return (
@@ -212,7 +212,6 @@ export function DatabaseTableHeader({
                   variant="subtle"
                   color="blue"
                   className={classes.sortToggle}
-                  disabled={!db.editable}
                   aria-label={t("Toggle sort direction")}
                   title={
                     sort.direction === "asc"

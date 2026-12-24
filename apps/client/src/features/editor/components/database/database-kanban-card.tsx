@@ -101,6 +101,7 @@ export function KanbanCard({
               row={row}
               column={title}
               placeholder={t("Untitled")}
+              multiline={title.type === "text"}
               editOnDoubleClick
             />
           </div>
@@ -119,6 +120,7 @@ export function KanbanCard({
                   db={db}
                   row={row}
                   column={column}
+                  multiline={column.type === "text"}
                   editOnDoubleClick
                 />
               </div>

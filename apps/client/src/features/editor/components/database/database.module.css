@@ -22,6 +22,24 @@
   outline: none;
 }
 
+/* The sticky row controls extend across the node's left outline. Paint the
+   selection above the database without intercepting clicks or drags. */
+:global(.node-database.ProseMirror-selectednode) {
+  position: relative;
+
+  & > .wrapper {
+    isolation: isolate;
+  }
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    outline: inherit;
+    pointer-events: none;
+  }
+}
+
 .titleRow {
   display: flex;
   align-items: center;
@@ -45,6 +63,7 @@
   display: block;
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
   padding: 0;
   border: 0;
   outline: 0;
@@ -547,8 +566,7 @@
 
 /* Pulled left by the gutter width so the table's left edge lines up with the view tabs. */
 .tableScroll {
-  position: relative;
-  overflow-x: auto;
+  container-type: inline-size;
   outline: none;
   padding-bottom: 2px;
   margin-left: calc(-1 * var(--db-gutter));
@@ -645,10 +663,9 @@
     border-top: 1px solid var(--db-border);
   }
 
-  /* Gutter, row number and title stay put while the table scrolls sideways. */
+  /* The gutter and row number stay put while the table scrolls sideways. */
   .gutterCell,
-  .rowNumberCell,
-  [data-title-cell] {
+  .rowNumberCell {
     position: sticky;
     z-index: 1;
   }
@@ -661,10 +678,6 @@
     left: var(--db-gutter);
   }
 
-  [data-title-cell] {
-    left: var(--db-title-left);
-  }
-
   /* The header row is moved down by useStickyHeader while the table scrolls with the page. */
   thead tr {
     position: relative;
@@ -674,11 +687,6 @@
   thead tr[data-pinned] th:not(.gutterCell) {
     box-shadow: 0 1px 0 var(--db-border), 0 4px 6px -4px rgba(0, 0, 0, 0.15);
   }
-}
-
-/* The title column casts a shadow over the columns scrolled under it. */
-.tableScroll[data-scrolled-x] table.table [data-title-cell] {
-  box-shadow: 4px 0 6px -4px rgba(0, 0, 0, 0.18);
 }
 
 /* The gutter sits outside the table frame. */
@@ -708,7 +716,7 @@
 
 .loadMore {
   position: sticky;
-  left: var(--db-title-left);
+  left: var(--db-gutter);
   padding: 0 8px;
   font-size: var(--mantine-font-size-xs);
   color: var(--mantine-color-dimmed);
@@ -748,24 +756,24 @@
   background: light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-7));
 }
 
-/* The group name stays visible while the table scrolls sideways. */
+/* Match the cell's left border and leave room for the add-column strip
+   so the sticky header fits even at the end of horizontal scrolling. */
 .groupRow .groupHeader {
   position: sticky;
-  left: var(--db-gutter);
+  left: calc(var(--db-gutter) + 1px);
   width: max-content;
+  max-width: min(100%, 100cqi - var(--db-gutter) - var(--db-add-column) - 2px);
+  height: var(--db-row-height);
+  padding: 0 8px;
 }
 
 .groupRow:hover .hoverAction {
   opacity: 1;
 }
 
-.groupHeader {
-  height: var(--db-row-height);
-  padding: 0 8px;
-}
-
 .groupToggle {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 4px;
   cursor: pointer;
@@ -912,6 +920,11 @@
   pointer-events: none;
 }
 
+/* Keep both pixels inside the cell next to the sticky row number. */
+.wrapper table.table .rowNumberCell + [data-selected]::after {
+  left: 0;
+}
+
 .wrapper table.table th[data-dragging] {
   opacity: 0.4;
 }
@@ -939,8 +952,12 @@
   top: 0;
   right: -4px;
   bottom: 0;
-  width: 8px;
   z-index: 2;
+}
+
+.resizeHandle,
+.ganttDivider {
+  width: 8px;
   cursor: col-resize;
   touch-action: none;
 
@@ -956,6 +973,7 @@
   }
 
   &:hover::after,
+  &:focus-visible::after,
   &[data-active]::after {
     opacity: 1;
   }
@@ -1014,7 +1032,8 @@
 }
 
 /* Wrapped cells grow with their content; the row height becomes a minimum. */
-.cell[data-wrap] .cellContent {
+.cell[data-wrap] .cellContent,
+textarea.cellInput {
   height: auto;
   min-height: var(--db-row-height);
   /* One line is exactly the row height; more lines grow the row. */
@@ -1022,6 +1041,12 @@
   line-height: 20px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+textarea.cellInput {
+  display: block;
+  resize: none;
+  overflow-y: auto;
 }
 
 .cell[data-in-range] {
@@ -1073,9 +1098,19 @@
 
 .ganttCanvas {
   position: relative;
+  display: grid;
+  grid-template-columns: 100%;
+}
+
+.ganttDivider {
+  grid-area: 1 / 1 / 3 / 2;
+  position: sticky;
+  left: calc(var(--gantt-label) - 4px);
+  z-index: 4;
 }
 
 .ganttHeader {
+  grid-area: 1 / 1;
   display: flex;
   height: 52px;
   border-bottom: 1px solid var(--db-border);
@@ -1088,7 +1123,9 @@
   left: 0;
   z-index: 3;
   flex: 0 0 var(--gantt-label);
+  min-width: 0;
   width: var(--gantt-label);
+  box-sizing: border-box;
   border-right: 1px solid var(--db-border);
   background: var(--gantt-bg);
 }
@@ -1125,6 +1162,8 @@
 }
 
 .ganttMajor {
+  /* Clip to the date span without making it the sticky label's scroll container. */
+  overflow: clip;
   padding-left: 6px;
   border-left: 1px solid var(--db-border);
   font-weight: 600;
@@ -1148,11 +1187,13 @@
 }
 
 .ganttBody {
+  grid-area: 2 / 1;
   position: relative;
 }
 
 .ganttGrid {
   position: absolute;
+  left: var(--gantt-label);
   top: 0;
   bottom: 0;
   pointer-events: none;
@@ -1198,15 +1239,7 @@
   display: flex;
   align-items: center;
   padding: 0 10px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
   font-size: var(--mantine-font-size-sm);
-
-  &:hover {
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
 }
 
 .ganttNew {
@@ -1274,6 +1307,7 @@
 
 .ganttBarTitle,
 .ganttOutsideTitle {
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -1499,8 +1533,11 @@
   box-shadow: 0 0 0 1px var(--db-selected);
 
   .cellInput {
-    height: 28px;
     border-radius: var(--mantine-radius-sm);
+  }
+
+  input.cellInput {
+    height: 28px;
   }
 }
 
@@ -1890,6 +1927,14 @@
   align-items: center;
   column-gap: 8px;
   padding-left: 4px;
+
+  .fieldDisplay[data-multiline],
+  textarea.cellInput {
+    min-height: 28px;
+    padding: 4px 6px;
+    line-height: 20px;
+    white-space: pre-wrap;
+  }
 }
 
 /* The first field is the card's title: full width, kept clear of the card actions. */
@@ -1919,10 +1964,11 @@
   flex: 0 0 auto;
 }
 
-.cardFieldValue {
+.cardFields .cardFieldValue {
   min-width: 0;
 
-  .fieldDisplay {
+  .fieldDisplay,
+  textarea.cellInput {
     min-height: 24px;
     padding: 2px 4px;
   }
@@ -2034,6 +2080,8 @@
   position: absolute;
   z-index: 1;
   display: flex;
+  /* In the calendar popovers, scroll the list instead of squeezing each task. */
+  flex-shrink: 0;
   align-items: center;
   gap: 5px;
   padding: 0 4px;
@@ -2099,6 +2147,31 @@
 .calendarBarPeople {
   flex: 0 0 auto;
   margin-left: auto;
+}
+
+.calendarMore {
+  position: absolute;
+  z-index: 2;
+  left: 4px;
+  right: 4px;
+  height: 18px;
+  padding: 0 2px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--mantine-radius-sm);
+  background: transparent;
+  color: var(--mantine-color-dimmed);
+  font: inherit;
+  font-size: var(--mantine-font-size-xs);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--db-hover);
+    color: var(--mantine-color-text);
+  }
 }
 
 .resizeStart,
