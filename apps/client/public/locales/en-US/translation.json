@@ -206,7 +206,7 @@
   "Password changed successfully": "Password changed successfully",
   "People": "People",
   "My spaces": "My spaces",
-  "To create a public knowledge base, contact a workspace admin.": "To create a public knowledge base, contact a workspace admin.",
+  "To create a public space, <anchor>submit a request</anchor>.": "To create a public space, <anchor>submit a request</anchor>.",
   "Manage personal spaces": "Manage personal spaces",
   "Default personal space": "Default personal space",
   "Private space": "Private space",

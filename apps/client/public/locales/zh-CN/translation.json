@@ -204,7 +204,7 @@
   "Password changed successfully": "密码更改成功",
   "People": "人员",
   "My spaces": "我的空间",
-  "To create a public knowledge base, contact a workspace admin.": "如需创建公共知识库，请联系工作区管理员。",
+  "To create a public space, <anchor>submit a request</anchor>.": "如需创建公共空间，请<anchor>提交工单申请</anchor>。",
   "Manage personal spaces": "个人空间管理",
   "Default personal space": "默认个人空间",
   "User space": "用户空间",
