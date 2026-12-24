@@ -1,6 +1,7 @@
 import DOMPurify from "dompurify";
 import { markdownToHtml } from "@docmost/editor-ext";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { ErrorBoundary } from "react-error-boundary";
 import { load, mount, Mounted, parse, registered, detectType } from "pele/lazy";
 
 type MarkdownSegment =
@@ -51,20 +52,46 @@ const MermaidDiagram = memo(({ code }: { code: string }) => {
     try {
       parse(code);
     } catch {
-      diagramRef.current?.destroy();
+      try {
+        diagramRef.current?.destroy();
+      } catch {
+        // Keep diagram failures local to this answer block.
+      }
       diagramRef.current = null;
       setFailed(true);
       return;
     }
 
-    if (diagramRef.current) {
-      diagramRef.current.update(code);
-      return;
+    try {
+      if (diagramRef.current) {
+        diagramRef.current.update(code);
+        return;
+      }
+      const container = containerRef.current;
+      if (!container) return;
+      diagramRef.current = mount(container, code);
+    } catch {
+      try {
+        diagramRef.current?.destroy();
+      } catch {
+        // Keep diagram failures local to this answer block.
+      }
+      diagramRef.current = null;
+      setFailed(true);
     }
-    diagramRef.current = mount(containerRef.current, code);
   }, [code, ready, failed]);
 
-  useEffect(() => () => diagramRef.current?.destroy(), []);
+  useEffect(
+    () => () => {
+      try {
+        diagramRef.current?.destroy();
+      } catch {
+        // Keep diagram failures local to this answer block.
+      }
+      diagramRef.current = null;
+    },
+    [],
+  );
 
   if (failed) {
     return (
@@ -144,7 +171,17 @@ function AiMarkdown({
     <div onClick={onClick}>
       {segments.map((segment, index) =>
         segment.type === "mermaid" ? (
-          <MermaidDiagram key={`mermaid-${index}`} code={segment.code} />
+          <ErrorBoundary
+            key={`mermaid-${index}`}
+            resetKeys={[segment.code]}
+            fallback={
+              <pre>
+                <code>{segment.code}</code>
+              </pre>
+            }
+          >
+            <MermaidDiagram code={segment.code} />
+          </ErrorBoundary>
         ) : (
           <div
             key={`html-${index}`}
