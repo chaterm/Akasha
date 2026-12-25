@@ -139,7 +139,7 @@ export default function ReadonlyPageEditor({
           onClose={() => setLightboxRequest(null)}
         />
       )}
-      <div style={{ paddingBottom: "20vh" }}></div>
+      <div className="readonly-page-spacer" style={{ paddingBottom: "20vh" }} />
     </TransclusionLookupProvider>
   );
 }

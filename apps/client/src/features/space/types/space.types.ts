@@ -3,7 +3,7 @@ import {
   SpaceCaslAction,
   SpaceCaslSubject,
 } from "@/features/space/permissions/permissions.type.ts";
-import { ExportFormat } from "@/features/page/types/page.types.ts";
+import type { SpaceExportFormat } from "@/features/page/types/page.types.ts";
 import type { KnowledgeSpaceIndexMode } from "@/features/page/services/page-service.ts";
 import { QueryParams } from "@/lib/types.ts";
 
@@ -125,5 +125,5 @@ export type ISpaceMember = { role: string } & (SpaceUserInfo | SpaceGroupInfo);
 
 export interface IExportSpaceParams {
   spaceId: string;
-  format: ExportFormat;
+  format: SpaceExportFormat;
 }

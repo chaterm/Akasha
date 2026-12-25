@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { jsonToHtml, jsonToNode } from '../../collaboration/collaboration.util';
-import { ExportFormat } from './dto/export-dto';
+import { ExportFormat, PdfLayout } from './dto/export-dto';
 import { Page } from '@akasha/db/types/entity.types';
 import { InjectKysely } from 'nestjs-kysely';
 import { KyselyDB } from '@akasha/db/types/kysely.types';
@@ -31,7 +31,6 @@ import { EditorState } from '@tiptap/pm/state';
 import slugify from '@sindresorhus/slugify';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const packageJson = require('../../../package.json');
-import { EnvironmentService } from '../environment/environment.service';
 import { DomainService } from '../environment/domain.service';
 import {
   getAttachmentIds,
@@ -39,6 +38,8 @@ import {
 } from '../../common/helpers/prosemirror/utils';
 import { htmlToMarkdown } from '@docmost/editor-ext';
 import { ErrorCode, errorBody } from '../../common/errors/error-codes';
+import { PagePdfRenderer } from './render-page-pdf';
+import { PageDocxRenderer } from './render-page-docx';
 
 type AllowedAttachment = { id: string; fileName: string; filePath: string };
 
@@ -51,7 +52,8 @@ export class ExportService {
     private readonly pagePermissionRepo: PagePermissionRepo,
     @InjectKysely() private readonly db: KyselyDB,
     private readonly storageService: StorageService,
-    private readonly environmentService: EnvironmentService,
+    private readonly pdfRenderer: PagePdfRenderer,
+    private readonly docxRenderer: PageDocxRenderer,
     private readonly domainService: DomainService,
   ) {}
 
@@ -75,11 +77,14 @@ export class ExportService {
       prosemirrorJson = getProsemirrorContent(page.content);
     }
 
-    if (page.title) {
-      prosemirrorJson.content.unshift(titleNode);
-    }
-
-    const pageHtml = jsonToHtml(prosemirrorJson);
+    const pageHtml = jsonToHtml(
+      page.title
+        ? {
+            ...prosemirrorJson,
+            content: [titleNode, ...(prosemirrorJson.content ?? [])],
+          }
+        : prosemirrorJson,
+    );
 
     if (format === ExportFormat.HTML) {
       return `<!DOCTYPE html>
@@ -87,7 +92,7 @@ export class ExportService {
         <head>
          <meta charset="utf-8" />
          <meta name="viewport" content="width=device-width, initial-scale=1" />
-         <title>${getPageTitle(page.title)}</title>
+         <title>${getPageTitle(page.title).replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</title>
          <style>
            body { margin: 0; padding: 24px; color: #212529; background: #fff; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.5; }
            .tableWrapper { margin: 1rem 0; max-width: 100%; overflow-x: auto; }
@@ -114,85 +119,107 @@ export class ExportService {
     return;
   }
 
+  private renderDocument(
+    format: ExportFormat.PDF | ExportFormat.Word,
+    page: Page,
+    content: unknown,
+    baseUrl: string,
+    userId?: string,
+    agentSpaceIds?: string[],
+    pdfLayout?: PdfLayout,
+  ) {
+    return format === ExportFormat.PDF
+      ? this.pdfRenderer.render(
+          page,
+          content,
+          baseUrl,
+          userId,
+          agentSpaceIds,
+          pdfLayout,
+        )
+      : this.docxRenderer.render(page, content, baseUrl, userId, agentSpaceIds);
+  }
+
   async exportPages(
-    pageId: string,
-    format: string,
+    rootPage: Page,
+    format: ExportFormat,
     includeAttachments: boolean,
     includeChildren: boolean,
-    userId?: string,
-    ignorePermissions = false,
+    userId: string,
+    agentSpaceIds?: string[],
+    pdfLayout?: PdfLayout,
   ) {
-    let pages: Page[];
+    const pages = includeChildren
+      ? ((await this.pageRepo.getPageAndDescendants(rootPage.id, {
+          includeContent: true,
+        })) as Page[])
+      : [rootPage];
 
-    if (includeChildren) {
-      //@ts-ignore
-      pages = await this.pageRepo.getPageAndDescendants(pageId, {
-        includeContent: true,
-      });
-    } else {
-      const page = await this.pageRepo.findById(pageId, {
-        includeContent: true,
-      });
-      if (page) {
-        pages = [page];
-      }
-    }
-
-    if (!pages || pages.length === 0) {
+    if (pages.length === 0) {
       throw new BadRequestException(
         errorBody(ErrorCode.EXPORT_NO_PAGES, 'No pages to export'),
       );
     }
 
-    if (!ignorePermissions && userId) {
-      pages = await this.filterPagesForExport(
-        pages,
-        pageId,
-        userId,
-        pages[0].spaceId,
+    const visiblePages = await this.filterPagesForExport(
+      pages,
+      rootPage.id,
+      userId,
+      rootPage.spaceId,
+    );
+    if (visiblePages.length === 0) {
+      throw new BadRequestException(
+        errorBody(ErrorCode.EXPORT_NO_PAGES, 'No accessible pages to export'),
       );
-      if (pages.length === 0) {
-        throw new BadRequestException(
-          errorBody(ErrorCode.EXPORT_NO_PAGES, 'No accessible pages to export'),
-        );
-      }
     }
 
-    const parentPageIndex = pages.findIndex((obj) => obj.id === pageId);
+    const parentPageIndex = visiblePages.findIndex(
+      (page) => page.id === rootPage.id,
+    );
 
     if (parentPageIndex === -1) {
       throw new BadRequestException('Root page is not accessible');
     }
-    pages[parentPageIndex].parentPageId = null;
 
-    const isSinglePage = pages.length === 1 && !includeAttachments;
+    const page = visiblePages[parentPageIndex];
+    if (visiblePages.length === 1 && !includeAttachments) {
+      if (format === ExportFormat.PDF || format === ExportFormat.Word) {
+        const baseUrl = await this.getWorkspaceBaseUrl(page.workspaceId);
+        const content = await this.turnPageMentionsToLinks(
+          getProsemirrorContent(page.content),
+          page.workspaceId,
+          baseUrl,
+          userId,
+        );
+        const document = await this.renderDocument(
+          format,
+          page,
+          content,
+          baseUrl,
+          userId,
+          agentSpaceIds,
+          pdfLayout,
+        );
+        return { type: 'file' as const, content: document };
+      }
 
-    if (isSinglePage) {
-      const pageContent = await this.exportPage(format, pages[0], true);
-      return { type: 'file' as const, content: pageContent, page: pages[0] };
+      const pageContent = await this.exportPage(format, page, true);
+      return { type: 'file' as const, content: pageContent };
     }
 
-    const tree = buildTree(pages as Page[]);
-
-    const baseUrl = await this.getWorkspaceBaseUrl(pages[0].workspaceId);
-    const zip = new JSZip();
-    await this.zipPages(
-      tree,
+    visiblePages[parentPageIndex] = { ...page, parentPageId: null };
+    const stream = await this.createArchive(
+      buildTree(visiblePages),
       format,
-      zip,
       includeAttachments,
-      baseUrl,
+      await this.getWorkspaceBaseUrl(page.workspaceId),
       userId,
-      ignorePermissions,
+      false,
+      agentSpaceIds,
+      pdfLayout,
     );
 
-    const zipFile = zip.generateNodeStream({
-      type: 'nodebuffer',
-      streamFiles: true,
-      compression: 'DEFLATE',
-    });
-
-    return { type: 'zip' as const, stream: zipFile, page: pages[0] };
+    return { type: 'zip' as const, stream };
   }
 
   async exportSpace(
@@ -249,47 +276,42 @@ export class ExportService {
     const tree = buildTree(pages as Page[]);
 
     const baseUrl = await this.getWorkspaceBaseUrl(pages[0].workspaceId);
-    const zip = new JSZip();
-
-    await this.zipPages(
+    const fileStream = await this.createArchive(
       tree,
       format,
-      zip,
       includeAttachments,
       baseUrl,
       userId,
       ignorePermissions,
     );
 
-    const zipFile = zip.generateNodeStream({
-      type: 'nodebuffer',
-      streamFiles: true,
-      compression: 'DEFLATE',
-    });
-
     const fileName = `${space.name}-space-export.zip`;
     return {
-      fileStream: zipFile,
+      fileStream,
       fileName,
       spaceName: space.name,
     };
   }
 
-  async zipPages(
+  private async createArchive(
     tree: PageExportTree,
     format: string,
-    zip: JSZip,
     includeAttachments: boolean,
     baseUrl: string,
     userId?: string,
     ignorePermissions = false,
-  ): Promise<void> {
+    agentSpaceIds?: string[],
+    pdfLayout?: PdfLayout,
+  ) {
+    const zip = new JSZip();
     const slugIdToPath: Record<string, string> = {};
     const pageIdToFilePath: Record<string, string> = {};
     const pagesMetadata: Record<string, ExportPageMetadata> = {};
 
     computeLocalPath(tree, format, null, '', slugIdToPath);
 
+    const isDocument =
+      format === ExportFormat.PDF || format === ExportFormat.Word;
     const allowedAttachments = includeAttachments
       ? await this.resolveAccessibleAttachments(tree, userId, ignorePermissions)
       : new Map<string, AllowedAttachment>();
@@ -315,12 +337,14 @@ export class ExportService {
 
         const currentPagePath = slugIdToPath[page.slugId];
 
-        let updatedJsonContent = replaceInternalLinks(
-          prosemirrorJson,
-          slugIdToPath,
-          currentPagePath,
-          baseUrl,
-        );
+        let updatedJsonContent = isDocument
+          ? prosemirrorJson
+          : replaceInternalLinks(
+              prosemirrorJson,
+              slugIdToPath,
+              currentPagePath,
+              baseUrl,
+            );
 
         if (includeAttachments) {
           await this.zipAttachments(
@@ -328,15 +352,27 @@ export class ExportService {
             folder,
             allowedAttachments,
           );
-          updatedJsonContent =
-            updateAttachmentUrlsToLocalPaths(updatedJsonContent);
+          if (!isDocument) {
+            updatedJsonContent =
+              updateAttachmentUrlsToLocalPaths(updatedJsonContent);
+          }
         }
 
         const pageTitle = getPageTitle(page.title);
-        const pageExportContent = await this.exportPage(format, {
-          ...page,
-          content: updatedJsonContent,
-        });
+        const pageExportContent = isDocument
+          ? await this.renderDocument(
+              format,
+              page,
+              updatedJsonContent,
+              baseUrl,
+              userId,
+              agentSpaceIds,
+              pdfLayout,
+            )
+          : await this.exportPage(format, {
+              ...page,
+              content: updatedJsonContent,
+            });
 
         folder.file(
           `${pageTitle}${getExportExtension(format)}`,
@@ -371,6 +407,11 @@ export class ExportService {
     };
 
     zip.file('akasha-metadata.json', JSON.stringify(metadata, null, 2));
+    return zip.generateNodeStream({
+      type: 'nodebuffer',
+      streamFiles: true,
+      compression: 'DEFLATE',
+    });
   }
 
   async zipAttachments(
@@ -427,6 +468,7 @@ export class ExportService {
       .select(['id', 'fileName', 'filePath', 'pageId'])
       .where('id', 'in', [...allAttachmentIds])
       .where('spaceId', '=', spaceId)
+      .where('deletedAt', 'is', null)
       .execute();
 
     let visible = attachments;

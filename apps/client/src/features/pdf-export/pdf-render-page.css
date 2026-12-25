@@ -1,0 +1,50 @@
+@media print {
+  .pdf-render-page {
+    width: 182mm;
+    max-width: 100%;
+    orphans: 1;
+    widows: 1;
+    print-color-adjust: exact;
+  }
+
+  .pdf-render-page .readonly-page-spacer {
+    display: none;
+  }
+
+  .pdf-render-page .ProseMirror {
+    line-height: 1;
+  }
+
+  .pdf-render-page[data-continuous] {
+    display: flow-root;
+  }
+
+  .pdf-render-page[data-continuous] .page-break {
+    display: none;
+  }
+
+  .pdf-render-page .ProseMirror .tableWrapper > table {
+    width: min(var(--pdf-table-width, 100%), calc(100% - 2px)) !important;
+    min-width: 0 !important;
+  }
+
+  .pdf-render-page .tableWrapper table > colgroup > col {
+    width: var(--pdf-column-width, auto) !important;
+    min-width: 0 !important;
+  }
+
+  .pdf-render-page .tableWrapper thead {
+    display: table-header-group;
+  }
+
+  .pdf-render-page pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .pdf-render-page .ProseMirror img {
+    break-inside: auto;
+    object-fit: contain;
+    max-height: 245mm;
+  }
+}

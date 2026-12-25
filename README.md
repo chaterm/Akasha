@@ -140,6 +140,10 @@ pnpm install
 
 This repository is a pnpm workspace monorepo. Use `pnpm` for dependency installation and scripts.
 
+Page PDF export uses Google Chrome in `/Applications` on macOS and Chromium on Linux. The server keeps temporary page exports under `/tmp` for one hour.
+
+The Docker image includes Chromium and CJK fonts. The container must allow the Chromium sandbox to create user namespaces. With Docker's default seccomp rules, use the [Chromium-compatible seccomp profile documented by Playwright](https://playwright.dev/docs/docker#crawling-and-scraping).
+
 Create the local environment file:
 
 ```bash
