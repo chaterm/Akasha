@@ -6,6 +6,7 @@ import { IconCheck, IconCopy } from "@tabler/icons-react";
 import classes from "./code-block.module.css";
 import React from "react";
 import { Suspense } from "react";
+import { ErrorBoundary } from "react-error-boundary";
 import { useTranslation } from "react-i18next";
 
 const MermaidView = React.lazy(
@@ -20,6 +21,11 @@ export default function CodeBlockView(props: NodeViewProps) {
     language || null,
   );
   const [isSelected, setIsSelected] = useState(false);
+  const [mermaidFailed, setMermaidFailed] = useState(false);
+
+  useEffect(() => {
+    setMermaidFailed(false);
+  }, [node.textContent]);
 
   useEffect(() => {
     const updateSelection = () => {
@@ -85,8 +91,9 @@ export default function CodeBlockView(props: NodeViewProps) {
       <pre
         spellCheck="false"
         hidden={
-          ((language === "mermaid" && !editor.isEditable) ||
-            (language === "mermaid" && !isSelected)) &&
+          language === "mermaid" &&
+          !mermaidFailed &&
+          (!editor.isEditable || !isSelected) &&
           node.textContent.length > 0
         }
       >
@@ -95,9 +102,20 @@ export default function CodeBlockView(props: NodeViewProps) {
       </pre>
 
       {language === "mermaid" && (
-        <Suspense fallback={null}>
-          <MermaidView props={props} />
-        </Suspense>
+        <ErrorBoundary
+          resetKeys={[node.textContent]}
+          onError={() => setMermaidFailed(true)}
+          onReset={() => setMermaidFailed(false)}
+          fallbackRender={() => (
+            <div className={classes.error} contentEditable={false}>
+              {t("Mermaid diagram error:")}
+            </div>
+          )}
+        >
+          <Suspense fallback={null}>
+            <MermaidView props={props} />
+          </Suspense>
+        </ErrorBoundary>
       )}
     </NodeViewWrapper>
   );

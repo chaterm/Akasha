@@ -5,7 +5,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { UnstyledButton } from "@mantine/core";
+import { ScrollArea, UnstyledButton } from "@mantine/core";
 import type { CSSProperties } from "react";
 import { IconPlus } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
@@ -71,6 +71,7 @@ function moveColumnBefore(
 export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
   const columns = visibleColumns(db);
   const viewRows = useViewRows(db);
@@ -91,7 +92,6 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
   const lastChecked = useRef<string | null>(null);
   const [limits, setLimits] = useState<Record<string, number>>({});
   const limitOf = (key: string) => limits[key] ?? PAGE_SIZE;
-  const [scrolledX, setScrolledX] = useState(false);
   const sinkRef = useRef<HTMLTextAreaElement>(null);
   useStickyHeader(tableRef);
 
@@ -319,7 +319,8 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
     if (
       editing ||
       event.target !== event.currentTarget ||
-      event.nativeEvent.isComposing
+      event.nativeEvent.isComposing ||
+      event.nativeEvent.keyCode === 229
     )
       return;
     const mod = event.metaKey || event.ctrlKey;
@@ -418,7 +419,7 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
       db.apply((tr, pos) => moveDatabaseRow(tr, pos, rowId, before));
     },
     onCancel: () => setDropIndex(null),
-    scrollContainer: () => containerRef.current,
+    scrollContainer: () => viewportRef.current,
     cursor: "grabbing",
   });
 
@@ -438,7 +439,7 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
       );
     },
     onCancel: () => setColumnDrop(null),
-    scrollContainer: () => containerRef.current,
+    scrollContainer: () => viewportRef.current,
     cursor: "grabbing",
   });
 
@@ -476,6 +477,7 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
       0,
     );
   const tableWidth = GUTTER_WIDTH + dataWidth;
+  const addColumnWidth = db.editable ? ADD_COLUMN_WIDTH : 0;
 
   const toggleGroup = (key: string) =>
     setCollapsed((current) => {
@@ -613,9 +615,6 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
     if (id) setTimeout(() => setMenuColumnId(id), 0);
   };
 
-  const titleLeft =
-    GUTTER_WIDTH + (db.view.showRowNumbers ? ROW_NUMBER_WIDTH : 0);
-
   return (
     <div className={classes.tableView}>
       {checkedRows.length > 0 ? (
@@ -658,23 +657,30 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
           />
         )
       )}
-      <div
+      <ScrollArea
         ref={containerRef}
+        viewportRef={viewportRef}
+        scrollbars="x"
+        type="auto"
         className={classes.tableScroll}
+        styles={{
+          content: { display: "table" },
+          // Keep the track below the rows and outside the row controls.
+          scrollbar: {
+            position: "static",
+            marginLeft: "var(--db-gutter)",
+            paddingInline: 0,
+          },
+        }}
         tabIndex={0}
         data-db-focus
         data-row-height={db.view.rowHeight}
-        data-scrolled-x={scrolledX || undefined}
         style={
           {
             "--db-gutter": `${GUTTER_WIDTH}px`,
-            "--db-title-left": `${titleLeft}px`,
+            "--db-add-column": `${addColumnWidth}px`,
           } as CSSProperties
         }
-        onScroll={(event) => {
-          const next = event.currentTarget.scrollLeft > 0;
-          if (next !== scrolledX) setScrolledX(next);
-        }}
         onKeyDown={onKeyDown}
         onBlur={(event) => {
           if (
@@ -700,7 +706,7 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
         <div
           className={classes.tableBlock}
           data-align={db.view.align}
-          style={{ width: tableWidth + (db.editable ? ADD_COLUMN_WIDTH : 0) }}
+          style={{ width: tableWidth + addColumnWidth }}
         >
           <div className={classes.tableFrame}>
             <table
@@ -823,7 +829,7 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
             </UnstyledButton>
           )}
         </div>
-      </div>
+      </ScrollArea>
     </div>
   );
 }

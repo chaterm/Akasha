@@ -81,6 +81,7 @@ export function FullEditor({
       )}
       <MemoizedDeletedPageBanner slugId={slugId} />
       <MemoizedTitleEditor
+        key={pageId}
         pageId={pageId}
         slugId={slugId}
         title={title}
@@ -93,7 +94,7 @@ export function FullEditor({
         readOnly={!editable}
       />
       <MemoizedPageEditor
-        key={`${pageEditMode}:${editable}`}
+        key={`${pageId}:${pageEditMode}:${editable}`}
         pageId={pageId}
         editable={editable}
         content={content}

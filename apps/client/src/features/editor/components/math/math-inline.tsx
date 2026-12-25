@@ -25,7 +25,7 @@ export default function MathInlineView(props: NodeViewProps) {
       katex.render(katexString, container);
       setError(null);
     } catch (e) {
-      setError(e.message);
+      setError(e instanceof Error ? e.message : String(e));
     }
   };
 

@@ -15,6 +15,7 @@ import {
   IconArrowsSort,
   IconFilter,
   IconLayoutRows,
+  IconLayoutOff,
   IconPlus,
   IconSearch,
   IconTrash,
@@ -221,6 +222,7 @@ function GroupButton({ db }: { db: DatabaseContext }) {
           </Text>
           {view.type !== "kanban" && (
             <MenuRow
+              icon={IconLayoutOff}
               label={t("None")}
               active={!current}
               onClick={() => pick(null)}

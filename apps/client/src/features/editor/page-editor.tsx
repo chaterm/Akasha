@@ -259,10 +259,7 @@ export default function PageEditor({
         const isTokenExpired = now >= payload.exp;
         if (isTokenExpired) {
           refetchCollabToken().then((result) => {
-            if (
-              result.data?.token &&
-              providersRef.current?.remote === remote
-            ) {
+            if (result.data?.token && providersRef.current?.remote === remote) {
               socket.disconnect();
               setTimeout(() => {
                 if (providersRef.current?.remote !== remote) return;
@@ -287,6 +284,7 @@ export default function PageEditor({
 
       local?.on("synced", onLocalSyncedHandler);
       providersRef.current = { socket, local, remote };
+      remote.attach();
       setCollabProvider(remote);
       setProvidersReady(true);
     } else {
@@ -294,7 +292,7 @@ export default function PageEditor({
     }
     return () => {
       // @ts-ignore
-      setEditor(null);
+      setEditor((current) => (current === editorRef.current ? null : current));
       setCollabProvider(null);
       providersRef.current?.socket.destroy();
       providersRef.current?.remote.destroy();
@@ -323,8 +321,6 @@ export default function PageEditor({
       socket.connect();
     }
   }, [isIdle, documentState, providersReady, resetIdle]);
-
-  providersRef.current?.remote.attach();
 
   const extensions = useMemo(() => {
     const base = writable
@@ -398,14 +394,22 @@ export default function PageEditor({
         handleClickOn: (view, _pos, node, nodePos) => {
           if (view.editable) return false;
 
-          const request = getLightboxClickRequest(editorRef.current, node, nodePos);
+          const request = getLightboxClickRequest(
+            editorRef.current,
+            node,
+            nodePos,
+          );
           if (!request) return false;
 
           setLightboxRequest(request);
           return true;
         },
         handleDoubleClickOn: (_view, _pos, node, nodePos) => {
-          const request = getLightboxClickRequest(editorRef.current, node, nodePos);
+          const request = getLightboxClickRequest(
+            editorRef.current,
+            node,
+            nodePos,
+          );
           if (!request) return false;
 
           setLightboxRequest(request);
@@ -430,6 +434,17 @@ export default function PageEditor({
     },
     [pageId, editable, extensions],
   );
+
+  useEffect(() => {
+    if (!editor) return;
+    editorRef.current = editor;
+    // @ts-ignore
+    setEditor(editor);
+    return () => {
+      // @ts-ignore
+      setEditor((current) => (current === editor ? null : current));
+    };
+  }, [editor, setEditor]);
 
   useSelectionAutoScroll(editor);
 

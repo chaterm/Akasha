@@ -22,7 +22,7 @@ import { useToggleSidebar } from "@/components/layouts/global/hooks/hooks/use-to
 import SidebarToggle from "@/components/ui/sidebar-toggle-button.tsx";
 import { useTranslation } from "react-i18next";
 import useTrial from "@/ee/hooks/use-trial.tsx";
-import { getSpaceUrl, isCloud } from "@/lib/config.ts";
+import { getDocumentationUrl, isCloud } from "@/lib/config.ts";
 import {
   SearchControl,
   SearchMobileControl,
@@ -34,11 +34,6 @@ import {
 import { NotificationPopover } from "@/features/notification/components/notification-popover.tsx";
 import { workspaceAtom } from "@/features/user/atoms/current-user-atom.ts";
 import { BrandLogo, BrandWordmark } from "@/components/common/brand-logo.tsx";
-
-const links = [
-  { link: APP_ROUTE.HOME, label: "Home" },
-  { link: getSpaceUrl("Akashadoc"), label: "User guide" },
-];
 
 export function AppHeader() {
   const { t } = useTranslation();
@@ -55,11 +50,21 @@ export function AppHeader() {
 
   const isPageRoute = location.pathname.includes("/p/");
 
-  const items = links.map((link) => (
-    <Link key={link.label} to={link.link} className={classes.link}>
-      {t(link.label)}
-    </Link>
-  ));
+  const items = (
+    <>
+      <Link to={APP_ROUTE.HOME} className={classes.link}>
+        {t("Home")}
+      </Link>
+      <a
+        href={getDocumentationUrl()}
+        target="_blank"
+        rel="noreferrer"
+        className={classes.link}
+      >
+        {t("User guide")}
+      </a>
+    </>
+  );
 
   return (
     <>

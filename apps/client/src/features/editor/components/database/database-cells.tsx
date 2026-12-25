@@ -2,7 +2,9 @@ import {
   useEffect,
   useRef,
   useState,
+  type ChangeEvent,
   type CSSProperties,
+  type FocusEvent,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
@@ -13,6 +15,7 @@ import {
   NumberInput,
   Popover,
   Slider,
+  Textarea,
 } from "@mantine/core";
 import { DatePicker, DatesProvider } from "@mantine/dates";
 import { IconCheck } from "@tabler/icons-react";
@@ -191,8 +194,11 @@ function editorKeys(
   cancel: () => void,
   onDone: (reason: EditDoneReason) => void,
 ) {
-  if (event.nativeEvent.isComposing) return;
+  if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
+    return;
   if (event.key === "Enter") {
+    if (event.shiftKey && event.currentTarget instanceof HTMLTextAreaElement)
+      return;
     event.preventDefault();
     commit();
     onDone("enter");
@@ -213,14 +219,18 @@ interface EditorProps {
   row: DatabaseRowData;
   column: DatabaseColumn;
   initialText?: string;
+  multiline?: boolean;
   onDone: (reason: EditDoneReason) => void;
 }
+
+type TextControl = HTMLInputElement | HTMLTextAreaElement;
 
 function TextEditor({
   db,
   row,
   column,
   initialText,
+  multiline,
   onDone,
   numeric,
 }: EditorProps & { numeric?: boolean }) {
@@ -230,44 +240,60 @@ function TextEditor({
   );
   const original = value === null ? "" : String(value);
   const [draft, setDraft] = useState(initialText ?? original);
+  const draftRef = useRef(initialText ?? original);
   const done = useRef(false);
 
-  const commit = () => {
+  const commit = (nextDraft = draftRef.current) => {
     if (done.current) return;
     done.current = true;
-    if (draft === original) return;
+    if (nextDraft === original) return;
     if (numeric) {
-      const number = parseDatabaseNumber(draft, db.locale);
-      if (number === null && draft.trim()) return;
+      const number = parseDatabaseNumber(nextDraft, db.locale);
+      if (number === null && nextDraft.trim()) return;
       writeCell(db, row.id, column.id, number);
     } else {
-      writeCell(db, row.id, column.id, draft);
+      writeCell(db, row.id, column.id, nextDraft);
     }
   };
 
-  return (
+  const inputProps = {
+    autoFocus: true,
+    value: draft,
+    onFocus: (event: FocusEvent<TextControl>) => {
+      if (initialText === undefined) event.currentTarget.select();
+    },
+    onChange: (event: ChangeEvent<TextControl>) => {
+      draftRef.current = event.currentTarget.value;
+      setDraft(event.currentTarget.value);
+    },
+    onBlur: () => {
+      commit();
+      onDone("blur");
+    },
+    onKeyDown: (event: KeyboardEvent<TextControl>) =>
+      editorKeys(
+        event,
+        () => commit(event.currentTarget.value),
+        () => (done.current = true),
+        onDone,
+      ),
+  };
+
+  return multiline ? (
+    <Textarea
+      {...inputProps}
+      unstyled
+      autosize
+      minRows={1}
+      maxRows={8}
+      classNames={{ input: classes.cellInput }}
+    />
+  ) : (
     <input
-      autoFocus
+      {...inputProps}
       className={classes.cellInput}
       data-numeric={numeric || undefined}
-      value={draft}
       inputMode={numeric ? "decimal" : undefined}
-      onFocus={(event) => {
-        if (initialText === undefined) event.currentTarget.select();
-      }}
-      onChange={(event) => setDraft(event.currentTarget.value)}
-      onBlur={() => {
-        commit();
-        onDone("blur");
-      }}
-      onKeyDown={(event) =>
-        editorKeys(
-          event,
-          () => commit(),
-          () => (done.current = true),
-          onDone,
-        )
-      }
     />
   );
 }
@@ -525,6 +551,7 @@ export function FieldValue({
   row,
   column,
   placeholder,
+  multiline,
   onEditingChange,
   editOnDoubleClick,
 }: {
@@ -532,6 +559,7 @@ export function FieldValue({
   row: DatabaseRowData;
   column: DatabaseColumn;
   placeholder?: string;
+  multiline?: boolean;
   onEditingChange?: (editing: boolean) => void;
   editOnDoubleClick?: boolean;
 }) {
@@ -567,7 +595,10 @@ export function FieldValue({
 
   const shown = CellDisplay({ db, column, row, wrap: true });
   const anchor = (
-    <div className={classes.fieldDisplay}>
+    <div
+      className={classes.fieldDisplay}
+      data-multiline={multiline || undefined}
+    >
       {shown ?? (
         <span className={classes.placeholder}>{placeholder ?? t("Empty")}</span>
       )}
@@ -582,6 +613,7 @@ export function FieldValue({
           db={db}
           row={row}
           column={column}
+          multiline={multiline}
           anchor={anchor}
           onDone={() => setEditing(false)}
         />
@@ -596,7 +628,11 @@ export function FieldValue({
       onClick={editOnDoubleClick ? undefined : () => setEditing(true)}
       onDoubleClick={editOnDoubleClick ? () => setEditing(true) : undefined}
       onKeyDown={(event) => {
-        if (event.key === "Enter") setEditing(true);
+        if (event.key === "Enter") {
+          event.preventDefault();
+          event.stopPropagation();
+          setEditing(true);
+        }
       }}
     >
       {anchor}

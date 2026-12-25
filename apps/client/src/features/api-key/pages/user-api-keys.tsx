@@ -4,7 +4,7 @@ import { IconInfoCircle } from "@tabler/icons-react";
 import { Helmet } from "react-helmet-async";
 import { Trans, useTranslation } from "react-i18next";
 import SettingsTitle from "@/components/settings/settings-title";
-import { getAppName, getAppUrl } from "@/lib/config";
+import { getAppName, getDocumentationUrl } from "@/lib/config";
 import { ApiKeyTable } from "@/features/api-key/components/api-key-table";
 import { CreateApiKeyModal } from "@/features/api-key/components/create-api-key-modal";
 import { ApiKeyCreatedModal } from "@/features/api-key/components/api-key-created-modal";
@@ -29,7 +29,6 @@ export default function UserApiKeys() {
   const { data, isLoading } = useGetApiKeysQuery({ cursor });
   const [workspace] = useAtom(workspaceAtom);
   const { isAdmin } = useUserRole();
-  const mcpEnabled = workspace?.settings?.ai?.mcp === true;
   const restrictToAdmins = workspace?.settings?.api?.restrictToAdmins === true;
   const canCreate = !restrictToAdmins || isAdmin;
 
@@ -59,15 +58,18 @@ export default function UserApiKeys() {
 
       <Text size="sm" c="dimmed" mb="md">
         <Trans
-          i18nKey="View the <anchor>API documentation</anchor> for usage details."
+          i18nKey="Personal API keys let applications call the API with your account permissions. See the <anchor>Akasha Documentation Center</anchor> for details."
           components={{
-            anchor: <Anchor href="https://akasha.com/api-docs" target="_blank" size="sm" />,
+            anchor: (
+              <Anchor
+                href={getDocumentationUrl()}
+                target="_blank"
+                rel="noreferrer"
+                size="sm"
+              />
+            ),
           }}
         />
-        {" "}
-        {t(
-          "API keys and Akasha Skills follow your existing space and page permissions, including public/shared spaces you can edit. Page edits use normal version history and can be rolled back in Akasha.",
-        )}
       </Text>
       {canCreate ? (
         <Group justify="flex-end" mb="md">

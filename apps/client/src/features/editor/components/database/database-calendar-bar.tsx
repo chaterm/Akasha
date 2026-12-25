@@ -22,6 +22,7 @@ interface CalendarBarProps {
     event: PointerEvent<HTMLElement>,
     mode: "move" | "start" | "end",
   ) => void;
+  onOpen?: () => void;
 }
 
 export function CalendarBar({
@@ -35,6 +36,7 @@ export function CalendarBar({
   dragging,
   resizable,
   onPointerDown,
+  onOpen,
 }: CalendarBarProps) {
   const { t } = useTranslation();
   const summary = summarizeRow(fields, row, db.locale);
@@ -62,10 +64,14 @@ export function CalendarBar({
       data-dragging={dragging || undefined}
       title={tooltip}
       onPointerDown={(event) => onPointerDown?.(event, "move")}
-      onClick={() => db.openRow(row.id)}
+      onClick={() => {
+        onOpen?.();
+        db.openRow(row.id);
+      }}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
+          onOpen?.();
           db.openRow(row.id);
         }
       }}

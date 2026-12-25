@@ -17,13 +17,14 @@ interface MermaidViewProps {
   props: NodeViewProps;
 }
 
-export default function MermaidView({ props }: MermaidViewProps) {
+function MermaidViewContent({ props }: MermaidViewProps) {
   const { t } = useTranslation();
   const { node, editor } = props;
   const source = node.textContent;
   const containerRef = useRef<HTMLDivElement>(null);
   const diagramRef = useRef<Mounted | null>(null);
   const [settledType, setSettledType] = useState<DiagramType | null>(null);
+  const [renderFailed, setRenderFailed] = useState(false);
   const isEditable = useIsEditable(editor);
 
   const type = useMemo(() => {
@@ -59,29 +60,71 @@ export default function MermaidView({ props }: MermaidViewProps) {
   );
 
   useEffect(() => {
+    let cancelled = false;
     if (isTypeLoaded) return;
-    const settle = () => setSettledType(type);
+    const settle = () => {
+      if (!cancelled) setSettledType(type);
+    };
     load(type).then(settle, settle);
+
+    return () => {
+      cancelled = true;
+    };
   }, [type, isTypeLoaded]);
 
   useEffect(() => {
+    let cancelled = false;
+    setRenderFailed(false);
+
     if (!source) {
-      diagramRef.current?.destroy();
+      try {
+        diagramRef.current?.destroy();
+      } catch {
+        // A failed diagram must not take down the containing editor.
+      }
       diagramRef.current = null;
-      containerRef.current.replaceChildren();
+      containerRef.current?.replaceChildren();
       return;
     }
     if (!isTypeLoaded) return;
-    if (diagramRef.current) {
-      diagramRef.current.update(source, { zoom });
-      return;
+
+    try {
+      if (diagramRef.current) {
+        diagramRef.current.update(source, { zoom });
+        return;
+      }
+      const container = containerRef.current;
+      if (!container) return;
+      diagramRef.current = mount(container, source, { zoom });
+    } catch {
+      try {
+        diagramRef.current?.destroy();
+      } catch {
+        // Keep the original render failure isolated from the editor.
+      }
+      diagramRef.current = null;
+      if (!cancelled) setRenderFailed(true);
     }
-    diagramRef.current = mount(containerRef.current, source, { zoom });
+
+    return () => {
+      cancelled = true;
+    };
   }, [source, zoom, isTypeLoaded]);
 
-  useEffect(() => () => diagramRef.current?.destroy(), []);
+  useEffect(
+    () => () => {
+      try {
+        diagramRef.current?.destroy();
+      } catch {
+        // A failed diagram must not take down the containing editor.
+      }
+      diagramRef.current = null;
+    },
+    [],
+  );
 
   const showReaderError = isInvalid && !isEditable;
+  const showRenderError = renderFailed;
 
   return (
     <>
@@ -89,13 +132,19 @@ export default function MermaidView({ props }: MermaidViewProps) {
         ref={containerRef}
         className={classes.mermaid}
         contentEditable={false}
-        hidden={showReaderError}
+        hidden={showReaderError || showRenderError}
       />
-      {showReaderError && (
+      {(showReaderError || showRenderError) && (
         <div className={classes.error} contentEditable={false}>
-          {t("Invalid Mermaid diagram")}
+          {showReaderError
+            ? t("Invalid Mermaid diagram")
+            : t("Mermaid diagram error:")}
         </div>
       )}
     </>
   );
+}
+
+export default function MermaidView({ props }: MermaidViewProps) {
+  return <MermaidViewContent props={props} />;
 }

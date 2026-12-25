@@ -51,6 +51,7 @@ export default function HistoryModalBody({ pageId }: Props) {
     baseId,
     targetId,
     historyItems,
+    totalHistoryCount,
     orderedIds,
     isCompare,
     pairReady,
@@ -72,10 +73,10 @@ export default function HistoryModalBody({ pageId }: Props) {
       new Map(
         historyItems.map((item, index) => [
           item.id,
-          `V${historyItems.length - index}`,
+          `V${item.version ?? totalHistoryCount - index}`,
         ]),
       ),
-    [historyItems],
+    [historyItems, totalHistoryCount],
   );
 
   const labelFor = (id: string | null) => {

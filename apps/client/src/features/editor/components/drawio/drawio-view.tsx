@@ -24,6 +24,7 @@ import clsx from "clsx";
 import { IconEdit } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { modals } from "@mantine/modals";
+import { ErrorBoundary } from "react-error-boundary";
 
 export default function DrawioView(props: NodeViewProps) {
   const { t } = useTranslation();
@@ -149,6 +150,10 @@ export default function DrawioView(props: NodeViewProps) {
           <Modal.Body pos="relative">
             <LoadingOverlay visible={isSaving} />
             <div style={{ height: "100vh" }}>
+              <ErrorBoundary
+                resetKeys={[opened, initialXML]}
+                fallback={<Text role="alert">Draw.io failed to load.</Text>}
+              >
               <DrawIoEmbed
                 ref={drawioRef}
                 xml={initialXML}
@@ -180,6 +185,7 @@ export default function DrawioView(props: NodeViewProps) {
                   saveData(data.data, false).catch(() => {});
                 }}
               />
+              </ErrorBoundary>
             </div>
           </Modal.Body>
         </Modal.Content>

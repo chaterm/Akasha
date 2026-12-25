@@ -8,9 +8,11 @@ import {
   type PointerEvent,
 } from "react";
 import { Button, Group, SegmentedControl, UnstyledButton } from "@mantine/core";
+import { useElementSize } from "@mantine/hooks";
 import { IconPlus } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import {
+  DATABASE_MIN_COLUMN_WIDTH,
   addDatabaseDays,
   diffDatabaseDays,
   getDatabaseDateRange,
@@ -41,9 +43,20 @@ import {
 } from "./database-utils";
 import classes from "./database.module.css";
 
-const LABEL_WIDTH = 220;
+const DEFAULT_TASK_WIDTH = 220;
+const MAX_TASK_WIDTH = 600;
 const ROW_HEIGHT = 36;
-const MIN_LABEL_WIDTH = 72;
+const MIN_BAR_LABEL_WIDTH = 72;
+
+function maxTaskWidth(viewport: number) {
+  // Keep part of the date axis accessible even on narrow screens.
+  return Math.max(
+    DATABASE_MIN_COLUMN_WIDTH,
+    viewport
+      ? Math.min(MAX_TASK_WIDTH, Math.floor(viewport * 0.6))
+      : MAX_TASK_WIDTH,
+  );
+}
 
 interface BarDrag {
   rowId: string;
@@ -57,7 +70,9 @@ export default function DatabaseTimelineView({ db }: { db: DatabaseContext }) {
   const { t } = useTranslation();
   const rows = useViewRows(db);
   const { view } = db;
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const { ref: scrollRef, width: viewportWidth } =
+    useElementSize<HTMLDivElement>();
+  const [localWidth, setLocalWidth] = useState<number | null>(null);
   const [localScale, setLocalScale] = useState<DatabaseTimelineScale | null>(
     null,
   );
@@ -70,6 +85,28 @@ export default function DatabaseTimelineView({ db }: { db: DatabaseContext }) {
     null,
   );
   const [title, ...rest] = visibleColumns(db);
+  const titleName = title?.name || t("Title");
+  const savedWidth = view.columns.find(
+    (entry) => entry.id === title?.id,
+  )?.width;
+  const preferredWidth =
+    (!db.editable ? localWidth : null) ?? savedWidth ?? DEFAULT_TASK_WIDTH;
+  const maxWidth = maxTaskWidth(viewportWidth);
+  const taskWidth = Math.min(preferredWidth, maxWidth);
+
+  const changeTaskWidth = (width: number) => {
+    if (width === taskWidth) return;
+    if (!db.editable) {
+      setLocalWidth(width);
+    } else if (title) {
+      patchView(db, {
+        columns: view.columns.map((entry) =>
+          entry.id === title.id ? { ...entry, width } : entry,
+        ),
+      });
+    }
+  };
+
   const fields = rest.filter(
     (column) =>
       column.id !== view.dateColumnId && column.id !== view.endDateColumnId,
@@ -114,8 +151,12 @@ export default function DatabaseTimelineView({ db }: { db: DatabaseContext }) {
     const element = scrollRef.current;
     if (!element) return;
     const left = offsetOf(todayKey) * dayWidth;
+    const labelWidth = Math.min(
+      preferredWidth,
+      maxTaskWidth(element.clientWidth),
+    );
     element.scrollTo?.({
-      left: Math.max(left - (element.clientWidth - LABEL_WIDTH) / 3, 0),
+      left: Math.max(left - (element.clientWidth - labelWidth) / 3, 0),
       behavior,
     });
   };
@@ -271,18 +312,20 @@ export default function DatabaseTimelineView({ db }: { db: DatabaseContext }) {
         className={classes.ganttScroll}
         style={
           {
-            "--gantt-label": `${LABEL_WIDTH}px`,
+            "--gantt-label": `${taskWidth}px`,
             "--gantt-row": `${ROW_HEIGHT}px`,
           } as CSSProperties
         }
       >
         <div
           className={classes.ganttCanvas}
-          style={{ width: LABEL_WIDTH + width }}
+          style={{ width: `calc(var(--gantt-label) + ${width}px)` }}
         >
           <div className={classes.ganttHeader}>
             <div className={classes.ganttCorner}>
-              {title?.name || t("Title")}
+              <span className={classes.ellipsis} title={titleName}>
+                {titleName}
+              </span>
             </div>
             <div className={classes.ganttScale} style={{ width }}>
               <div className={classes.ganttScaleRow}>
@@ -321,11 +364,7 @@ export default function DatabaseTimelineView({ db }: { db: DatabaseContext }) {
             </div>
           </div>
           <div className={classes.ganttBody}>
-            <div
-              className={classes.ganttGrid}
-              style={{ left: LABEL_WIDTH, width }}
-              aria-hidden
-            >
+            <div className={classes.ganttGrid} style={{ width }} aria-hidden>
               {minor.map((span) => {
                 const day = parseDateKey(span.date).getDay();
                 return (
@@ -359,22 +398,23 @@ export default function DatabaseTimelineView({ db }: { db: DatabaseContext }) {
               const barWidth = range
                 ? (diffDatabaseDays(range.start, range.end) + 1) * dayWidth
                 : 0;
-              const inside = barWidth >= MIN_LABEL_WIDTH;
+              const inside = barWidth >= MIN_BAR_LABEL_WIDTH;
               const ghost =
                 !range && hover?.rowId === row.id ? hover.date : null;
               return (
                 <div key={row.id} className={classes.ganttRow}>
                   <UnstyledButton
                     className={classes.ganttLabel}
+                    title={name}
                     onClick={() => db.openRow(row.id)}
                   >
-                    {summary.title ? (
-                      <Highlighted text={summary.title} search={db.search} />
-                    ) : (
-                      <span className={classes.placeholder}>
-                        {t("Untitled")}
-                      </span>
-                    )}
+                    <span className={classes.ellipsis}>
+                      {summary.title ? (
+                        <Highlighted text={summary.title} search={db.search} />
+                      ) : (
+                        <span className={classes.placeholder}>{name}</span>
+                      )}
+                    </span>
                   </UnstyledButton>
                   <div
                     className={classes.ganttTrack}
@@ -504,8 +544,79 @@ export default function DatabaseTimelineView({ db }: { db: DatabaseContext }) {
               </div>
             )}
           </div>
+          <TaskListDivider
+            label={titleName}
+            width={taskWidth}
+            maxWidth={maxWidth}
+            onChange={changeTaskWidth}
+          />
         </div>
       </div>
     </div>
+  );
+}
+
+function TaskListDivider({
+  label,
+  width,
+  maxWidth,
+  onChange,
+}: {
+  label: string;
+  width: number;
+  maxWidth: number;
+  onChange: (width: number) => void;
+}) {
+  const [offset, setOffset] = useState<number | null>(null);
+  const clamp = (value: number) =>
+    Math.max(DATABASE_MIN_COLUMN_WIDTH, Math.min(maxWidth, Math.round(value)));
+  return (
+    <div
+      role="separator"
+      aria-label={label}
+      aria-orientation="vertical"
+      aria-valuemin={DATABASE_MIN_COLUMN_WIDTH}
+      aria-valuemax={maxWidth}
+      aria-valuenow={width}
+      tabIndex={0}
+      className={classes.ganttDivider}
+      data-active={offset !== null || undefined}
+      onPointerDown={(event) => {
+        if (event.button !== 0 || offset !== null) return;
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setOffset(event.clientX - width);
+      }}
+      onPointerMove={(event) => {
+        if (
+          offset === null ||
+          !event.currentTarget.hasPointerCapture(event.pointerId)
+        )
+          return;
+        // Preview on the canvas without re-rendering every task on each move.
+        event.currentTarget.parentElement!.style.setProperty(
+          "--gantt-label",
+          `${clamp(event.clientX - offset)}px`,
+        );
+      }}
+      onPointerUp={(event) => {
+        if (
+          offset !== null &&
+          event.currentTarget.hasPointerCapture(event.pointerId)
+        )
+          onChange(clamp(event.clientX - offset));
+      }}
+      onLostPointerCapture={(event) => {
+        event.currentTarget.parentElement!.style.removeProperty(
+          "--gantt-label",
+        );
+        setOffset(null);
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        onChange(clamp(width + (event.key === "ArrowRight" ? 10 : -10)));
+      }}
+    />
   );
 }

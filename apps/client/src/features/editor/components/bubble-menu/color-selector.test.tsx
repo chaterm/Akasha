@@ -52,7 +52,11 @@ function createEditor() {
   editor.view.dom.focus();
   editor.view.dispatch(
     editor.state.tr.setSelection(
-      TextSelection.create(editor.state.doc, 1, editor.state.doc.content.size - 1),
+      TextSelection.create(
+        editor.state.doc,
+        1,
+        editor.state.doc.content.size - 1,
+      ),
     ),
   );
 
@@ -96,7 +100,11 @@ function createUniformEditor(color: string) {
   editor.view.dom.focus();
   editor.view.dispatch(
     editor.state.tr.setSelection(
-      TextSelection.create(editor.state.doc, 1, editor.state.doc.content.size - 1),
+      TextSelection.create(
+        editor.state.doc,
+        1,
+        editor.state.doc.content.size - 1,
+      ),
     ),
   );
 
@@ -144,7 +152,9 @@ describe("ColorSelector focus handling", () => {
       11,
     );
     expect(document.querySelector("[data-autofocus]")).toBeNull();
-    const dropdown = screen.getByText("Highlight color").closest("[role=dialog]");
+    const dropdown = screen
+      .getByText("Highlight color")
+      .closest("[role=dialog]");
     expect(dropdown).not.toBeNull();
     expect(dropdown.contains(document.activeElement)).toBe(false);
     expect(document.activeElement).toBe(editor.view.dom);
@@ -184,7 +194,17 @@ describe("ColorSelector focus handling", () => {
 
     editor.destroy();
   });
+});
 
+describe("ColorSelector editor lifecycle", () => {
+  it("renders nothing after the editor has been destroyed", () => {
+    const editor = createEditor();
+    editor.destroy();
+
+    render(<Harness editor={editor} />);
+
+    expect(screen.queryByRole("button", { name: "Text color" })).toBeNull();
+  });
 });
 
 const openPanel = async () => {
@@ -211,7 +231,9 @@ describe("ColorSelector custom color picker", () => {
 
     await openPanel();
 
-    expect(document.querySelectorAll('[data-color-grid="text"]').length).toBe(11);
+    expect(document.querySelectorAll('[data-color-grid="text"]').length).toBe(
+      11,
+    );
     expect(
       document.querySelectorAll('[data-color-grid="highlight"]').length,
     ).toBe(11);
@@ -401,8 +423,9 @@ describe("ColorSelector custom color picker", () => {
 
     await openPanel();
 
-    const pressed = [...document.querySelectorAll('[data-color-grid="text"]')]
-      .filter((cell) => cell.getAttribute("aria-pressed") === "true");
+    const pressed = [
+      ...document.querySelectorAll('[data-color-grid="text"]'),
+    ].filter((cell) => cell.getAttribute("aria-pressed") === "true");
     expect(pressed).toHaveLength(0);
     expect(screen.getAllByText("Mixed").length).toBeGreaterThan(0);
     expect(trigger().getAttribute("data-mixed")).toBe("true");
@@ -489,5 +512,4 @@ describe("ColorSelector custom color picker", () => {
 
     editor.destroy();
   });
-
 });

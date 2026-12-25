@@ -134,13 +134,19 @@ export function usePointerDrag<T>(options: PointerDragOptions<T>) {
         const wasDragging = !!preview;
         cleanup();
         if (!wasDragging) return;
-        window.addEventListener(
-          "click",
-          (click) => {
-            click.stopPropagation();
-            click.preventDefault();
-          },
-          { capture: true, once: true },
+        // Dropping can unmount the source before the browser fires a click.
+        // Only suppress the drag's own click, never the next interaction.
+        const suppressClick = (click: MouseEvent) => {
+          click.stopPropagation();
+          click.preventDefault();
+        };
+        window.addEventListener("click", suppressClick, {
+          capture: true,
+          once: true,
+        });
+        setTimeout(
+          () => window.removeEventListener("click", suppressClick, true),
+          0,
         );
         optionsRef.current.onDrop(data, up.clientX, up.clientY);
       };
