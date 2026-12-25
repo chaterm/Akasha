@@ -5,6 +5,7 @@ import { IconCheckbox, IconList, IconListNumbers } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import clsx from "clsx";
 import type { ToolbarState } from "../use-toolbar-state";
+import { useBlockShortcutAvailability } from "@/features/editor/utils/block-targets";
 import classes from "../fixed-toolbar.module.css";
 
 interface Props {
@@ -12,8 +13,11 @@ interface Props {
   state: ToolbarState;
 }
 
+const LIST_SHORTCUTS = ["ul", "ol", "todo"] as const;
+
 export const ListsGroup: FC<Props> = ({ editor, state }) => {
   const { t } = useTranslation();
+  const available = useBlockShortcutAvailability(editor, LIST_SHORTCUTS);
 
   return (
     <ActionIcon.Group>
@@ -25,6 +29,7 @@ export const ListsGroup: FC<Props> = ({ editor, state }) => {
           aria-label={t("Bullet List")}
           aria-pressed={state.isBulletList}
           className={clsx({ [classes.active]: state.isBulletList })}
+          disabled={!available.ul}
           onClick={() => editor.chain().focus().toggleBulletList().run()}
         >
           <IconList size={16} />
@@ -38,6 +43,7 @@ export const ListsGroup: FC<Props> = ({ editor, state }) => {
           aria-label={t("Numbered List")}
           aria-pressed={state.isOrderedList}
           className={clsx({ [classes.active]: state.isOrderedList })}
+          disabled={!available.ol}
           onClick={() => editor.chain().focus().toggleOrderedList().run()}
         >
           <IconListNumbers size={16} />
@@ -51,6 +57,7 @@ export const ListsGroup: FC<Props> = ({ editor, state }) => {
           aria-label={t("To-do List")}
           aria-pressed={state.isTaskList}
           className={clsx({ [classes.active]: state.isTaskList })}
+          disabled={!available.todo}
           onClick={() => editor.chain().focus().toggleTaskList().run()}
         >
           <IconCheckbox size={16} />

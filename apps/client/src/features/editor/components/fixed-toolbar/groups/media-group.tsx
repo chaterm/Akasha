@@ -14,6 +14,7 @@ import { uploadVideoAction } from "@/features/editor/components/video/upload-vid
 import { uploadAudioAction } from "@/features/editor/components/audio/upload-audio-action";
 import { uploadAttachmentAction } from "@/features/editor/components/attachment/upload-attachment-action";
 import { uploadPdfAction } from "@/features/editor/components/pdf/upload-pdf-action";
+import { useBlockShortcutAvailability } from "@/features/editor/utils/block-targets";
 
 interface Props {
   editor: Editor;
@@ -61,8 +62,11 @@ function pickFile(
   input.click();
 }
 
+const MEDIA_SHORTCUTS = ["image", "video", "audio", "pdf", "file"] as const;
+
 export const MediaGroup: FC<Props> = ({ editor, templateMode }) => {
   const { t } = useTranslation();
+  const available = useBlockShortcutAvailability(editor, MEDIA_SHORTCUTS);
 
   return (
     <Menu shadow="md" position="bottom-start" withArrow={false}>
@@ -82,6 +86,7 @@ export const MediaGroup: FC<Props> = ({ editor, templateMode }) => {
         {!templateMode && (
           <Menu.Item
             leftSection={<IconPhoto size={16} />}
+            disabled={!available.image}
             onClick={() => pickFile(editor, "image/*", true, uploadImageAction)}
           >
             {t("Image")}
@@ -90,6 +95,7 @@ export const MediaGroup: FC<Props> = ({ editor, templateMode }) => {
         {!templateMode && (
           <Menu.Item
             leftSection={<IconMovie size={16} />}
+            disabled={!available.video}
             onClick={() => pickFile(editor, "video/*", true, uploadVideoAction)}
           >
             {t("Video")}
@@ -98,6 +104,7 @@ export const MediaGroup: FC<Props> = ({ editor, templateMode }) => {
         {!templateMode && (
           <Menu.Item
             leftSection={<IconMusic size={16} />}
+            disabled={!available.audio}
             onClick={() => pickFile(editor, "audio/*", true, uploadAudioAction)}
           >
             {t("Audio")}
@@ -105,6 +112,7 @@ export const MediaGroup: FC<Props> = ({ editor, templateMode }) => {
         )}
         <Menu.Item
           leftSection={<IconFileTypePdf size={16} />}
+          disabled={!available.pdf}
           onClick={() =>
             pickFile(editor, "application/pdf", false, uploadPdfAction)
           }
@@ -114,6 +122,7 @@ export const MediaGroup: FC<Props> = ({ editor, templateMode }) => {
         {!templateMode && (
           <Menu.Item
             leftSection={<IconPaperclip size={16} />}
+            disabled={!available.file}
             onClick={() =>
               pickFile(editor, "", true, uploadAttachmentAction, true)
             }

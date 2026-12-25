@@ -29,8 +29,7 @@ export const macroMenuItems: SlashMenuItemType[] = [
   {
     title: "Database",
     shortcut: "database",
-    description:
-      "Insert a database with table, kanban, calendar and timeline views.",
+    description: "Insert a database that supports multiple views.",
     searchTerms: ["database", "kanban", "board", "calendar", "table view"],
     icon: IconDatabase,
     command: ({ editor, range }: CommandProps) =>

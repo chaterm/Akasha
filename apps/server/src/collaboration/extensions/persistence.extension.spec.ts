@@ -1,4 +1,5 @@
 import * as Y from 'yjs';
+import type { JSONContent } from '@tiptap/core';
 import { Connection, Document } from '@hocuspocus/server';
 import { TiptapTransformer } from '@hocuspocus/transformer';
 import { getQueueToken } from '@nestjs/bullmq';
@@ -119,7 +120,12 @@ describe('PersistenceExtension', () => {
         },
       ],
     };
-    const newContent = { type: 'doc', content: [] };
+    const newContent = {
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'edited' }] },
+      ],
+    };
     jest.spyOn(TiptapTransformer, 'fromYdoc').mockReturnValue(newContent);
     const { extension, attachmentRehome } = createSubject(oldContent);
 
@@ -596,12 +602,88 @@ describe('PersistenceExtension', () => {
   });
 
   it('内容没有变化时不更新页面也不清除来源最后修改者', async () => {
-    const content = { type: 'doc', content: [] };
+    const content = {
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [] }],
+    };
     jest.spyOn(TiptapTransformer, 'fromYdoc').mockReturnValue(content);
     const { extension, pageRepo } = createSubject(content);
 
     await extension.onStoreDocument(payload() as any);
 
     expect(pageRepo.updatePage).not.toHaveBeenCalled();
+  });
+
+  it('rejects new over-depth content in the Yjs persistence path', async () => {
+    const oldContent = {
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [] }],
+    };
+    const nestedPanel = (content: JSONContent): JSONContent => ({
+      type: 'panel',
+      content: [content],
+    });
+    const newContent: JSONContent = {
+      type: 'doc',
+      content: [
+        nestedPanel(
+          nestedPanel(nestedPanel(nestedPanel({ type: 'paragraph' }))),
+        ),
+      ],
+    };
+    jest.spyOn(TiptapTransformer, 'fromYdoc').mockReturnValue(newContent);
+    const { extension, pageRepo, knowledgeQueue } = createSubject(oldContent);
+
+    await extension.onStoreDocument(payload() as any);
+
+    expect(pageRepo.updatePage).not.toHaveBeenCalled();
+    expect(knowledgeQueue.add).not.toHaveBeenCalledWith(
+      QueueJob.PAGE_CONTENT_UPDATED,
+      expect.anything(),
+    );
+  });
+
+  it('rejects nested page-level blocks from the Yjs persistence path', async () => {
+    const oldContent = {
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [] }],
+    };
+    const newContent = {
+      type: 'doc',
+      content: [{ type: 'callout', content: [{ type: 'subpages' }] }],
+    };
+    jest.spyOn(TiptapTransformer, 'fromYdoc').mockReturnValue(newContent);
+    const { extension, pageRepo } = createSubject(oldContent);
+
+    await extension.onStoreDocument(payload() as any);
+
+    expect(pageRepo.updatePage).not.toHaveBeenCalled();
+  });
+
+  it('keeps legacy over-depth content editable through Yjs persistence', async () => {
+    const nestedPanel = (content: JSONContent): JSONContent => ({
+      type: 'panel',
+      content: [content],
+    });
+    const legacy: JSONContent = {
+      type: 'doc',
+      content: [
+        nestedPanel(
+          nestedPanel(nestedPanel(nestedPanel({ type: 'paragraph' }))),
+        ),
+      ],
+    };
+    const updated = structuredClone(legacy);
+    let paragraphNode: JSONContent = updated.content?.[0] ?? {};
+    for (let index = 0; index < 4; index += 1) {
+      paragraphNode = paragraphNode.content?.[0] ?? {};
+    }
+    paragraphNode.content = [{ type: 'text', text: 'edited' }];
+    jest.spyOn(TiptapTransformer, 'fromYdoc').mockReturnValue(updated);
+    const { extension, pageRepo } = createSubject(legacy);
+
+    await extension.onStoreDocument(payload() as any);
+
+    expect(pageRepo.updatePage).toHaveBeenCalled();
   });
 });

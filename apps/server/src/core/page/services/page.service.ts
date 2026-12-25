@@ -68,6 +68,11 @@ import {
   extractPageSlugId,
 } from '../../../integrations/export/utils';
 import { markdownToHtml } from '@docmost/editor-ext';
+import {
+  legacyNormalizeOptions,
+  normalizeEditorDocument,
+  type NormalizeEditorOptions,
+} from '../../../collaboration/content-validation';
 import { WatcherService } from '../../watcher/watcher.service';
 import { sql } from 'kysely';
 import { TransclusionService } from '../transclusion/transclusion.service';
@@ -280,6 +285,9 @@ export class PageService {
       prosemirrorJson = await this.parseProsemirrorContent(
         updatePageDto.content,
         updatePageDto.format,
+        updatePageDto.operation === 'replace'
+          ? legacyNormalizeOptions(page.content)
+          : undefined,
       );
       const replaceIsNoOp =
         updatePageDto.operation === 'replace' &&
@@ -1196,6 +1204,7 @@ export class PageService {
   private async parseProsemirrorContent(
     content: string | object,
     format: ContentFormat,
+    options?: NormalizeEditorOptions,
   ): Promise<any> {
     let prosemirrorJson: any;
 
@@ -1217,10 +1226,12 @@ export class PageService {
     }
 
     try {
-      const node = jsonToNode(JSON.parse(JSON.stringify(prosemirrorJson)));
-      node.check();
-      prosemirrorJson = node.toJSON();
+      prosemirrorJson = normalizeEditorDocument(
+        JSON.parse(JSON.stringify(prosemirrorJson)),
+        options,
+      );
     } catch (err) {
+      if (err instanceof BadRequestException) throw err;
       throw new BadRequestException('Invalid content format');
     }
 

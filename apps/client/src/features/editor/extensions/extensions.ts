@@ -121,6 +121,7 @@ import { countWords } from "alfaaz";
 import AutoJoiner from "@/features/editor/extensions/autojoiner.ts";
 import GlobalDragHandle from "@/features/editor/extensions/drag-handle.ts";
 import { CleanStyles } from "@/features/editor/extensions/clean-styles.ts";
+import { NestingLimits } from "@/features/editor/extensions/nesting-limits.ts";
 
 const lowlight = createLowlight(common);
 lowlight.register("mermaid", plaintext);
@@ -409,6 +410,7 @@ export const mainExtensions = [
     transformPastedText: true,
   }),
   CleanStyles,
+  NestingLimits,
   CharacterCount.configure({
     wordCounter: (text) => countWords(text),
   }),

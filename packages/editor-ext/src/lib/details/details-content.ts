@@ -5,6 +5,7 @@ import {
   mergeAttributes,
 } from "@tiptap/core";
 import { Selection } from "@tiptap/pm/state";
+import { OPTIONAL_CONTAINER_CONTENT_EXPRESSION } from "../content-expressions";
 
 export interface DetailsContentOptions {
   HTMLAttributes: Record<string, any>;
@@ -12,8 +13,7 @@ export interface DetailsContentOptions {
 
 export const DetailsContent = Node.create<DetailsContentOptions>({
   name: "detailsContent",
-  group: "block",
-  content: "block*",
+  content: OPTIONAL_CONTAINER_CONTENT_EXPRESSION,
   defining: true,
   selectable: false,
   addOptions() {
