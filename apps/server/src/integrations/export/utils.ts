@@ -22,6 +22,14 @@ export function getExportExtension(format: string) {
   if (format === ExportFormat.Markdown) {
     return '.md';
   }
+
+  if (format === ExportFormat.PDF) {
+    return '.pdf';
+  }
+
+  if (format === ExportFormat.Word) {
+    return '.docx';
+  }
   return;
 }
 

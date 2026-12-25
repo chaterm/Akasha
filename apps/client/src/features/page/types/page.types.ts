@@ -95,9 +95,19 @@ export interface IExportPageParams {
   format: ExportFormat;
   includeChildren?: boolean;
   includeAttachments?: boolean;
+  pdfLayout?: PdfLayout;
 }
 
 export enum ExportFormat {
   HTML = "html",
   Markdown = "markdown",
+  PDF = "pdf",
+  Word = "docx",
 }
+
+export enum PdfLayout {
+  Continuous = "continuous",
+  A4 = "a4",
+}
+
+export type SpaceExportFormat = ExportFormat.HTML | ExportFormat.Markdown;

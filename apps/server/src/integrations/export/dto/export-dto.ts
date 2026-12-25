@@ -9,7 +9,17 @@ import {
 export enum ExportFormat {
   HTML = 'html',
   Markdown = 'markdown',
+  PDF = 'pdf',
+  Word = 'docx',
 }
+
+export enum PdfLayout {
+  Continuous = 'continuous',
+  A4 = 'a4',
+}
+
+const spaceExportFormats = [ExportFormat.HTML, ExportFormat.Markdown] as const;
+type SpaceExportFormat = (typeof spaceExportFormats)[number];
 
 export class ExportPageDto {
   @IsString()
@@ -17,8 +27,12 @@ export class ExportPageDto {
   pageId: string;
 
   @IsString()
-  @IsIn(['html', 'markdown'])
+  @IsIn(Object.values(ExportFormat))
   format: ExportFormat;
+
+  @IsOptional()
+  @IsIn(Object.values(PdfLayout))
+  pdfLayout?: PdfLayout;
 
   @IsOptional()
   @IsBoolean()
@@ -35,6 +49,6 @@ export class ExportSpaceDto {
   spaceId: string;
 
   @IsString()
-  @IsIn(['html', 'markdown'])
-  format: ExportFormat;
+  @IsIn(spaceExportFormats)
+  format: SpaceExportFormat;
 }

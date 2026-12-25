@@ -1,6 +1,7 @@
 import api from "@/lib/api-client";
 import {
   ICopyPageToSpace,
+  ExportFormat,
   IExportPageParams,
   IMovePage,
   IMovePageToSpace,
@@ -10,7 +11,6 @@ import {
 } from "@/features/page/types/page.types";
 import { QueryParams } from "@/lib/types";
 import { IPagination } from "@/lib/types.ts";
-import { saveAs } from "file-saver";
 import { InfiniteData } from "@tanstack/react-query";
 import { IFileTask } from "@/features/file-task/types/file-task.types.ts";
 import { IAttachment } from "@/features/attachments/types/attachment.types.ts";
@@ -209,23 +209,31 @@ export async function getCreatedByPages(
   return req.data;
 }
 
-export async function exportPage(data: IExportPageParams): Promise<void> {
-  const req = await api.post("/pages/export", data, {
+export async function exportPage(
+  data: IExportPageParams,
+  signal?: AbortSignal,
+) {
+  const req = await api.post<Blob>("/pages/export", data, {
     responseType: "blob",
+    signal,
   });
 
-  const fileName = req?.headers["content-disposition"]
-    .split("filename=")[1]
-    .replace(/"/g, "");
+  const extension =
+    req.data.type === "application/zip"
+      ? "zip"
+      : data.format === ExportFormat.Markdown
+        ? "md"
+        : data.format;
+  const disposition = req.headers["content-disposition"];
+  const fileName =
+    /filename="?([^";]+)"?/i.exec(disposition ?? "")?.[1] ??
+    `${data.pageId}.${extension}`;
 
-  let decodedFileName = fileName;
   try {
-    decodedFileName = decodeURIComponent(fileName);
-  } catch (err) {
-    // fallback to raw filename
+    return { blob: req.data, fileName: decodeURIComponent(fileName) };
+  } catch {
+    return { blob: req.data, fileName };
   }
-
-  saveAs(req.data, decodedFileName);
 }
 
 export async function importPage(file: File, spaceId: string) {

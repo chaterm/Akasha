@@ -70,12 +70,15 @@
 
   .tableWrapper th,
   .tableWrapper td {
-    border: 1px solid #adb5bd !important;
     overflow-wrap: anywhere;
     word-break: break-word;
   }
 
-  .tableWrapper th {
+  .tableWrapper:not(.pdf-render-page *) :is(th, td) {
+    border: 1px solid #adb5bd !important;
+  }
+
+  .tableWrapper:not(.pdf-render-page *) th {
     background: #f1f3f5 !important;
   }
 }

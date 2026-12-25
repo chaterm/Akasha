@@ -12,6 +12,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ExportService } from './export.service';
+import { PageExportFiles } from './page-export-files';
 import { ExportPageDto, ExportSpaceDto } from './dto/export-dto';
 import { AuthUser } from '../../common/decorators/auth-user.decorator';
 import { User } from '@akasha/db/types/entity.types';
@@ -35,7 +36,6 @@ import {
   getPageTitle,
   sanitizeFileName,
 } from '../../common/helpers';
-import * as path from 'path';
 import { AuditEvent, AuditResource } from '../../common/events/audit-events';
 import {
   AUDIT_SERVICE,
@@ -50,6 +50,7 @@ export class ExportController {
     private readonly spaceAbility: SpaceAbilityFactory,
     private readonly pageAccessService: PageAccessService,
     @Inject(AUDIT_SERVICE) private readonly auditService: IAuditService,
+    private readonly exportFiles: PageExportFiles,
     @Optional() private readonly agentAccessService?: AgentAccessService,
   ) {}
 
@@ -81,11 +82,16 @@ export class ExportController {
     await this.pageAccessService.validateCanView(page, user);
 
     const result = await this.exportService.exportPages(
-      dto.pageId,
+      page,
       dto.format,
       dto.includeAttachments,
       dto.includeChildren,
       user.id,
+      agentAccess?.spaceIds,
+      dto.pdfLayout,
+    );
+    const stream = await this.exportFiles.store(
+      result.type === 'file' ? result.content : result.stream,
     );
 
     this.auditService.log({
@@ -102,33 +108,16 @@ export class ExportController {
       },
     });
 
-    if (result.type === 'file') {
-      const ext = getExportExtension(dto.format);
-      const fileName =
-        sanitizeFileName(page.title || 'untitled', { preserveSpaces: true }) +
-        ext;
-      const contentType = getMimeType(path.extname(fileName));
-
-      res.headers({
-        'Content-Type': contentType,
-        'Content-Disposition':
-          'attachment; filename="' + encodeURIComponent(fileName) + '"',
-      });
-
-      res.send(result.content);
-    } else {
-      const fileName =
-        sanitizeFileName(page.title || 'untitled', { preserveSpaces: true }) +
-        '.zip';
-
-      res.headers({
-        'Content-Type': 'application/zip',
-        'Content-Disposition':
-          'attachment; filename="' + encodeURIComponent(fileName) + '"',
-      });
-
-      res.send(result.stream);
-    }
+    const extension =
+      result.type === 'file' ? getExportExtension(dto.format) : '.zip';
+    const fileName =
+      sanitizeFileName(page.title || 'untitled', { preserveSpaces: true }) +
+      extension;
+    res.headers({
+      'Content-Type': getMimeType(fileName),
+      'Content-Disposition': `attachment; filename="${encodeURIComponent(fileName)}"`,
+    });
+    res.send(stream);
   }
 
   @UseGuards(JwtAuthGuard)

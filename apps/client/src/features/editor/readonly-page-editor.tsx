@@ -64,9 +64,7 @@ export default function ReadonlyPageEditor({
     const source = imagePreviewEnabled
       ? mainExtensions
       : mainExtensionsWithoutImagePreview;
-    const filteredExtensions = source.filter(
-      (ext) => ext.name !== "uniqueID",
-    );
+    const filteredExtensions = source.filter((ext) => ext.name !== "uniqueID");
 
     return [
       ...filteredExtensions,
@@ -136,7 +134,7 @@ export default function ReadonlyPageEditor({
           }
         }}
       ></EditorProvider>
-      <div style={{ paddingBottom: "20vh" }}></div>
+      <div className="readonly-page-spacer" style={{ paddingBottom: "20vh" }} />
     </TransclusionLookupProvider>
   );
 }
