@@ -28,6 +28,7 @@ import {
   IconZoomIn,
 } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
+import { ErrorBoundary } from "react-error-boundary";
 import { getDrawioUrl, getFileUrl } from "@/lib/config.ts";
 import { uploadFile } from "@/features/page/services/page-service.ts";
 import {
@@ -337,7 +338,8 @@ export function DrawioMenu({ editor }: EditorMenuProps) {
               onClick={() =>
                 editorState?.src &&
                 setLightboxRequest({
-                  src: getFileUrl(editorState.src),
+                  editor,
+                  src: editorState.src,
                   type: "image",
                 })
               }
@@ -392,6 +394,10 @@ export function DrawioMenu({ editor }: EditorMenuProps) {
           <Modal.Body pos="relative">
             <LoadingOverlay visible={isSaving} />
             <div style={{ height: "100vh" }}>
+              <ErrorBoundary
+                resetKeys={[opened, initialXML]}
+                fallback={<Text role="alert">Draw.io failed to load.</Text>}
+              >
               <DrawIoEmbed
                 ref={drawioRef}
                 xml={initialXML}
@@ -423,6 +429,7 @@ export function DrawioMenu({ editor }: EditorMenuProps) {
                   saveData(data.data).catch(() => {});
                 }}
               />
+              </ErrorBoundary>
             </div>
           </Modal.Body>
         </Modal.Content>

@@ -33,7 +33,7 @@ export const FixedToolbar: FC<FixedToolbarProps> = ({
   const workspace = useAtomValue(workspaceAtom);
   const isGenerativeAiEnabled = workspace?.settings?.ai?.generative === true;
 
-  if (!editor || !state) return null;
+  if (!editor || editor.isDestroyed || !state) return null;
 
   return (
     <>

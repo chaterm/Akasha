@@ -57,6 +57,11 @@ export function getSpaceUrl(spaceSlug: string) {
   return "/s/" + spaceSlug;
 }
 
+export function getDocumentationUrl(): string {
+  const baseUrl = getServerAppUrl() || getAppUrl();
+  return new URL(getSpaceUrl("Akashadoc"), baseUrl).href;
+}
+
 export function getFileUrl(src: string) {
   if (!src) return src;
   if (src.startsWith("http")) return src;

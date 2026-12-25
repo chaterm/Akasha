@@ -200,6 +200,92 @@ describe("DatabaseView", () => {
     expect(rows()[0].values.name).toBe("Xylophone");
   });
 
+  it.each([true, false])(
+    "keeps Shift+Enter in the text editor and saves newlines on Enter (wrap=%s)",
+    async (wrap) => {
+      renderEditor();
+      const cell = (await screen.findByText("Write spec")).closest("td")!;
+      act(() => {
+        editor!.view.dispatch(
+          updateDatabaseView(editor!.state.tr, 0, "t", {
+            columns: [
+              { id: "name", width: null, align: null, hidden: false, wrap },
+            ],
+          }),
+        );
+      });
+      expect(cell.hasAttribute("data-wrap")).toBe(wrap);
+      fireEvent.doubleClick(cell);
+      const input = within(cell).getByRole("textbox");
+      expect(input).toBeInstanceOf(HTMLTextAreaElement);
+      // jsdom leaves native text insertion to the test.
+      expect(fireEvent.keyDown(input, { key: "Enter", shiftKey: true })).toBe(
+        true,
+      );
+      expect(document.activeElement).toBe(input);
+      expect(rows()).toHaveLength(3);
+      fireEvent.change(input, { target: { value: "Write\nspec" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(rows()[0].values.name).toBe("Write\nspec");
+      expect(
+        screen
+          .getByText("Ship it")
+          .closest("td")!
+          .hasAttribute("data-selected"),
+      ).toBe(true);
+
+      fireEvent.doubleClick(cell);
+      const reopened = within(cell).getByRole("textbox") as HTMLTextAreaElement;
+      expect(reopened.value).toBe("Write\nspec");
+      fireEvent.change(reopened, { target: { value: "Discard" } });
+      fireEvent.keyDown(reopened, { key: "Escape" });
+      expect(rows()[0].values.name).toBe("Write\nspec");
+    },
+  );
+
+  it("leaves multiline paste and IME confirmation to the active text cell", async () => {
+    renderEditor();
+    const cell = (await screen.findByText("Write spec")).closest("td")!;
+    fireEvent.doubleClick(cell);
+    const input = within(cell).getByRole("textbox");
+    const text = "一\n二\t三";
+    expect(
+      fireEvent.paste(input, { clipboardData: { getData: () => text } }),
+    ).toBe(true);
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    expect(rows()[0].values.name).toBe("Write spec");
+    expect(document.activeElement).toBe(input);
+    fireEvent.blur(input);
+    expect(rows()[0].values.name).toBe(text);
+    expect(rows()[1].values.name).toBe("Ship it");
+  });
+
+  it("inserts a row below the selection on Shift+Enter outside the editor", async () => {
+    renderEditor();
+    const cell = (await screen.findByText("Write spec")).closest("td")!;
+    fireEvent.mouseDown(cell, { button: 0 });
+    fireEvent.keyDown(cell.closest("[data-db-focus]")!, {
+      key: "Enter",
+      shiftKey: true,
+    });
+    expect(rows()).toHaveLength(4);
+    expect(rows()[0].id).toBe("r1");
+    expect(rows()[2].id).toBe("r2");
+  });
+
+  it("does not start a cell edit for an IME keydown with keyCode 229", async () => {
+    renderEditor();
+    const cell = (await screen.findByText("Write spec")).closest("td")!;
+    fireEvent.mouseDown(cell, { button: 0 });
+    fireEvent.keyDown(cell.closest("[data-db-focus]")!, {
+      key: "x",
+      keyCode: 229,
+    });
+    expect(within(cell).queryByRole("textbox")).toBeNull();
+  });
+
   it("clears a selected cell with Backspace without touching the rest of the doc", async () => {
     renderEditor();
     const cell = (await screen.findByText("Ship it")).closest("td")!;
@@ -230,6 +316,39 @@ describe("DatabaseView", () => {
       document.querySelectorAll("[data-day]").length,
     ).toBeGreaterThanOrEqual(28);
     expect(screen.getByText("Unassigned (2)")).toBeTruthy();
+  });
+
+  it.each([true, false])(
+    "toggles the unassigned calendar list and closes it when opening a task (editable=%s)",
+    async (editable) => {
+      renderEditor();
+      fireEvent.click(await screen.findByText("Cal"));
+      act(() => editor!.setEditable(editable));
+      const trigger = screen.getByText("Unassigned (2)");
+      fireEvent.click(trigger);
+      expect(await screen.findByText("Write spec")).toBeTruthy();
+      expect(screen.getByText("Not mine")).toBeTruthy();
+      fireEvent.click(trigger);
+      await waitFor(() => expect(screen.queryByText("Not mine")).toBeNull());
+
+      fireEvent.click(trigger);
+      fireEvent.click(await screen.findByText("Write spec"));
+      expect(await screen.findByDisplayValue("Write spec")).toBeTruthy();
+      await waitFor(() => expect(screen.queryByText("Not mine")).toBeNull());
+    },
+  );
+
+  it("commits the current kanban text when Enter follows an immediate change", async () => {
+    renderEditor();
+    fireEvent.click(await screen.findByText("Board"));
+    const card = document.querySelector('[data-card-id="r1"]') as HTMLElement;
+    const field = within(card).getByText("Write spec");
+    fireEvent.doubleClick(field);
+    const input = within(card).getByDisplayValue("Write spec");
+    fireEvent.change(input, { target: { value: "Keep this value" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(rows()[0].values.name).toBe("Keep this value");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("creates and selects a new option from the tag picker", async () => {
@@ -295,7 +414,7 @@ describe("DatabaseView", () => {
     expect(rows()[0].values.name).toBe("Write it");
   });
 
-  it("edits a kanban card field only on double-click", async () => {
+  it("edits a multiline kanban title on double-click without opening the drawer", async () => {
     renderEditor();
     fireEvent.click(await screen.findByText("Board"));
     const card = document.querySelector('[data-card-id="r1"]') as HTMLElement;
@@ -304,7 +423,43 @@ describe("DatabaseView", () => {
     expect(within(card).queryByDisplayValue("Write spec")).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.doubleClick(field);
-    expect(within(card).getByDisplayValue("Write spec")).toBeTruthy();
+    const input = within(card).getByDisplayValue("Write spec");
+    expect(input).toBeInstanceOf(HTMLTextAreaElement);
+    expect(fireEvent.keyDown(input, { key: "Enter", shiftKey: true })).toBe(
+      true,
+    );
+    fireEvent.change(input, { target: { value: "Write\nspec" } });
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    expect(rows()[0].values.name).toBe("Write spec");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(rows()[0].values.name).toBe("Write\nspec");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("preserves line breaks when editing kanban text properties", async () => {
+    renderEditor();
+    fireEvent.click(await screen.findByText("Board"));
+    act(() => {
+      const tr = editor!.state.tr;
+      changeDatabaseColumnType(tr, 0, "progress", "text");
+      setDatabaseCellValue(tr, 0, "r1", "progress", "First\nSecond");
+      editor!.view.dispatch(tr);
+    });
+    const card = document.querySelector('[data-card-id="r1"]') as HTMLElement;
+    const edit = () => {
+      fireEvent.doubleClick(within(card).getByText("First Second"));
+      return within(card).getByRole("textbox") as HTMLTextAreaElement;
+    };
+    const input = edit();
+    expect(input).toBeInstanceOf(HTMLTextAreaElement);
+    expect(input.value).toBe("First\nSecond");
+    fireEvent.change(input, { target: { value: "Discard" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(rows()[0].values.progress).toBe("First\nSecond");
+    const reopened = edit();
+    fireEvent.change(reopened, { target: { value: "First\nSecond\nThird" } });
+    fireEvent.blur(reopened);
+    expect(rows()[0].values.progress).toBe("First\nSecond\nThird");
   });
 
   it("names a column after its type, following type changes", async () => {
@@ -652,6 +807,32 @@ describe("DatabaseView", () => {
     ).toBeNull();
   });
 
+  it("hides sort controls while reading and keeps the saved row order", async () => {
+    renderEditor();
+    await screen.findByText("Write spec");
+    act(() => {
+      editor!.view.dispatch(
+        updateDatabaseView(editor!.state.tr, 0, "t", {
+          sorts: [{ columnId: "name", direction: "asc" }],
+        }),
+      );
+    });
+    expect(await screen.findByLabelText("Toggle sort direction")).toBeTruthy();
+
+    act(() => editor!.setEditable(false));
+    expect(screen.queryByLabelText("Toggle sort direction")).toBeNull();
+    expect(screen.queryByText("1 sorts")).toBeNull();
+    expect(document.querySelector("th[data-sorted]")).toBeNull();
+    expect(
+      Array.from(document.querySelectorAll("tr[data-row-id]"), (row) =>
+        row.getAttribute("data-row-id"),
+      ),
+    ).toEqual(["r3", "r2", "r1"]);
+
+    act(() => editor!.setEditable(true));
+    expect(screen.getByLabelText("Toggle sort direction")).toBeTruthy();
+  });
+
   it("picks filter options from a checkbox list and clears them with one button", async () => {
     renderEditor();
     await screen.findByText("Write spec");
@@ -729,7 +910,8 @@ describe("DatabaseView", () => {
     expect(toolbarButtons[sortAt + 1]).toBe("Grouping");
     fireEvent.click(screen.getByText("Grouping"));
     const menu = (await screen.findByText("Group by")).parentElement!;
-    expect(within(menu).getByText("None")).toBeTruthy();
+    const none = within(menu).getByText("None");
+    expect(none.closest("button")?.querySelector("svg")).toBeTruthy();
     fireEvent.click(within(menu).getByText("Status"));
     expect(groupByOf()).toBe("status");
     fireEvent.click(screen.getByText("Group: Status"));
@@ -985,6 +1167,23 @@ describe("DatabaseView", () => {
     expect(rows()[0].values.status).toBe("todo");
   });
 
+  it("renders the database title as selectable text only while reading", async () => {
+    renderEditor();
+    await screen.findByDisplayValue("Tasks");
+    act(() => editor!.setEditable(false));
+    expect(screen.queryByDisplayValue("Tasks")).toBeNull();
+    const title = screen.getByText("Tasks");
+    expect(fireEvent.mouseDown(title)).toBe(true);
+    expect(title.tabIndex).toBe(-1);
+
+    act(() => editor!.setEditable(true));
+    const input = screen.getByDisplayValue("Tasks");
+    fireEvent.change(input, { target: { value: "Projects" } });
+    fireEvent.blur(input);
+    act(() => editor!.setEditable(false));
+    expect(screen.getByText("Projects")).toBeTruthy();
+  });
+
   it("offers no row menu while reading, only Expand", async () => {
     renderEditor();
     await screen.findByText("Write spec");
@@ -1011,6 +1210,47 @@ describe("DatabaseView", () => {
     expect(document.querySelectorAll("tr[data-row-id]")).toHaveLength(50);
     fireEvent.click(screen.getByText("Load more (8 remaining)"));
     expect(document.querySelectorAll("tr[data-row-id]")).toHaveLength(58);
+  });
+
+  it("saves task list width per timeline and keeps read-only resizing local", async () => {
+    renderEditor();
+    fireEvent.click(await screen.findByText("Gantt"));
+    const divider = screen.getByRole("separator", { name: "Name" });
+    const savedWidth = (viewId: string) =>
+      editor!.state.doc
+        .child(0)
+        .attrs.views.find((view: any) => view.id === viewId)
+        .columns.find((column: any) => column.id === "name").width;
+    expect(divider.getAttribute("aria-valuenow")).toBe("220");
+    fireEvent.keyDown(divider, { key: "ArrowRight" });
+    expect(savedWidth("g")).toBe(230);
+    expect(savedWidth("t")).toBeNull();
+
+    act(() => editor!.setEditable(false));
+    fireEvent.keyDown(divider, { key: "ArrowLeft" });
+    expect(divider.getAttribute("aria-valuenow")).toBe("220");
+    expect(savedWidth("g")).toBe(230);
+    fireEvent.click(screen.getByText("Grid"));
+    fireEvent.click(screen.getByText("Gantt"));
+    expect(
+      screen
+        .getByRole("separator", { name: "Name" })
+        .getAttribute("aria-valuenow"),
+    ).toBe("230");
+  });
+
+  it("keeps the full task name available when the timeline label is truncated", async () => {
+    renderEditor();
+    fireEvent.click(await screen.findByText("Gantt"));
+    const title = "A long task name ".repeat(12).trim();
+    act(() => {
+      editor!.view.dispatch(
+        setDatabaseCellValue(editor!.state.tr, 0, "r1", "name", title),
+      );
+    });
+    const task = screen.getByRole("button", { name: title });
+    expect(task.title).toBe(title);
+    expect(within(task).getByText(title).tagName).toBe("SPAN");
   });
 
   it("draws timeline bars and schedules an undated row by clicking its track", async () => {

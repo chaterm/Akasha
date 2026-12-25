@@ -169,8 +169,11 @@ export function ImageToolbar({
           onClick={() =>
             editorState?.src &&
             setLightboxRequest({
-              src: getFileUrl(editorState.src),
+              editor,
+              src: editorState.src,
               type: "image",
+              alt: editorState.alt,
+              pos,
             })
           }
           size="lg"

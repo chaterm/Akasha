@@ -167,6 +167,7 @@ export function DatabaseTableRow({
                 db={db}
                 row={row}
                 column={column}
+                multiline={column.type === "text"}
                 initialText={editing.initialText}
                 anchor={<div className={classes.cellContent}>{content}</div>}
                 onDone={onEditDone}

@@ -1,4 +1,6 @@
 import { markInputRule } from "@tiptap/core";
+import { getDefaultStore } from "jotai";
+import { lightboxRequestAtom } from "@/features/editor/atoms/editor-atoms";
 import { StarterKit } from "@tiptap/starter-kit";
 import { TiptapDocument } from "@/features/editor/extensions/document";
 import { Code } from "@tiptap/extension-code";
@@ -307,6 +309,13 @@ export const mainExtensions = [
   TiptapImage.configure({
     view: ImageView,
     allowBase64: false,
+    onPreview: (editor, src, alt, pos) => {
+      getDefaultStore().set(lightboxRequestAtom, (current) =>
+        current?.editor === editor && current.src === src && current.pos === pos
+          ? current
+          : { editor, src, alt, pos, type: "image" },
+      );
+    },
     resize: {
       enabled: true,
       directions: ["left", "right"],
@@ -451,6 +460,12 @@ const TemplateSlashCommand = Command.configure({
     render: renderItems,
   },
 });
+
+export const mainExtensionsWithoutImagePreview = mainExtensions.map((extension) =>
+  extension.name === "image"
+    ? extension.configure({ onPreview: undefined })
+    : extension,
+);
 
 export const templateExtensions = [
   ...mainExtensions.filter(

@@ -158,7 +158,9 @@ function readSelectionColors(editor: Editor, markName: ColorMarkName) {
 
   if (selection.empty) {
     const marks = storedMarks ?? selection.$head.marks();
-    colors.add(normalize(marks.find((mark) => mark.type === type)?.attrs.color));
+    colors.add(
+      normalize(marks.find((mark) => mark.type === type)?.attrs.color),
+    );
     return colors;
   }
 
@@ -405,7 +407,7 @@ export const ColorSelector: FC<ColorSelectorProps> = ({
   const editorState = useEditorState({
     editor,
     selector: (ctx) => {
-      if (!ctx.editor) {
+      if (!ctx.editor || ctx.editor.isDestroyed) {
         return null;
       }
 
@@ -416,7 +418,7 @@ export const ColorSelector: FC<ColorSelectorProps> = ({
     },
   });
 
-  if (!editor || !editorState) {
+  if (!editor || editor.isDestroyed || !editorState) {
     return null;
   }
 
@@ -475,6 +477,14 @@ export const ColorSelector: FC<ColorSelectorProps> = ({
   );
 
   const draftColor = parseCssColor(draft);
+  const portalTarget = (() => {
+    if (!editor || editor.isDestroyed) return undefined;
+    try {
+      return editor.view.dom.parentElement ?? undefined;
+    } catch {
+      return undefined;
+    }
+  })();
 
   const applyCustomColor = () => {
     const color = draftColor;
@@ -579,7 +589,7 @@ export const ColorSelector: FC<ColorSelectorProps> = ({
       onChange={setIsOpen}
       trapFocus={trapFocus}
       withArrow
-      portalProps={{ target: editor.view.dom.parentElement ?? undefined }}
+      portalProps={{ target: portalTarget }}
     >
       <Popover.Target>
         <Tooltip label={t("Text color")} withArrow withinPortal={false}>
@@ -709,7 +719,7 @@ export const ColorSelector: FC<ColorSelectorProps> = ({
             </Button>
           </Stack>
         ) : (
-        <Stack gap="md" p="2px">
+          <Stack gap="md" p="2px">
             <Box>
               <Group justify="space-between" align="baseline" gap="xs" mb="xs">
                 <Text size="sm" fw={600}>

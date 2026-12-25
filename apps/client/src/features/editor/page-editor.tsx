@@ -59,9 +59,7 @@ import CalloutMenu from "@/features/editor/components/callout/callout-menu.tsx";
 import VideoMenu from "@/features/editor/components/video/video-menu.tsx";
 import PdfMenu from "@/features/editor/components/pdf/pdf-menu.tsx";
 import SubpagesMenu from "@/features/editor/components/subpages/subpages-menu.tsx";
-import LightboxView, {
-  getLightboxClickRequest,
-} from "@/features/editor/components/common/lightbox-view";
+import { getLightboxClickRequest } from "@/features/editor/components/common/lightbox-view";
 import {
   handleFileDrop,
   handlePaste,
@@ -192,7 +190,7 @@ export default function PageEditor({
   const setCommentPanelTab = useSetAtom(commentPanelTabAtom);
   const [showCommentPopup, setShowCommentPopup] = useAtom(showCommentPopupAtom);
   const [showReadOnlyCommentPopup] = useAtom(showReadOnlyCommentPopupAtom);
-  const [lightboxRequest, setLightboxRequest] = useAtom(lightboxRequestAtom);
+  const setLightboxRequest = useSetAtom(lightboxRequestAtom);
   const [isLocalSynced, setIsLocalSynced] = useState(false);
   const [isRemoteSynced, setIsRemoteSynced] = useState(false);
   const [yjsConnectionStatus, setYjsConnectionStatus] = useAtom(
@@ -261,10 +259,7 @@ export default function PageEditor({
         const isTokenExpired = now >= payload.exp;
         if (isTokenExpired) {
           refetchCollabToken().then((result) => {
-            if (
-              result.data?.token &&
-              providersRef.current?.remote === remote
-            ) {
+            if (result.data?.token && providersRef.current?.remote === remote) {
               socket.disconnect();
               setTimeout(() => {
                 if (providersRef.current?.remote !== remote) return;
@@ -289,6 +284,7 @@ export default function PageEditor({
 
       local?.on("synced", onLocalSyncedHandler);
       providersRef.current = { socket, local, remote };
+      remote.attach();
       setCollabProvider(remote);
       setProvidersReady(true);
     } else {
@@ -296,7 +292,7 @@ export default function PageEditor({
     }
     return () => {
       // @ts-ignore
-      setEditor(null);
+      setEditor((current) => (current === editorRef.current ? null : current));
       setCollabProvider(null);
       providersRef.current?.socket.destroy();
       providersRef.current?.remote.destroy();
@@ -325,8 +321,6 @@ export default function PageEditor({
       socket.connect();
     }
   }, [isIdle, documentState, providersReady, resetIdle]);
-
-  providersRef.current?.remote.attach();
 
   const extensions = useMemo(() => {
     const base = writable
@@ -397,17 +391,25 @@ export default function PageEditor({
 
           return handleFileDrop(editorRef.current, event, moved, pageId);
         },
-        handleClickOn: (view, _pos, node) => {
+        handleClickOn: (view, _pos, node, nodePos) => {
           if (view.editable) return false;
 
-          const request = getLightboxClickRequest(node);
+          const request = getLightboxClickRequest(
+            editorRef.current,
+            node,
+            nodePos,
+          );
           if (!request) return false;
 
           setLightboxRequest(request);
           return true;
         },
-        handleDoubleClickOn: (_view, _pos, node) => {
-          const request = getLightboxClickRequest(node);
+        handleDoubleClickOn: (_view, _pos, node, nodePos) => {
+          const request = getLightboxClickRequest(
+            editorRef.current,
+            node,
+            nodePos,
+          );
           if (!request) return false;
 
           setLightboxRequest(request);
@@ -432,6 +434,17 @@ export default function PageEditor({
     },
     [pageId, editable, extensions],
   );
+
+  useEffect(() => {
+    if (!editor) return;
+    editorRef.current = editor;
+    // @ts-ignore
+    setEditor(editor);
+    return () => {
+      // @ts-ignore
+      setEditor((current) => (current === editor ? null : current));
+    };
+  }, [editor, setEditor]);
 
   useSelectionAutoScroll(editor);
 
@@ -490,7 +503,6 @@ export default function PageEditor({
   useEffect(() => {
     setActiveCommentId(null);
     setShowCommentPopup(false);
-    setLightboxRequest(null);
   }, [pageId]);
 
   const isSynced = (!writable || isLocalSynced) && isRemoteSynced;
@@ -575,15 +587,6 @@ export default function PageEditor({
               providersRef.current && (
                 <ReadonlyBubbleMenu editor={editor} canAskAi={editable} />
               )}
-            {editor && (
-              <LightboxView
-                editor={editor}
-                open={!!lightboxRequest}
-                src={lightboxRequest?.src ?? ""}
-                type={lightboxRequest?.type ?? "image"}
-                onClose={() => setLightboxRequest(null)}
-              />
-            )}
             {showCommentPopup && (
               <CommentDialog editor={editor} pageId={pageId} />
             )}

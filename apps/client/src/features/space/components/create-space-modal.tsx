@@ -1,7 +1,7 @@
-import { Button, Divider, Modal, Stack, Text } from "@mantine/core";
+import { Anchor, Button, Divider, Modal, Stack, Text } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { CreateSpaceForm } from "@/features/space/components/create-space-form.tsx";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { SpaceType } from "@/features/space/types/space.types";
 
 export default function CreateSpaceModal({ type }: { type: SpaceType }) {
@@ -34,9 +34,19 @@ export default function CreateSpaceModal({ type }: { type: SpaceType }) {
           </Text>
           {type === "personal" && (
             <Text size="sm" c="dimmed">
-              {t(
-                "To create a public knowledge base, contact a workspace admin.",
-              )}
+              <Trans
+                i18nKey="To create a public space, <anchor>submit a request</anchor>."
+                components={{
+                  anchor: (
+                    <Anchor
+                      href="https://cloud.intsig.net/workflow/akasha-public-space"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      size="sm"
+                    />
+                  ),
+                }}
+              />
             </Text>
           )}
           <CreateSpaceForm type={type} />

@@ -57,9 +57,15 @@ export function SpaceFilterMenu({
   }, [spaces, value]);
 
   return (
-    <Menu shadow="md" width={width} position={position} zIndex={zIndex}>
+    <Menu
+      shadow="md"
+      width={width}
+      position={position}
+      zIndex={zIndex}
+      middlewares={{ size: { padding: 8 } }}
+    >
       <Menu.Target>{children}</Menu.Target>
-      <Menu.Dropdown>
+      <Menu.Dropdown style={{ display: "flex", flexDirection: "column" }}>
         <TextInput
           placeholder={t("Find a space")}
           data-autofocus

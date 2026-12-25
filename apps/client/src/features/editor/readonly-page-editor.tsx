@@ -1,26 +1,30 @@
 import "@/features/editor/styles/index.css";
 import React, {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
-  useState,
 } from "react";
 import { Editor, EditorProvider } from "@tiptap/react";
-import { mainExtensions } from "@/features/editor/extensions/extensions";
+import {
+  mainExtensions,
+  mainExtensionsWithoutImagePreview,
+} from "@/features/editor/extensions/extensions";
 import { Document } from "@tiptap/extension-document";
 import { Heading, UniqueID } from "@docmost/editor-ext";
 import { Text } from "@tiptap/extension-text";
 import { Placeholder } from "@tiptap/extension-placeholder";
-import { useAtom } from "jotai";
+import { useSetAtom } from "jotai";
 import {
   lightboxRequestAtom,
   readOnlyEditorAtom,
 } from "@/features/editor/atoms/editor-atoms.ts";
 import { useEditorScroll } from "./hooks/use-editor-scroll";
 import { TransclusionLookupProvider } from "@/features/editor/components/transclusion/transclusion-lookup-context";
-import LightboxView, {
+import {
   getLightboxClickRequest,
+  ImagePreviewEnabledContext,
 } from "@/features/editor/components/common/lightbox-view";
 
 interface PageEditorProps {
@@ -36,9 +40,10 @@ export default function ReadonlyPageEditor({
   pageId,
   shareId,
 }: PageEditorProps) {
-  const [, setReadOnlyEditor] = useAtom(readOnlyEditorAtom);
-  const [lightboxRequest, setLightboxRequest] = useAtom(lightboxRequestAtom);
-  const [contentEditor, setContentEditor] = useState<Editor | null>(null);
+  const imagePreviewEnabled = useContext(ImagePreviewEnabledContext);
+  const setReadOnlyEditor = useSetAtom(readOnlyEditorAtom);
+  const setLightboxRequest = useSetAtom(lightboxRequestAtom);
+  const contentEditor = useRef<Editor | null>(null);
   const isComponentMounted = useRef(false);
   const editorCreated = useRef(false);
 
@@ -55,15 +60,11 @@ export default function ReadonlyPageEditor({
     isComponentMounted.current = true;
   }, []);
 
-  useEffect(() => {
-    if (!shareId) return;
-    setLightboxRequest(null);
-  }, [pageId, shareId]);
-
   const extensions = useMemo(() => {
-    const filteredExtensions = mainExtensions.filter(
-      (ext) => ext.name !== "uniqueID",
-    );
+    const source = imagePreviewEnabled
+      ? mainExtensions
+      : mainExtensionsWithoutImagePreview;
+    const filteredExtensions = source.filter((ext) => ext.name !== "uniqueID");
 
     return [
       ...filteredExtensions,
@@ -72,7 +73,7 @@ export default function ReadonlyPageEditor({
         updateDocument: false,
       }),
     ];
-  }, []);
+  }, [imagePreviewEnabled]);
 
   const titleExtensions = [
     Document.extend({
@@ -103,10 +104,14 @@ export default function ReadonlyPageEditor({
         extensions={extensions}
         content={content}
         editorProps={
-          shareId
+          shareId && imagePreviewEnabled
             ? {
-                handleClickOn: (_view, _pos, node) => {
-                  const request = getLightboxClickRequest(node);
+                handleClickOn: (_view, _pos, node, nodePos) => {
+                  const request = getLightboxClickRequest(
+                    contentEditor.current,
+                    node,
+                    nodePos,
+                  );
                   if (!request) return false;
 
                   setLightboxRequest(request);
@@ -121,24 +126,14 @@ export default function ReadonlyPageEditor({
               // @ts-ignore
               editor.storage.pageId = pageId;
             }
-            // @ts-ignore
             setReadOnlyEditor(editor);
-            setContentEditor(editor);
+            contentEditor.current = editor;
 
             handleScrollTo(editor);
             editorCreated.current = true;
           }
         }}
       ></EditorProvider>
-      {shareId && contentEditor && (
-        <LightboxView
-          editor={contentEditor}
-          open={!!lightboxRequest}
-          src={lightboxRequest?.src ?? ""}
-          type={lightboxRequest?.type ?? "image"}
-          onClose={() => setLightboxRequest(null)}
-        />
-      )}
       <div className="readonly-page-spacer" style={{ paddingBottom: "20vh" }} />
     </TransclusionLookupProvider>
   );

@@ -192,7 +192,8 @@ export function VideoMenu({ editor }: EditorMenuProps) {
             onClick={() =>
               editorState?.src &&
               setLightboxRequest({
-                src: getFileUrl(editorState.src),
+                editor,
+                src: editorState.src,
                 type: "video",
               })
             }

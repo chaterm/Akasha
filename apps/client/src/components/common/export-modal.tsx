@@ -129,13 +129,12 @@ export default function ExportModal({
       onClose={closeExport}
       size={preview ? "min(1050px, calc(100vw - 32px))" : 500}
       padding={preview ? "md" : "xl"}
-      yOffset={preview ? "4dvh" : "10vh"}
+      yOffset={preview ? "4dvh" : "10dvh"}
       xOffset={0}
-      mah={preview ? undefined : 400}
       onClick={(e) => e.stopPropagation()}
     >
       <Modal.Overlay />
-      <Modal.Content style={{ overflow: "hidden" }}>
+      <Modal.Content>
         <Modal.Header py={preview ? "xs" : 0}>
           <Modal.Title fw={500}>
             {preview ? t("PDF preview") : t(`Export ${type}`)}

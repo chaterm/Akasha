@@ -47,6 +47,8 @@ export function useHistorySelection(pageId: string) {
     baseId,
     targetId,
     historyItems,
+    totalHistoryCount:
+      pageHistoryData?.pages[0]?.meta.total ?? historyItems.length,
     orderedIds,
     isLoading,
     isCompare,

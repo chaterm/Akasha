@@ -123,9 +123,10 @@ export class ConfluenceImportService {
       return;
     }
 
-    const attachmentCandidates = await buildAttachmentCandidates(extractDir, {
-      includeMarkdown: true,
-    });
+    const attachmentCandidates = await buildConfluenceAttachmentCandidates(
+      extractDir,
+      pagesMap.keys(),
+    );
 
     await this.assignPositions(pagesMap, fileTask.spaceId);
 
@@ -915,9 +916,10 @@ export class ConfluenceImportService {
 
     if (htmlFiles.length === 0) return;
 
-    const attachmentCandidates = await buildAttachmentCandidates(extractDir, {
-      includeMarkdown: true,
-    });
+    const attachmentCandidates = await buildConfluenceAttachmentCandidates(
+      extractDir,
+      htmlFiles,
+    );
     const firstPos = await this.pageService.nextPagePosition(fileTask.spaceId);
     const space = await this.db
       .selectFrom('spaces')
@@ -1056,6 +1058,20 @@ export class ConfluenceImportService {
       });
     }
   }
+}
+
+async function buildConfluenceAttachmentCandidates(
+  extractDir: string,
+  pagePaths: Iterable<string>,
+) {
+  const candidates = await buildAttachmentCandidates(extractDir, {
+    includeMarkdown: true,
+    includeHtml: true,
+  });
+  // Leave page links intact for the subsequent internal-link conversion.
+  candidates.delete('index.html');
+  for (const pagePath of pagePaths) candidates.delete(pagePath);
+  return candidates;
 }
 
 function stripConfluenceSpacePrefix(rawTitle: string): string {

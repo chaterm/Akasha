@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import ReadonlyPageEditor from "@/features/editor/readonly-page-editor";
 import { Container } from "@mantine/core";
+import { ImagePreviewEnabledContext } from "@/features/editor/components/common/lightbox-view";
 import "./pdf-render-page.css";
 
 type PdfRenderData = {
@@ -52,12 +53,14 @@ export default function PdfRenderPage() {
 
   return (
     <Container component="main" className="pdf-render-page" size={900} p={0}>
-      <ReadonlyPageEditor
-        key={data.pageId}
-        title={data.title.replace(/&/g, "&amp;").replace(/</g, "&lt;")}
-        content={data.content}
-        pageId={data.pageId}
-      />
+      <ImagePreviewEnabledContext.Provider value={false}>
+        <ReadonlyPageEditor
+          key={data.pageId}
+          title={data.title.replace(/&/g, "&amp;").replace(/</g, "&lt;")}
+          content={data.content}
+          pageId={data.pageId}
+        />
+      </ImagePreviewEnabledContext.Provider>
     </Container>
   );
 }

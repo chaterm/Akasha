@@ -27,6 +27,7 @@ import {
 import { CalendarBar } from "./database-calendar-bar";
 import {
   buildMonthWeeks,
+  type CalendarSegment,
   getWeekStart,
   layoutCalendarWeek,
   parseDateKey,
@@ -36,6 +37,7 @@ import { elementAt, usePointerDrag } from "./use-pointer-drag";
 import classes from "./database.module.css";
 
 const MAX_SLOTS = 4;
+const DISPLAY_SLOTS = MAX_SLOTS - 1;
 const BAR_HEIGHT = 20;
 const BAR_GAP = 2;
 const DAY_HEADER = 22;
@@ -228,7 +230,15 @@ export default function DatabaseCalendarView({ db }: { db: DatabaseContext }) {
         {weeks.map((week) => {
           const segments = layoutCalendarWeek(week, ranged);
           const visible = segments.filter(
-            (segment) => segment.slot < MAX_SLOTS,
+            (segment) => segment.slot < DISPLAY_SLOTS,
+          );
+          const hiddenByDay = week.map((_, column) =>
+            segments.filter(
+              (segment) =>
+                segment.slot >= DISPLAY_SLOTS &&
+                column >= segment.column &&
+                column < segment.column + segment.span,
+            ),
           );
           return (
             <div
@@ -236,7 +246,7 @@ export default function DatabaseCalendarView({ db }: { db: DatabaseContext }) {
               className={classes.week}
               style={{ height: WEEK_HEIGHT }}
             >
-              {week.map((day) => {
+              {week.map((day, column) => {
                 const inMonth =
                   parseDateKey(day).getMonth() === month.getMonth();
                 const inPreview =
@@ -264,6 +274,19 @@ export default function DatabaseCalendarView({ db }: { db: DatabaseContext }) {
                       >
                         <IconPlus size={12} />
                       </ActionIcon>
+                    )}
+                    {hiddenByDay[column]?.length > 0 && (
+                      <CalendarMore
+                        db={db}
+                        rows={hiddenByDay[column]}
+                        fields={fields}
+                        top={
+                          DAY_HEADER + DISPLAY_SLOTS * (BAR_HEIGHT + BAR_GAP)
+                        }
+                        onDragStart={(event, row) =>
+                          startDrag(event, row, "move")
+                        }
+                      />
                     )}
                   </div>
                 );
@@ -308,6 +331,54 @@ export default function DatabaseCalendarView({ db }: { db: DatabaseContext }) {
   );
 }
 
+function CalendarMore({
+  db,
+  rows,
+  fields,
+  top,
+  onDragStart,
+}: {
+  db: DatabaseContext;
+  rows: CalendarSegment<DatabaseRowData>[];
+  fields: DatabaseColumn[];
+  top: number;
+  onDragStart: (event: PointerEvent<HTMLElement>, row: DatabaseRowData) => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <Popover position="bottom-start" width={260} shadow="md" withinPortal>
+      <Popover.Target>
+        <button
+          type="button"
+          className={classes.calendarMore}
+          style={{ top }}
+          onPointerDown={stopBubbling.onPointerDown}
+        >
+          +{rows.length} {t("More")}
+        </button>
+      </Popover.Target>
+      <Popover.Dropdown {...stopBubbling} p={6}>
+        <Stack gap={BAR_GAP} mah={240} style={{ overflowY: "auto" }}>
+          {rows.map((segment) => (
+            <CalendarBar
+              key={`${segment.item.id}-${segment.column}`}
+              db={db}
+              row={segment.item}
+              fields={fields}
+              multiDay={segment.span > 1}
+              continuesLeft={segment.continuesLeft}
+              continuesRight={segment.continuesRight}
+              style={{ position: "static", height: BAR_HEIGHT }}
+              onPointerDown={(event) => onDragStart(event, segment.item)}
+            />
+          ))}
+        </Stack>
+      </Popover.Dropdown>
+    </Popover>
+  );
+}
+
 function UndatedList({
   db,
   rows,
@@ -320,10 +391,23 @@ function UndatedList({
   onDragStart: (event: PointerEvent<HTMLElement>, row: DatabaseRowData) => void;
 }) {
   const { t } = useTranslation();
+  const [opened, setOpened] = useState(false);
   return (
-    <Popover position="bottom-end" width={260} shadow="md" withinPortal>
+    <Popover
+      opened={opened}
+      onChange={setOpened}
+      position="bottom-end"
+      width={260}
+      shadow="md"
+      withinPortal
+    >
       <Popover.Target>
-        <Button size="compact-xs" variant="subtle" color="gray">
+        <Button
+          size="compact-xs"
+          variant="subtle"
+          color="gray"
+          onClick={() => setOpened((value) => !value)}
+        >
           {t("Unassigned ({{count}})", { count: rows.length })}
         </Button>
       </Popover.Target>
@@ -342,6 +426,7 @@ function UndatedList({
               fields={fields.slice(0, 1)}
               style={{ position: "static", height: BAR_HEIGHT }}
               onPointerDown={(event) => onDragStart(event, row)}
+              onOpen={() => setOpened(false)}
             />
           ))}
         </Stack>

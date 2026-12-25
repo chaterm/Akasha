@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { ConfluenceImportService } from './confluence-import.service';
@@ -101,6 +101,51 @@ describe('ConfluenceImportService page mapping persistence', () => {
       await rm(extractDir, { recursive: true, force: true });
     }
   });
+
+  it.each(['indexed', 'flat'])(
+    'keeps HTML attachments separate from pages in a %s import',
+    async (mode) => {
+      const extractDir = await mkdtemp(path.join(tmpdir(), 'confluence-html-'));
+      try {
+        await writeFile(
+          path.join(extractDir, 'index.html'),
+          mode === 'indexed'
+            ? '<div id="content"><ul><li><a href="10.html">Page</a></li></ul></div>'
+            : '',
+        );
+        await writeFile(
+          path.join(extractDir, '10.html'),
+          '<p><a href="attachments/10/10.html">Report</a></p>',
+        );
+        await mkdir(path.join(extractDir, 'attachments/10'), {
+          recursive: true,
+        });
+        await writeFile(
+          path.join(extractDir, 'attachments/10/10.html'),
+          'file',
+        );
+
+        const harness = createHarness();
+        await harness.service.processConfluenceImport({
+          extractDir,
+          fileTask: {
+            id: 'task-1',
+            spaceId: 'space-1',
+            metadata: null,
+          } as never,
+        });
+
+        expect(harness.insertedPages).toHaveLength(1);
+        const [{ attachmentCandidates }] =
+          harness.processAttachments.mock.calls[0];
+        expect([...attachmentCandidates.keys()]).toEqual([
+          'attachments/10/10.html',
+        ]);
+      } finally {
+        await rm(extractDir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('falls back to zip index.html space key when metadata is missing', async () => {
     const extractDir = await mkdtemp(path.join(tmpdir(), 'confluence-import-'));
@@ -1027,9 +1072,17 @@ function createHarness({ failMetadataUpdate = false } = {}) {
       return Buffer.from('ydoc');
     },
   };
+  const processAttachments = jest.fn(
+    async ({
+      html,
+    }: {
+      html: string;
+      attachmentCandidates: Map<string, string>;
+    }) => html,
+  );
   const service = new ConfluenceImportService(
     importService as never,
-    { processAttachments: async ({ html }: { html: string }) => html } as never,
+    { processAttachments } as never,
     { nextPagePosition: async () => 'a0' } as never,
     { insertBacklink: async () => undefined } as never,
     { getAppUrl: () => 'https://akasha.example.test' } as never,
@@ -1039,6 +1092,7 @@ function createHarness({ failMetadataUpdate = false } = {}) {
 
   return {
     service,
+    processAttachments,
     insertedPages,
     insertedLegacyMappings,
     emitted,
