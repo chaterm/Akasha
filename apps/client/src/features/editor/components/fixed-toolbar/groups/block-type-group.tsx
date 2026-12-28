@@ -14,13 +14,26 @@ import {
   IconTypography,
 } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
+import { useBlockShortcutAvailability } from "@/features/editor/utils/block-targets";
 
 interface Props {
   editor: Editor;
 }
 
+const BLOCK_TYPE_SHORTCUTS = [
+  "text",
+  "h1",
+  "h2",
+  "h3",
+  "quote",
+  "code",
+  "hr",
+  "break",
+] as const;
+
 export const BlockTypeGroup: FC<Props> = ({ editor }) => {
   const { t } = useTranslation();
+  const available = useBlockShortcutAvailability(editor, BLOCK_TYPE_SHORTCUTS);
 
   const state = useEditorState({
     editor,
@@ -55,6 +68,7 @@ export const BlockTypeGroup: FC<Props> = ({ editor }) => {
       <Menu.Dropdown>
         <Menu.Item
           leftSection={<IconTypography size={16} />}
+          disabled={!available.text}
           onClick={() =>
             editor.chain().focus().toggleNode("paragraph", "paragraph").run()
           }
@@ -63,6 +77,7 @@ export const BlockTypeGroup: FC<Props> = ({ editor }) => {
         </Menu.Item>
         <Menu.Item
           leftSection={<IconH1 size={16} />}
+          disabled={!available.h1}
           onClick={() =>
             editor.chain().focus().toggleHeading({ level: 1 }).run()
           }
@@ -71,6 +86,7 @@ export const BlockTypeGroup: FC<Props> = ({ editor }) => {
         </Menu.Item>
         <Menu.Item
           leftSection={<IconH2 size={16} />}
+          disabled={!available.h2}
           onClick={() =>
             editor.chain().focus().toggleHeading({ level: 2 }).run()
           }
@@ -79,6 +95,7 @@ export const BlockTypeGroup: FC<Props> = ({ editor }) => {
         </Menu.Item>
         <Menu.Item
           leftSection={<IconH3 size={16} />}
+          disabled={!available.h3}
           onClick={() =>
             editor.chain().focus().toggleHeading({ level: 3 }).run()
           }
@@ -87,24 +104,28 @@ export const BlockTypeGroup: FC<Props> = ({ editor }) => {
         </Menu.Item>
         <Menu.Item
           leftSection={<IconBlockquote size={16} />}
+          disabled={!available.quote}
           onClick={() => editor.chain().focus().toggleBlockquote().run()}
         >
           {t("Quote")}
         </Menu.Item>
         <Menu.Item
           leftSection={<IconBraces size={16} />}
+          disabled={!available.code}
           onClick={() => editor.chain().focus().toggleCodeBlock().run()}
         >
           {t("Code block")}
         </Menu.Item>
         <Menu.Item
           leftSection={<IconMenu4 size={16} />}
+          disabled={!available.hr}
           onClick={() => editor.chain().focus().setHorizontalRule().run()}
         >
           {t("Divider")}
         </Menu.Item>
         <Menu.Item
           leftSection={<IconPageBreak size={16} />}
+          disabled={!available.break}
           onClick={() => editor.chain().focus().setPageBreak().run()}
         >
           {t("Page break")}

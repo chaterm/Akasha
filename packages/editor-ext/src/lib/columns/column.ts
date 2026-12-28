@@ -1,5 +1,6 @@
 import { Node, mergeAttributes, findParentNode } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
+import { CONTAINER_CONTENT_EXPRESSION } from "../content-expressions";
 
 export interface ColumnOptions {
   HTMLAttributes: Record<string, any>;
@@ -19,8 +20,7 @@ declare module "@tiptap/core" {
 
 export const Column = Node.create<ColumnOptions>({
   name: "column",
-  group: "block",
-  content: "block+",
+  content: CONTAINER_CONTENT_EXPRESSION,
   defining: true,
   isolating: true,
   selectable: false,

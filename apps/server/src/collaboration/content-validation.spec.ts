@@ -2,6 +2,7 @@ import { BadRequestException, Logger } from '@nestjs/common';
 import type { JSONContent } from '@tiptap/core';
 import { jsonToNode } from './collaboration.util';
 import {
+  legacyNormalizeOptions,
   normalizeEditorDocument,
   normalizeEditorNode,
 } from './content-validation';
@@ -74,7 +75,9 @@ describe('strict editor content validation', () => {
       content: [
         {
           type: 'paragraph',
-          content: [{ type: 'status', attrs: { text: '待确认', color: 'gray' } }],
+          content: [
+            { type: 'status', attrs: { text: '待确认', color: 'gray' } },
+          ],
         },
       ],
     };
@@ -89,7 +92,11 @@ describe('strict editor content validation', () => {
 
   it('accepts the editor node types the Skill documents', () => {
     const types: JSONContent[] = [
-      { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'H' }] },
+      {
+        type: 'heading',
+        attrs: { level: 2 },
+        content: [{ type: 'text', text: 'H' }],
+      },
       {
         type: 'callout',
         attrs: { type: 'warning' },
@@ -130,5 +137,241 @@ describe('strict editor content validation', () => {
     expect(() => normalizeEditorDocument({ type: 'doc', content })).toThrow(
       BadRequestException,
     );
+  });
+
+  it('rejects internal layout nodes directly under the document', () => {
+    expect(() =>
+      normalizeEditorDocument({
+        type: 'doc',
+        content: [{ type: 'column', content: [paragraph('x')] }],
+      }),
+    ).toThrow(BadRequestException);
+    expect(() =>
+      normalizeEditorDocument({
+        type: 'doc',
+        content: [{ type: 'detailsContent', content: [paragraph('x')] }],
+      }),
+    ).toThrow(BadRequestException);
+  });
+
+  it.each(['panel', 'column', 'detailsContent'])(
+    'rejects database inside %s',
+    (container) => {
+      const content =
+        container === 'column'
+          ? [
+              {
+                type: 'columns',
+                content: [{ type: 'column', content: [{ type: 'database' }] }],
+              },
+            ]
+          : [
+              {
+                type: container,
+                content: [{ type: 'database' }],
+              },
+            ];
+      expect(() => normalizeEditorDocument({ type: 'doc', content })).toThrow(
+        BadRequestException,
+      );
+    },
+  );
+
+  it('rejects container nesting deeper than three levels', () => {
+    let content: JSONContent = paragraph('x');
+    for (let index = 0; index < 4; index += 1) {
+      content = { type: 'panel', content: [content] };
+    }
+
+    expect(() =>
+      normalizeEditorDocument({ type: 'doc', content: [content] }),
+    ).toThrow(BadRequestException);
+  });
+
+  it('rejects table nesting deeper than three levels', () => {
+    const table = (content: JSONContent): JSONContent => ({
+      type: 'table',
+      content: [
+        {
+          type: 'tableRow',
+          content: [{ type: 'tableCell', content: [content] }],
+        },
+      ],
+    });
+    let content: JSONContent = paragraph('x');
+    for (let index = 0; index < 4; index += 1) {
+      content = table(content);
+    }
+
+    expect(() =>
+      normalizeEditorDocument({ type: 'doc', content: [content] }),
+    ).toThrow(BadRequestException);
+  });
+
+  it('can preserve legacy over-depth content when explicitly allowed', () => {
+    let content: JSONContent = paragraph('历史内容');
+    for (let index = 0; index < 4; index += 1) {
+      content = { type: 'panel', content: [content] };
+    }
+
+    expect(
+      normalizeEditorDocument(
+        { type: 'doc', content: [content] },
+        { allowNestingViolation: true },
+      ).content,
+    ).toHaveLength(1);
+  });
+
+  it('allows embeds but rejects nested callouts in a callout', () => {
+    const withEmbed = normalizeEditorDocument({
+      type: 'doc',
+      content: [
+        {
+          type: 'callout',
+          content: [{ type: 'embed', attrs: { provider: 'iframe' } }],
+        },
+      ],
+    });
+    expect(withEmbed.content[0].content[0].type).toBe('embed');
+
+    const nestedCallout = {
+      type: 'doc' as const,
+      content: [
+        {
+          type: 'callout',
+          content: [{ type: 'callout', content: [paragraph('x')] }],
+        },
+      ],
+    };
+    expect(() => normalizeEditorDocument(nestedCallout)).toThrow(
+      BadRequestException,
+    );
+    expect(
+      normalizeEditorDocument(nestedCallout, {
+        allowStructuralViolation: true,
+      }).content,
+    ).toHaveLength(1);
+  });
+
+  it('does not limit details nesting depth', () => {
+    let content: JSONContent = paragraph('x');
+    for (let index = 0; index < 5; index += 1) {
+      content = {
+        type: 'details',
+        attrs: { open: false },
+        content: [
+          { type: 'detailsSummary', content: [{ type: 'text', text: 's' }] },
+          { type: 'detailsContent', content: [content] },
+        ],
+      };
+    }
+    const result = normalizeEditorDocument({ type: 'doc', content: [content] });
+    expect(result.content[0].type).toBe('details');
+  });
+
+  it('rejects page-level blocks outside the document root or a toggle body', () => {
+    expect(() =>
+      normalizeEditorDocument({
+        type: 'doc',
+        content: [{ type: 'callout', content: [{ type: 'subpages' }] }],
+      }),
+    ).toThrow(BadRequestException);
+    expect(() =>
+      normalizeEditorDocument({
+        type: 'doc',
+        content: [{ type: 'panel', content: [{ type: 'toc' }] }],
+      }),
+    ).toThrow(BadRequestException);
+    expect(() =>
+      normalizeEditorDocument({
+        type: 'doc',
+        content: [
+          {
+            type: 'table',
+            content: [
+              {
+                type: 'tableRow',
+                content: [
+                  { type: 'tableCell', content: [{ type: 'fileList' }] },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    ).toThrow(BadRequestException);
+  });
+
+  it('allows page-level blocks inside a toggle body', () => {
+    const result = normalizeEditorDocument({
+      type: 'doc',
+      content: [
+        {
+          type: 'details',
+          content: [
+            { type: 'detailsSummary', content: [{ type: 'text', text: 's' }] },
+            {
+              type: 'detailsContent',
+              content: [
+                { type: 'subpages' },
+                { type: 'toc' },
+                { type: 'fileList' },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(
+      result.content[0].content[1].content?.map((node) => node.type),
+    ).toEqual(['subpages', 'toc', 'fileList']);
+  });
+
+  it('can preserve a legacy nested subpages block when explicitly allowed', () => {
+    expect(
+      normalizeEditorDocument(
+        {
+          type: 'doc',
+          content: [{ type: 'callout', content: [{ type: 'subpages' }] }],
+        },
+        { allowStructuralViolation: true },
+      ).content,
+    ).toHaveLength(1);
+  });
+
+  it('allows page breaks inside containers', () => {
+    const result = normalizeEditorDocument({
+      type: 'doc',
+      content: [{ type: 'callout', content: [{ type: 'pageBreak' }] }],
+    });
+    expect(result.content[0].content[0].type).toBe('pageBreak');
+  });
+
+  it('derives legacy allowances from the existing page content', () => {
+    expect(
+      legacyNormalizeOptions({ type: 'doc', content: [paragraph('x')] }),
+    ).toEqual({
+      allowNestingViolation: false,
+      allowStructuralViolation: false,
+    });
+
+    let deep: JSONContent = paragraph('x');
+    for (let index = 0; index < 4; index += 1) {
+      deep = { type: 'panel', content: [deep] };
+    }
+    expect(legacyNormalizeOptions({ type: 'doc', content: [deep] })).toEqual({
+      allowNestingViolation: true,
+      allowStructuralViolation: false,
+    });
+
+    expect(
+      legacyNormalizeOptions({
+        type: 'doc',
+        content: [{ type: 'callout', content: [{ type: 'toc' }] }],
+      }),
+    ).toEqual({
+      allowNestingViolation: false,
+      allowStructuralViolation: true,
+    });
   });
 });

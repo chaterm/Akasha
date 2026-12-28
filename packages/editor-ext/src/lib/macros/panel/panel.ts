@@ -1,6 +1,7 @@
 import { mergeAttributes, Node } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import { ReactNodeViewRenderer } from '@tiptap/react';
+import { CONTAINER_CONTENT_EXPRESSION } from '../../content-expressions';
 
 export interface PanelOptions {
   HTMLAttributes: Record<string, any>;
@@ -178,7 +179,7 @@ export const Panel = Node.create<PanelOptions, PanelStorage>({
     };
   },
 
-  content: 'block+',
+  content: CONTAINER_CONTENT_EXPRESSION,
   group: 'block',
   defining: true,
   isolating: true,

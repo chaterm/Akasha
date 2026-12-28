@@ -7,7 +7,6 @@ export interface DetailsSummaryOptions {
 
 export const DetailsSummary = Node.create<DetailsSummaryOptions>({
   name: "detailsSummary",
-  group: "block",
   content: "inline*",
   defining: true,
   isolating: true,
