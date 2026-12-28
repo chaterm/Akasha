@@ -263,7 +263,8 @@ export class PagePdfRenderer {
       );
     } catch (error) {
       this.logger.warn(
-        `Page PDF export failed while ${stage} for ${data.pageId} (${error instanceof Error ? error.name : 'unknown error'})`,
+        { pageId: data.pageId, err: error },
+        `Page PDF export failed while ${stage}`,
       );
       throw new ServiceUnavailableException(
         'PDF export could not render the page. Check the Chromium setup and PDF render origin.',
