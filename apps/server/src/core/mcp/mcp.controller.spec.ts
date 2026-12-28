@@ -5,12 +5,40 @@ jest.mock('../../collaboration/collaboration.gateway', () => ({
 import { McpController } from './mcp.controller';
 import { withApiKeyAccess } from '../../common/auth/api-key-access';
 import { ApiKeyType } from '../../common/auth/api-key-type';
+import { UnauthorizedException } from '@nestjs/common';
 
 function analyticsRepo() {
   return { insertAgentOp: jest.fn().mockResolvedValue(undefined) };
 }
 
 describe('MCP connection preference forwarding', () => {
+  it('returns the personal key rotation code and link in the MCP error response', async () => {
+    const error = {
+      statusCode: 401,
+      code: 'PERSONAL_API_KEY_ROTATION_REQUIRED',
+      message: '请登录 https://akasha.example.test/settings/account/api-keys 生成新的个人 API Key。',
+      migrationUrl: 'https://akasha.example.test/settings/account/api-keys',
+    };
+    const auth = {
+      authenticate: jest
+        .fn()
+        .mockRejectedValue(new UnauthorizedException(error)),
+    };
+    const service = { assertEnabled: jest.fn() };
+    const controller = new McpController(
+      auth as any,
+      service as any,
+      analyticsRepo() as any,
+    );
+    const reply = { status: jest.fn().mockReturnThis(), send: jest.fn() };
+
+    await controller.handle({ method: 'POST' } as any, reply as any, {});
+
+    expect(reply.status).toHaveBeenCalledWith(401);
+    expect(reply.send).toHaveBeenCalledWith({ error });
+    expect(service.assertEnabled).not.toHaveBeenCalled();
+  });
+
   it('attaches preference headers after authentication without treating them as identity', async () => {
     const authenticated = {
       user: { id: 'authenticated-user' },

@@ -82,6 +82,7 @@ export interface AnalyticsEvents {
 export interface ApiKeys {
   agentUserId: string | null;
   createdAt: Generated<Timestamp>;
+  credentialHash: string | null;
   credentialVersion: Int8 | null;
   creatorId: string;
   deletedAt: Timestamp | null;

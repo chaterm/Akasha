@@ -4,6 +4,7 @@ import {
   Controller,
   HttpCode,
   HttpStatus,
+  HttpException,
   Logger,
   Req,
   Res,
@@ -17,6 +18,7 @@ import { AnalyticsEventRepo } from '@akasha/db/repos/analytics/analytics-event.r
 import { buildMcpAgentOps } from '../analytics/agent-op-category';
 import { getApiKeyAccess } from '../../common/auth/api-key-access';
 import { readWeeklyReportDefaults } from '../weekly-report/weekly-report-defaults';
+import { ErrorCode, readErrorCode } from '../../common/errors/error-codes';
 
 @Controller('mcp')
 export class McpController {
@@ -52,6 +54,15 @@ export class McpController {
       ctx = await this.mcpAuthService.authenticate(req);
       this.mcpService.assertEnabled(ctx.workspace);
     } catch (error: any) {
+      if (
+        error instanceof HttpException &&
+        readErrorCode(error) === ErrorCode.PERSONAL_API_KEY_ROTATION_REQUIRED
+      ) {
+        return reply
+          .status(error.getStatus())
+          .send({ error: error.getResponse() });
+      }
+
       const status = error?.getStatus?.() ?? HttpStatus.UNAUTHORIZED;
       const code =
         error instanceof McpDisabledException
