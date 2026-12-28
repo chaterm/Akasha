@@ -63,6 +63,10 @@ import { macroMenuItems } from "@/features/editor/macros/menu-items";
 import { getDefaultStore } from "jotai";
 import { showAiMenuAtom } from "@/features/editor/atoms/editor-atoms";
 import { isGenerativeAiEnabled } from "@/features/editor/utils/is-generative-ai-enabled";
+import {
+  BLOCK_TARGETS,
+  isBlockShortcutAllowed,
+} from "@/features/editor/utils/block-targets";
 
 const CommandGroups: SlashMenuGroupedItemsType = {
   basic: [
@@ -380,7 +384,13 @@ const CommandGroups: SlashMenuGroupedItemsType = {
       title: "File list",
       shortcut: "files",
       description: "Insert a list of downloadable files",
-      searchTerms: ["filelist", "attachments", "file list", "文件列表", "附件列表"],
+      searchTerms: [
+        "filelist",
+        "attachments",
+        "file list",
+        "文件列表",
+        "附件列表",
+      ],
       icon: IconFiles,
       command: ({ editor, range }: CommandProps) => {
         editor.chain().focus().deleteRange(range).insertFileList().run();
@@ -845,6 +855,13 @@ export const getSuggestionItems = ({
     const filteredItems = items.filter((item) => {
       if (excludeItems?.has(item.title)) return false;
       if (item.disable?.(editor)) return false;
+      if (
+        BLOCK_TARGETS[item.shortcut] &&
+        editor &&
+        !isBlockShortcutAllowed(editor, item.shortcut)
+      ) {
+        return false;
+      }
       return (
         item.shortcut.startsWith(search) ||
         fuzzyMatch(search, item.title) ||

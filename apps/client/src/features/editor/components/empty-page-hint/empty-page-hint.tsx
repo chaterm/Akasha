@@ -7,15 +7,28 @@ import classes from "./empty-page-hint.module.css";
 const EXAMPLE_GROUPS = [
   {
     label: "Writing",
-    shortcuts: ["ai", "h1", "h2", "h3", "todo", "ul", "ol"],
+    shortcuts: ["ai", "h1", "h2", "h3", "todo", "ul", "ol", "date"],
   },
   {
     label: "Content blocks",
-    shortcuts: ["quote", "code", "callout", "toggle", "hr", "toc"],
+    shortcuts: [
+      "quote",
+      "code",
+      "callout",
+      "toggle",
+      "mathblock",
+      "hr",
+      "toc",
+      "col2",
+    ],
   },
   {
-    label: "Media and data",
-    shortcuts: ["table", "database", "image", "file", "mermaid", "date"],
+    label: "Media and files",
+    shortcuts: ["image", "video", "audio", "pdf", "file", "files"],
+  },
+  {
+    label: "Data and diagrams",
+    shortcuts: ["table", "database", "subpages", "mermaid", "excalidraw"],
   },
 ];
 
@@ -32,10 +45,6 @@ export function EmptyPageHint() {
 
   return (
     <div className={classes.hint} aria-hidden="true">
-      <p className={classes.lead}>{t("This page is empty. Start writing above.")}</p>
-      <p>
-        {t('Type "/" to insert headings, tables, images and more:')}
-      </p>
       <dl className={classes.groups}>
         {groups.map((group) => (
           <div key={group.label} className={classes.group}>

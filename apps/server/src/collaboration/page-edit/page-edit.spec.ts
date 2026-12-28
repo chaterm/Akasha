@@ -33,10 +33,66 @@ const table = (id: string, rows: string[][]): JSONContent => ({
   })),
 });
 
+const callout = (id: string, content: JSONContent): JSONContent => ({
+  type: 'callout',
+  attrs: { id },
+  content: [content],
+});
+
+const panel = (id: string, content: JSONContent): JSONContent => ({
+  type: 'panel',
+  attrs: { id },
+  content: [content],
+});
+
 const run = (content: JSONContent[], ops: PageEditOp[]) =>
   applyPageEdits(docOf(content), ops);
 
 describe('applyPageEdits generic ops', () => {
+  it('keeps legacy over-depth pages editable', () => {
+    const legacy = panel(
+      'c1',
+      panel('c2', panel('c3', panel('c4', paragraph('正文', 'p')))),
+    );
+    const { doc } = run(
+      [legacy],
+      [{ type: 'replace_node', nodeId: 'p', content: paragraph('修改', 'p') }],
+    );
+    expect(doc.textContent).toBe('修改');
+  });
+
+  it('rejects creating a new over-depth structure on a valid page', () => {
+    const overDepth = panel(
+      'c1',
+      panel('c2', panel('c3', panel('c4', paragraph('正文')))),
+    );
+    expect(() =>
+      run(
+        [paragraph('原文', 'p')],
+        [{ type: 'replace_node', nodeId: 'p', content: overDepth }],
+      ),
+    ).toThrow(BadRequestException);
+  });
+
+  it('keeps legacy nested subpages editable', () => {
+    const legacy = {
+      type: 'callout',
+      attrs: { id: 'c1' },
+      content: [{ type: 'subpages', attrs: { id: 's1' } }],
+    } satisfies JSONContent;
+    const { doc } = run(
+      [legacy],
+      [
+        {
+          type: 'update_node_attrs',
+          nodeId: 's1',
+          attrs: { sortBy: 'recent' },
+        },
+      ],
+    );
+    expect(doc.firstChild?.firstChild?.attrs.sortBy).toBe('recent');
+  });
+
   it('replaces one node and leaves its siblings untouched', () => {
     const { doc } = run(
       [paragraph('一', 'a'), paragraph('二', 'b'), paragraph('三', 'c')],
@@ -78,9 +134,9 @@ describe('applyPageEdits generic ops', () => {
         { type: 'insert_after', nodeId: 'mid', content: [paragraph('后')] },
       ],
     );
-    expect(
-      doc.content.content.map((node: PMNode) => node.textContent),
-    ).toEqual(['前', '中', '后']);
+    expect(doc.content.content.map((node: PMNode) => node.textContent)).toEqual(
+      ['前', '中', '后'],
+    );
   });
 
   it('deletes a node', () => {
@@ -131,9 +187,9 @@ describe('applyPageEdits generic ops', () => {
       ],
     );
     expect(outcomes).toHaveLength(2);
-    expect(
-      doc.content.content.map((node: PMNode) => node.textContent),
-    ).toEqual(['A', 'B']);
+    expect(doc.content.content.map((node: PMNode) => node.textContent)).toEqual(
+      ['A', 'B'],
+    );
   });
 
   it('rejects more ops than the per-call limit', () => {

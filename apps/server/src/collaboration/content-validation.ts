@@ -1,12 +1,51 @@
 import { BadRequestException } from '@nestjs/common';
 import type { JSONContent } from '@tiptap/core';
 import { getSchema } from '@tiptap/core';
-import { Node } from '@tiptap/pm/model';
+import { Node, type Schema } from '@tiptap/pm/model';
+import {
+  MAX_NESTING_DEPTH,
+  findNestingLimitViolation,
+  findNestingLimitViolationInJSON,
+  findStructuralViolation,
+  findStructuralViolationInJSON,
+} from '@docmost/editor-ext';
 import { tiptapExtensions } from './collaboration.util';
 
 export const CONTENT_MAX_BYTES = 1_000_000;
 export const CONTENT_MAX_NODES = 30_000;
 export const CONTENT_MAX_DEPTH = 100;
+
+export type NormalizeEditorOptions = {
+  allowNestingViolation?: boolean;
+  allowStructuralViolation?: boolean;
+};
+
+let cachedSchema: Schema | null = null;
+
+function editorSchema(): Schema {
+  if (!cachedSchema) cachedSchema = getSchema(tiptapExtensions);
+  return cachedSchema;
+}
+
+function parseStoredContent(content: unknown): unknown {
+  if (typeof content !== 'string') return content;
+  try {
+    return JSON.parse(content);
+  } catch {
+    return null;
+  }
+}
+
+export function legacyNormalizeOptions(
+  existingContent: unknown,
+): NormalizeEditorOptions {
+  const parsed = parseStoredContent(existingContent);
+  if (!parsed) return {};
+  return {
+    allowNestingViolation: findNestingLimitViolationInJSON(parsed) !== null,
+    allowStructuralViolation: findStructuralViolationInJSON(parsed) !== null,
+  };
+}
 
 export function invalidContent(path: string, message?: string) {
   return new BadRequestException({
@@ -66,6 +105,7 @@ function assertPreserved(before: any, after: any, path: string, key?: string) {
 export function normalizeEditorNode(
   raw: JSONContent,
   path = '$',
+  options: NormalizeEditorOptions = {},
 ): JSONContent {
   try {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !raw.type) {
@@ -75,11 +115,25 @@ export function normalizeEditorNode(
       throw invalidContent(path);
     }
     assertBounded(raw, path);
-    const schema = getSchema(tiptapExtensions);
+    const schema = editorSchema();
     if (!schema.nodes[raw.type]) {
       throw invalidContent(path, `Unknown node type: ${raw.type}`);
     }
     const node = Node.fromJSON(schema, JSON.parse(JSON.stringify(raw)));
+    const nestingViolation = findNestingLimitViolation(node);
+    if (nestingViolation && !options.allowNestingViolation) {
+      throw invalidContent(
+        `${path}${nestingViolation.path.slice(1)}`,
+        `Nested ${nestingViolation.kind} depth cannot exceed ${MAX_NESTING_DEPTH}`,
+      );
+    }
+    const structuralViolation = findStructuralViolation(node);
+    if (structuralViolation && !options.allowStructuralViolation) {
+      throw invalidContent(
+        `${path}${structuralViolation.path.slice(1)}`,
+        `Invalid ${structuralViolation.kind} under ${structuralViolation.parentType}`,
+      );
+    }
     node.check();
     const normalized = node.toJSON();
     assertPreserved(raw, normalized, path);
@@ -90,7 +144,17 @@ export function normalizeEditorNode(
   }
 }
 
-export function normalizeEditorDocument(raw: JSONContent): JSONContent {
-  if (!raw || raw.type !== 'doc') throw invalidContent('$');
-  return normalizeEditorNode(raw, '$');
+export function normalizeEditorDocument(
+  raw: unknown,
+  options: NormalizeEditorOptions = {},
+): JSONContent {
+  if (
+    !raw ||
+    typeof raw !== 'object' ||
+    Array.isArray(raw) ||
+    (raw as JSONContent).type !== 'doc'
+  ) {
+    throw invalidContent('$');
+  }
+  return normalizeEditorNode(raw as JSONContent, '$', options);
 }

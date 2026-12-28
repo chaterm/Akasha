@@ -7,6 +7,7 @@ import {
 import { TextSelection } from '@tiptap/pm/state';
 import { ReactNodeViewRenderer } from '@tiptap/react';
 import { CalloutType, getValidCalloutType } from './utils';
+import { CALLOUT_CONTENT_EXPRESSION } from '../content-expressions';
 
 export interface CalloutOptions {
   HTMLAttributes: Record<string, any>;
@@ -41,7 +42,7 @@ export const Callout = Node.create<CalloutOptions>({
     };
   },
 
-  content: 'block+',
+  content: CALLOUT_CONTENT_EXPRESSION,
   group: 'block',
   defining: true,
   isolating: true,

@@ -45,6 +45,10 @@ import {
   PageAttachmentRehomeService,
   remapAttachmentsInYdoc,
 } from '../../core/attachment/services/page-attachment-rehome.service';
+import {
+  legacyNormalizeOptions,
+  normalizeEditorDocument,
+} from '../content-validation';
 
 @Injectable()
 export class PersistenceExtension implements Extension {
@@ -153,6 +157,17 @@ export class PersistenceExtension implements Extension {
           return;
         }
 
+        try {
+          normalizeEditorDocument(
+            tiptapJson,
+            legacyNormalizeOptions(page.content),
+          );
+        } catch (err) {
+          this.logger.warn({ pageId, err }, 'Rejected invalid page content');
+          page = null;
+          return;
+        }
+
         if (isDeepStrictEqual(tiptapJson, page.content)) {
           page = null;
           return;
@@ -247,7 +262,8 @@ export class PersistenceExtension implements Extension {
           ]),
         );
         userMentions = userMentions.filter(
-          ({ mentionId, userId }) => persistedMentions.get(mentionId) === userId,
+          ({ mentionId, userId }) =>
+            persistedMentions.get(mentionId) === userId,
         );
       }
       if (userMentions.length > 0) {

@@ -21,7 +21,7 @@ function createEditor(content: JSONContent[], cursor: number) {
       TableRow,
       TableHeader,
       TableCell,
-      Callout.extend({ addNodeView: null }),
+      Callout.extend({ content: "block+", addNodeView: null }),
       MarkdownClipboard.configure({ transformPastedText: true }),
     ],
     content: { type: "doc", content },
@@ -338,13 +338,19 @@ describe("fitting Markdown table columns", () => {
             {
               type: "tableCell",
               content: [
-                { type: "paragraph", content: [{ type: "text", text: "外层" }] },
+                {
+                  type: "paragraph",
+                  content: [{ type: "text", text: "外层" }],
+                },
               ],
             },
             {
               type: "tableCell",
               content: [
-                { type: "paragraph", content: [{ type: "text", text: "说明" }] },
+                {
+                  type: "paragraph",
+                  content: [{ type: "text", text: "说明" }],
+                },
                 {
                   type: "table",
                   content: [
@@ -408,10 +414,7 @@ describe("fitting Markdown table columns", () => {
     createEditor([{ type: "paragraph" }], 1);
     Object.defineProperty(editor.view.dom, "clientWidth", { value: 721 });
     const table = editor.schema.nodeFromJSON(nestedTableJson());
-    const fitted = fitPastedTableColumns(
-      Fragment.from(table),
-      editor.view.dom,
-    );
+    const fitted = fitPastedTableColumns(Fragment.from(table), editor.view.dom);
     const outer = fitted.firstChild!;
     const cells = outer.firstChild!.content.content;
     expect(outer.attrs.contentFitColumns).toBe(true);
@@ -444,8 +447,8 @@ describe("fitting Markdown table columns", () => {
     expect(editor.commands.undo()).toBe(true);
     const reverted = editor.state.doc.firstChild!;
     expect(reverted.attrs.contentFitColumns).toBe(false);
-    expect(reverted.firstChild!.content.content[1].child(1).attrs.contentFitColumns).toBe(
-      false,
-    );
+    expect(
+      reverted.firstChild!.content.content[1].child(1).attrs.contentFitColumns,
+    ).toBe(false);
   });
 });

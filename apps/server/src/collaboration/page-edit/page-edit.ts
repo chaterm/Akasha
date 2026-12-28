@@ -4,12 +4,15 @@ import { Node as PMNode, Schema } from '@tiptap/pm/model';
 import { EditorState, Transaction } from '@tiptap/pm/state';
 import { TableMap } from '@tiptap/pm/tables';
 import {
+  MAX_NESTING_DEPTH,
   addDatabaseColumn,
   addDatabaseView,
   changeDatabaseColumnType,
   deleteDatabaseColumn,
   deleteDatabaseRow,
   deleteDatabaseView,
+  findNestingLimitViolation,
+  findStructuralViolation,
   insertDatabaseRow,
   moveDatabaseRow,
   moveDatabaseView,
@@ -125,7 +128,10 @@ function parseNode(
   opIndex: number,
   path: string,
 ): PMNode {
-  const normalized = normalizeEditorNode(json, path);
+  const normalized = normalizeEditorNode(json, path, {
+    allowNestingViolation: true,
+    allowStructuralViolation: true,
+  });
   try {
     return PMNode.fromJSON(schema, normalized);
   } catch {
@@ -316,11 +322,7 @@ function applyOp(
       const cell = cellAt(table, op.row, op.col, index);
       assertCellExpectation(cell.node, op.expect, index, op.row, op.col);
       const blocks = parseNodes(schema, op.content, index, 'content');
-      tr.replaceWith(
-        cell.pos + 1,
-        cell.pos + cell.node.nodeSize - 1,
-        blocks,
-      );
+      tr.replaceWith(cell.pos + 1, cell.pos + cell.node.nodeSize - 1, blocks);
       return outcome;
     }
     case 'set_table_cell_attrs': {
@@ -490,13 +492,7 @@ function applyOp(
         op.expect,
         index,
       );
-      setDatabaseCellValue(
-        tr,
-        pos,
-        op.rowId,
-        op.columnId,
-        op.value as never,
-      );
+      setDatabaseCellValue(tr, pos, op.rowId, op.columnId, op.value as never);
       return outcome;
     }
     case 'insert_database_row': {
@@ -551,12 +547,7 @@ function applyOp(
     }
     case 'change_database_column_type': {
       const pos = databasePos(tr.doc, op.databaseId, index);
-      changeDatabaseColumnType(
-        tr,
-        pos,
-        op.columnId,
-        op.columnType as never,
-      );
+      changeDatabaseColumnType(tr, pos, op.columnId, op.columnType as never);
       return outcome;
     }
     case 'delete_database_column': {
@@ -605,14 +596,40 @@ export function applyPageEdits(
     throw editError('INVALID_ARGUMENT', 'ops must be a non-empty array', {});
   }
   if (ops.length > EDIT_MAX_OPS) {
-    throw editError('INVALID_ARGUMENT', `At most ${EDIT_MAX_OPS} ops per call`, {
-      count: ops.length,
-      limit: EDIT_MAX_OPS,
-    });
+    throw editError(
+      'INVALID_ARGUMENT',
+      `At most ${EDIT_MAX_OPS} ops per call`,
+      {
+        count: ops.length,
+        limit: EDIT_MAX_OPS,
+      },
+    );
   }
   const state = EditorState.create({ doc });
   const tr = state.tr;
   const outcomes = ops.map((op, index) => applyOp(tr, op, index));
+  const nestingViolation =
+    findNestingLimitViolation(doc) === null
+      ? findNestingLimitViolation(tr.doc)
+      : null;
+  if (nestingViolation) {
+    throw editError(
+      'INVALID_ARGUMENT',
+      `Nested ${nestingViolation.kind} depth cannot exceed ${MAX_NESTING_DEPTH}`,
+      { path: nestingViolation.path },
+    );
+  }
+  const structuralViolation =
+    findStructuralViolation(doc) === null
+      ? findStructuralViolation(tr.doc)
+      : null;
+  if (structuralViolation) {
+    throw editError(
+      'INVALID_ARGUMENT',
+      `Invalid ${structuralViolation.kind} under ${structuralViolation.parentType}`,
+      { path: structuralViolation.path },
+    );
+  }
   try {
     tr.doc.check();
   } catch {

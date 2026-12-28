@@ -67,7 +67,11 @@ import {
 } from './weekly-report.schemas';
 import { editPageSchema } from './page-edit.schemas';
 import type { PageEditOp } from '../../collaboration/page-edit/page-edit.types';
-import { normalizeEditorDocument } from '../../collaboration/content-validation';
+import {
+  legacyNormalizeOptions,
+  normalizeEditorDocument,
+  type NormalizeEditorOptions,
+} from '../../collaboration/content-validation';
 
 type ToolContext = McpToolContext;
 
@@ -1090,7 +1094,13 @@ export class McpService {
       pageId: args.pageId,
       title: args.title,
       icon: args.icon,
-      content: this.validatedContent(args.content, args.format),
+      content: this.validatedContent(
+        args.content,
+        args.format,
+        args.operation === 'replace'
+          ? legacyNormalizeOptions(page.content)
+          : undefined,
+      ),
       operation: args.operation,
       format: this.contentFormatFor(args.content, args.format),
     };
@@ -1693,12 +1703,13 @@ export class McpService {
   private validatedContent(
     content: unknown,
     format?: ContentFormat,
+    options?: NormalizeEditorOptions,
   ): string | object | undefined {
     if (content === undefined) return undefined;
     if (this.contentFormatFor(content, format) === 'json') {
       const parsed =
         typeof content === 'string' ? this.parsedJsonContent(content) : content;
-      normalizeEditorDocument(parsed as any);
+      normalizeEditorDocument(parsed, options);
     }
     return content as string | object;
   }
