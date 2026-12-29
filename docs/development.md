@@ -33,7 +33,9 @@ Create a local environment file:
 cp .env.example .env
 ```
 
-Generate a local application secret and set it as `APP_SECRET` in `.env`:
+Run this command twice. In `.env`, set the first value as `APP_SECRET` and
+the second as `WEB_APP_SECRET`. Use the same `WEB_APP_SECRET` for the API and
+collaboration services.
 
 ```bash
 openssl rand -hex 32

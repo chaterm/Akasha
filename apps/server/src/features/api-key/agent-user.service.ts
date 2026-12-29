@@ -6,6 +6,10 @@ import { User } from '@akasha/db/types/entity.types';
 import { UserRole } from '../../common/helpers/types/permission';
 import { UserType } from '../../common/auth/user-type';
 
+export function agentUserEmail(agentId: string): string {
+  return `agent-user-${agentId.trim()}@akasha.net`.toLowerCase();
+}
+
 @Injectable()
 export class AgentUserService {
   constructor(private readonly userRepo: UserRepo) {}
@@ -18,7 +22,7 @@ export class AgentUserService {
   ): Promise<User> {
     return this.userRepo.insertAgentUser(
       {
-        email: `agent-user-${agentId ?? randomUUID()}@akasha.net`,
+        email: agentUserEmail(agentId ?? randomUUID()),
         name,
         workspaceId,
         role: UserRole.MEMBER,

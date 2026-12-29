@@ -142,7 +142,20 @@ pnpm install
 
 页面 PDF 导出在 macOS 上使用 `/Applications` 中的 Google Chrome，在 Linux 上使用 Chromium。服务端的页面导出临时文件在 `/tmp` 下保留一小时。
 
-Docker 镜像包含 Chromium 和中日韩字体。容器需要允许 Chromium 沙箱创建用户命名空间。使用 Docker 默认 seccomp 规则时，可加载兼容的配置。 [Playwright 的 Chromium 沙箱配置](https://playwright.dev/docs/docker#crawling-and-scraping)
+Docker 镜像包含 Chromium 和中日韩字体。如果 PDF 导出返回 503，且 Chromium 报 `Failed to move to new namespace`，请为 Akasha 容器加载 [Playwright 文档中的 Chromium seccomp 配置](https://playwright.dev/docs/docker#crawling-and-scraping)。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/microsoft/playwright/v1.66.0/utils/docker/seccomp_profile.json -o chromium-seccomp.json
+```
+
+使用 Docker Compose 时，在 Akasha 服务下添加配置，然后重新创建该容器。
+
+```yaml
+security_opt:
+  - seccomp=./chromium-seccomp.json
+```
+
+使用 `docker run` 时，在重新创建容器的命令中加上 `--security-opt seccomp=./chromium-seccomp.json`。使用 Kubernetes 时，把配置安装到工作节点，在 Akasha 容器的 [`securityContext.seccompProfile`](https://kubernetes.io/docs/reference/node/seccomp/) 中使用 `type: Localhost` 引用该文件。
 
 创建本地环境变量文件：
 
@@ -150,7 +163,7 @@ Docker 镜像包含 Chromium 和中日韩字体。容器需要允许 Chromium �
 cp .env.example .env
 ```
 
-生成本地应用密钥，并将结果写入 `.env` 中的 `APP_SECRET`：
+运行以下命令两次，将生成的两个值分别写入 `.env` 的`WEB_APP_SECRET`。
 
 ```bash
 openssl rand -hex 32

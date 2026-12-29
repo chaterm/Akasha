@@ -245,7 +245,7 @@ function fixture() {
     pageAccess as any,
     spaceAbility as any,
     templates as any,
-    { getAppSecret: () => SECRET } as any,
+    { getJwtSigningSecret: () => SECRET } as any,
   );
   const locks = jest
     .spyOn(

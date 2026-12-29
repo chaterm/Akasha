@@ -142,7 +142,20 @@ This repository is a pnpm workspace monorepo. Use `pnpm` for dependency installa
 
 Page PDF export uses Google Chrome in `/Applications` on macOS and Chromium on Linux. The server keeps temporary page exports under `/tmp` for one hour.
 
-The Docker image includes Chromium and CJK fonts. The container must allow the Chromium sandbox to create user namespaces. With Docker's default seccomp rules, use the [Chromium-compatible seccomp profile documented by Playwright](https://playwright.dev/docs/docker#crawling-and-scraping).
+The Docker image includes Chromium and CJK fonts. If PDF export returns 503 and Chromium reports `Failed to move to new namespace`, configure the Akasha container with the [Chromium-compatible seccomp profile documented by Playwright](https://playwright.dev/docs/docker#crawling-and-scraping).
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/microsoft/playwright/v1.66.0/utils/docker/seccomp_profile.json -o chromium-seccomp.json
+```
+
+In Docker Compose, add the profile to the Akasha service, then recreate its container.
+
+```yaml
+security_opt:
+  - seccomp=./chromium-seccomp.json
+```
+
+With `docker run`, add `--security-opt seccomp=./chromium-seccomp.json` when recreating the container. In Kubernetes, install the profile on the worker nodes and reference it in the Akasha container's [`securityContext.seccompProfile`](https://kubernetes.io/docs/reference/node/seccomp/) with `type: Localhost`.
 
 Create the local environment file:
 
@@ -150,7 +163,7 @@ Create the local environment file:
 cp .env.example .env
 ```
 
-Generate a local application secret and set it as `APP_SECRET` in `.env`:
+Run this command twice and set the two values as `WEB_APP_SECRET` in `.env`.
 
 ```bash
 openssl rand -hex 32

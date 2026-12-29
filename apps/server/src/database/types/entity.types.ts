@@ -323,7 +323,7 @@ export type UserMFA = Selectable<_UserMFA>;
 export type InsertableUserMFA = Insertable<_UserMFA>;
 export type UpdatableUserMFA = Updateable<Omit<_UserMFA, 'id'>>;
 
-export type ApiKey = Selectable<ApiKeys>;
+export type ApiKey = Selectable<Omit<ApiKeys, 'credentialHash'>>;
 export type InsertableApiKey = Insertable<ApiKeys>;
 export type UpdatableApiKey = Updateable<Omit<ApiKeys, 'id'>>;
 export type ApiKeySpace = Selectable<ApiKeySpaces>;
