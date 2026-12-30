@@ -43,7 +43,7 @@ function absoluteRect(node: Element) {
   };
 }
 
-function nodeDOMAtCoords(
+export function nodeDOMAtCoords(
   coords: { x: number; y: number },
   options: GlobalDragHandleOptions,
   view: EditorView,
@@ -76,6 +76,10 @@ function nodeDOMAtCoords(
     .elementsFromPoint(coords.x, coords.y)
     .find((elem: Element) => {
       if (elem.closest(".ProseMirror") !== view.dom) return false;
+      // Keep the block handle on the database node itself instead of letting
+      // paragraphs rendered inside it (group labels, counts, cell text) steal it.
+      const database = elem.closest(".node-database");
+      if (database && elem !== database) return false;
       return (
         elem.parentElement?.matches?.(".ProseMirror") || elem.matches(selectors)
       );
@@ -378,6 +382,12 @@ export function DragHandlePlugin(
             return;
           }
 
+          const target = event.target instanceof Element ? event.target : null;
+          if (target?.closest("[data-db-grip]")) {
+            hideDragHandle();
+            return;
+          }
+
           const node = nodeDOMAtCoords(
             {
               x: event.clientX + 50 + options.dragHandleWidth,
@@ -386,6 +396,20 @@ export function DragHandlePlugin(
             options,
             view,
           );
+
+          const tableWrapper = node?.closest<HTMLElement>(".tableWrapper");
+          if (tableWrapper) {
+            const wrapperRect = tableWrapper.getBoundingClientRect();
+            if (
+              event.clientX >= wrapperRect.left &&
+              event.clientX <= wrapperRect.right &&
+              event.clientY >= wrapperRect.top &&
+              event.clientY <= wrapperRect.bottom
+            ) {
+              hideDragHandle();
+              return;
+            }
+          }
 
           const notDragging = node?.closest(".not-draggable");
           const excludedTagList = options.excludedTags

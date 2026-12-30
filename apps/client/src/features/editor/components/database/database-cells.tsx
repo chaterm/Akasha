@@ -39,7 +39,7 @@ import { stopBubbling } from "./database-context";
 import { ChipList, Highlighted, OptionLabel } from "./database-ui";
 import { ReferenceEditor } from "./database-reference";
 import { TagSelect } from "./tag-select";
-import { parseDateKey } from "./database-utils";
+import { focusWithoutScroll, parseDateKey } from "./database-utils";
 import classes from "./database.module.css";
 
 export type EditDoneReason =
@@ -257,7 +257,6 @@ function TextEditor({
   };
 
   const inputProps = {
-    autoFocus: true,
     value: draft,
     onFocus: (event: FocusEvent<TextControl>) => {
       if (initialText === undefined) event.currentTarget.select();
@@ -282,6 +281,7 @@ function TextEditor({
   return multiline ? (
     <Textarea
       {...inputProps}
+      ref={focusWithoutScroll}
       unstyled
       autosize
       minRows={1}
@@ -291,6 +291,7 @@ function TextEditor({
   ) : (
     <input
       {...inputProps}
+      ref={focusWithoutScroll}
       className={classes.cellInput}
       data-numeric={numeric || undefined}
       inputMode={numeric ? "decimal" : undefined}

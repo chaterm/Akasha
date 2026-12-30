@@ -160,6 +160,7 @@ export const DATABASE_TIMELINE_SCALES: readonly DatabaseTimelineScale[] = [
 ];
 
 export type DatabaseAlign = 'left' | 'center' | 'right';
+export type DatabaseCellAligns = Record<string, Record<string, DatabaseAlign>>;
 
 export const DATABASE_ALIGNS: readonly DatabaseAlign[] = [
   'left',
@@ -189,10 +190,10 @@ export interface DatabaseSort {
 export type DatabaseFilterOperator =
   | 'contains'
   | 'notContains'
-  | 'is'
-  | 'isNot'
   | 'startsWith'
   | 'endsWith'
+  | 'is'
+  | 'isNot'
   | 'eq'
   | 'neq'
   | 'gt'
@@ -236,6 +237,7 @@ export interface DatabaseView {
   rowHeight: DatabaseRowHeight;
   cardSize: DatabaseCardSize;
   columns: DatabaseViewColumn[];
+  cellAligns: DatabaseCellAligns;
   sorts: DatabaseSort[];
   filter: DatabaseFilterGroup;
   groupBy: string | null;
@@ -458,8 +460,6 @@ const TEXT_OPERATORS: DatabaseFilterOperator[] = [
   'notContains',
   'is',
   'isNot',
-  'startsWith',
-  'endsWith',
   'isEmpty',
   'isNotEmpty',
 ];
@@ -577,7 +577,7 @@ export function normalizeDatabaseFilter(
     const column = byId.get(item.columnId);
     if (!column) continue;
     const op = item.op as DatabaseFilterOperator;
-    if (!getDatabaseFilterOperators(column.type).includes(op)) continue;
+    if (!isDatabaseFilterOperatorAllowed(column.type, op)) continue;
     conditions.push({
       type: 'condition',
       columnId: column.id,
@@ -673,6 +673,44 @@ function normalizeSorts(raw: any, columns: DatabaseColumn[]): DatabaseSort[] {
   return sorts;
 }
 
+const LEGACY_TEXT_OPERATORS: DatabaseFilterOperator[] = [
+  'startsWith',
+  'endsWith',
+];
+
+function isDatabaseFilterOperatorAllowed(
+  type: DatabaseColumnType,
+  op: DatabaseFilterOperator,
+): boolean {
+  if (getDatabaseFilterOperators(type).includes(op)) return true;
+  return (type === 'text' || type === 'url') && LEGACY_TEXT_OPERATORS.includes(op);
+}
+
+function normalizeCellAligns(
+  value: unknown,
+  columns: DatabaseColumn[],
+): DatabaseCellAligns {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const columnIds = new Set(columns.map((column) => column.id));
+  const result: DatabaseCellAligns = {};
+  for (const [rowId, aligns] of Object.entries(
+    value as Record<string, unknown>,
+  )) {
+    if (!aligns || typeof aligns !== 'object' || Array.isArray(aligns))
+      continue;
+    const map: Record<string, DatabaseAlign> = {};
+    for (const [columnId, align] of Object.entries(
+      aligns as Record<string, unknown>,
+    )) {
+      if (!columnIds.has(columnId)) continue;
+      const normalized = normalizeDatabaseAlign(align);
+      if (normalized) map[columnId] = normalized;
+    }
+    if (Object.keys(map).length) result[rowId] = map;
+  }
+  return result;
+}
+
 function normalizeCardOrder(value: unknown): Record<string, string[]> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const result: Record<string, string[]> = {};
@@ -732,6 +770,7 @@ export function normalizeDatabaseView(
       ? item.cardSize
       : 'medium',
     columns: normalizeViewColumns(item, columns),
+    cellAligns: normalizeCellAligns(item?.cellAligns, columns),
     sorts: normalizeSorts(item, columns),
     filter: normalizeDatabaseFilter(item?.filter, columns),
     groupBy,

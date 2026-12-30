@@ -1,4 +1,10 @@
-import { useCallback, useRef, useState, type PointerEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+} from "react";
 
 export interface PointerDragOptions<T> {
   onStart?: (data: T) => void;
@@ -72,6 +78,15 @@ export function usePointerDrag<T>(options: PointerDragOptions<T>) {
   const optionsRef = useRef(options);
   optionsRef.current = options;
   const [dragging, setDragging] = useState<T | null>(null);
+  const cleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(
+    () => () => {
+      cleanupRef.current?.();
+      cleanupRef.current = null;
+    },
+    [],
+  );
 
   const onPointerDown = useCallback(
     (
@@ -80,6 +95,9 @@ export function usePointerDrag<T>(options: PointerDragOptions<T>) {
       source?: HTMLElement | null,
     ) => {
       if (event.button !== 0) return;
+      cleanupRef.current?.();
+      cleanupRef.current = null;
+      setDragging(null);
       const element = source ?? event.currentTarget;
       const startX = event.clientX;
       const startY = event.clientY;
@@ -105,7 +123,7 @@ export function usePointerDrag<T>(options: PointerDragOptions<T>) {
         cursorStyle = null;
         preview?.remove();
         preview = null;
-        setDragging(null);
+        if (cleanupRef.current === cleanup) cleanupRef.current = null;
       };
 
       const onMove = (move: globalThis.PointerEvent) => {
@@ -133,6 +151,7 @@ export function usePointerDrag<T>(options: PointerDragOptions<T>) {
       const onUp = (up: globalThis.PointerEvent) => {
         const wasDragging = !!preview;
         cleanup();
+        setDragging(null);
         if (!wasDragging) return;
         // Dropping can unmount the source before the browser fires a click.
         // Only suppress the drag's own click, never the next interaction.
@@ -155,9 +174,11 @@ export function usePointerDrag<T>(options: PointerDragOptions<T>) {
         if (key.key !== "Escape" || !preview) return;
         key.stopPropagation();
         cleanup();
+        setDragging(null);
         optionsRef.current.onCancel?.(data);
       };
 
+      cleanupRef.current = cleanup;
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
       window.addEventListener("keydown", onKey, true);

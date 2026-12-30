@@ -356,6 +356,11 @@
   &[data-danger] {
     color: var(--mantine-color-red-6);
   }
+
+  &[data-disabled] {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
 }
 
 /* A view-settings row laid out like the field labels above it. */
@@ -386,9 +391,34 @@
   min-width: 0;
 }
 
+.alignIconOption {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fieldsList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: min(320px, 50vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .propertyRow {
   flex: 1;
-  min-height: 32px;
+  min-height: 36px;
+  align-items: center;
+}
+
+.fieldLock {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
 }
 
 .optionLink,
@@ -398,6 +428,10 @@
   &:hover {
     background: var(--db-hover, light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-6)));
   }
+}
+
+.optionEnd {
+  justify-content: flex-end;
 }
 
 .optionDanger {
@@ -435,6 +469,30 @@
 
   &[data-dragging] {
     opacity: 0.4;
+  }
+
+  &[data-draggable] {
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+    border-radius: var(--mantine-radius-sm);
+
+    &:hover {
+      background: var(--db-hover, light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-6)));
+    }
+
+    &[data-dragging] {
+      opacity: 0.55;
+      cursor: grabbing;
+    }
+
+    .sortableContent {
+      display: flex;
+    }
+
+    .propertyRow {
+      width: 100%;
+    }
   }
 }
 
@@ -619,9 +677,35 @@
   margin: 0;
 }
 
-.bulkBarSlot {
+
+.rowActionBar {
+  z-index: 99;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-4));
+  background-color: light-dark(var(--mantine-color-white), var(--mantine-color-dark-6));
+  box-shadow: 0 2px 12px light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.35));
+}
+
+.rowActionBar :global(.mantine-ActionIcon-root) {
+  --ai-color: light-dark(var(--mantine-color-dark-7), var(--mantine-color-gray-4)) !important;
+  --ai-hover: light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-5)) !important;
+}
+
+.rowActionSlot {
   display: inline-flex;
   align-items: center;
+}
+
+.rowActionDivider {
+  width: 1px;
+  height: 16px;
+  align-self: center;
+  margin: 0 2px;
+  background-color: light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-3));
 }
 
 /* Overrides the editor's `.ProseMirror table` styles. Separate borders:
@@ -695,21 +779,6 @@
   border-bottom-color: transparent !important;
 }
 
-/* Row checkbox: shown on hover, or on every row once one is checked. */
-.rowCheck {
-  opacity: 0;
-  transition: opacity 100ms;
-
-  &[data-visible] {
-    opacity: 1;
-  }
-}
-
-.row:hover .rowCheck,
-.wrapper table.table thead:hover .rowCheck {
-  opacity: 1;
-}
-
 .loadMoreRow > td:not(.gutterCell) {
   height: 32px;
 }
@@ -754,6 +823,22 @@
 /* Header row of a group in a grouped table. */
 .groupRow > td:not(.gutterCell) {
   background: light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-7));
+}
+
+.groupRow[data-drop-target] > td:not(.gutterCell) {
+  background: light-dark(var(--mantine-color-blue-0), rgba(34, 139, 230, 0.12));
+}
+
+.groupRow[data-dragging] {
+  opacity: 0.4;
+}
+
+.groupRow[data-drop-before] > td:not(.gutterCell) {
+  box-shadow: inset 0 2px 0 var(--mantine-color-blue-5);
+}
+
+.groupRow[data-drop-after] > td:not(.gutterCell) {
+  box-shadow: inset 0 -2px 0 var(--mantine-color-blue-5);
 }
 
 /* Match the cell's left border and leave room for the add-column strip
@@ -849,10 +934,6 @@
     background: var(--db-hover);
   }
 
-  &[data-checked] > td:not(.gutterCell) {
-    background: light-dark(var(--mantine-color-blue-0), var(--mantine-color-dark-6));
-  }
-
   &[data-dragging] {
     opacity: 0.4;
   }
@@ -874,6 +955,17 @@
   background: var(--mantine-color-blue-5);
 }
 
+.rowDropEndRow > td {
+  height: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.rowDropEndRow > td:not(.gutterCell) {
+  box-shadow: inset 0 2px 0 var(--mantine-color-blue-5);
+}
+
 .columnDrop {
   position: absolute;
   top: 0;
@@ -884,12 +976,20 @@
   z-index: 3;
 }
 
-.headerButton {
+.headerContent {
   display: flex;
   align-items: center;
-  gap: 6px;
   width: 100%;
   height: var(--db-row-height);
+}
+
+.headerButton {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
   padding: 0 8px;
   color: var(--mantine-color-dimmed);
 
@@ -929,17 +1029,17 @@
   opacity: 0.4;
 }
 
-.wrapper table.table th[data-sorted] .headerButton {
-  padding-right: 28px;
+.sortToggle,
+.headerMenuButton {
+  flex: 0 0 auto;
+}
+
+.headerMenuButton {
+  margin-right: 4px;
+  color: var(--mantine-color-dimmed);
 }
 
 .sortToggle {
-  position: absolute;
-  top: 50%;
-  right: 6px;
-  z-index: 1;
-  transform: translateY(-50%);
-
   &:disabled {
     background: transparent;
     color: var(--mantine-color-blue-6);

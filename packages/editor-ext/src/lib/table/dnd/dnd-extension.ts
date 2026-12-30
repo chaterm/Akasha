@@ -39,6 +39,24 @@ const INITIAL_STATE: TableHandleState = {
   frozen: false,
 };
 
+function isNearTableHandle(event: PointerEvent) {
+  const handles = document.querySelectorAll<HTMLElement>(
+    '[data-table-handle]',
+  );
+  for (const handle of handles) {
+    const rect = handle.getBoundingClientRect();
+    if (
+      event.clientX >= rect.left - 8 &&
+      event.clientX <= rect.right + 8 &&
+      event.clientY >= rect.top - 8 &&
+      event.clientY <= rect.bottom + 8
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export const TableDndKey = new PluginKey<TableHandleState>('table-handles');
 
 class TableHandlePluginSpec implements PluginSpec<TableHandleState> {
@@ -156,7 +174,11 @@ class TableHandlePluginSpec implements PluginSpec<TableHandleState> {
     }
 
     const $cellPos = cellAround(view.state.selection.$head);
-    if ($cellPos) {
+    if (
+      current?.hoveringCell &&
+      $cellPos &&
+      isNearTableHandle(event)
+    ) {
       const cellInfo = cellInfoFromResolvedCell($cellPos);
       if (current?.hoveringCell?.cellPos === cellInfo.cellPos) return;
       this._hoveringCell = cellInfo;

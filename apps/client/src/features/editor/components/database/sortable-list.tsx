@@ -9,6 +9,7 @@ interface SortableListProps<T> {
   onMove: (from: number, to: number) => void;
   renderItem: (item: T, index: number) => ReactNode;
   disabled?: boolean;
+  dragWholeItem?: boolean;
 }
 
 export function SortableList<T>({
@@ -17,6 +18,7 @@ export function SortableList<T>({
   onMove,
   renderItem,
   disabled,
+  dragWholeItem,
 }: SortableListProps<T>) {
   const listRef = useRef<HTMLDivElement>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
@@ -38,11 +40,21 @@ export function SortableList<T>({
         <div
           key={getKey(item)}
           data-sort-item
+          data-draggable={dragWholeItem || undefined}
           className={classes.sortableItem}
           data-dragging={dragging === index || undefined}
+          onPointerDown={
+            dragWholeItem && !disabled
+              ? (event) => {
+                  if ((event.target as HTMLElement).closest("button,a,input"))
+                    return;
+                  onPointerDown(event, index, event.currentTarget);
+                }
+              : undefined
+          }
         >
           {dropIndex === index && <div className={classes.sortIndicator} />}
-          {!disabled && (
+          {!disabled && !dragWholeItem && (
             <span
               className={classes.grip}
               onPointerDown={(event) =>

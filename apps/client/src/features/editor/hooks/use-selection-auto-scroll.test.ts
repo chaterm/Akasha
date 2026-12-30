@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { selectionScrollSpeed } from "./use-selection-auto-scroll";
+import type { Editor } from "@tiptap/react";
+import { act, fireEvent, renderHook } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import {
+  selectionScrollSpeed,
+  useSelectionAutoScroll,
+} from "./use-selection-auto-scroll";
 import { MAX_SPEED_PX_PER_SECOND } from "@/features/editor/utils/auto-scroll";
 
 const TOP = 0;
@@ -36,5 +41,94 @@ describe("selectionScrollSpeed", () => {
     expect(selectionScrollSpeed(500, 200, 800)).toBe(0);
     expect(selectionScrollSpeed(790, 200, 800)).toBeGreaterThan(0);
     expect(selectionScrollSpeed(210, 200, 800)).toBeLessThan(0);
+  });
+});
+
+function setupEditor(selectionEmpty = true) {
+  const root = document.createElement("div");
+  root.setAttribute("contenteditable", "true");
+  const paragraph = document.createElement("p");
+  paragraph.textContent = "text";
+  root.appendChild(paragraph);
+  document.body.appendChild(root);
+  const editor = {
+    view: {
+      dom: root,
+      editable: true,
+      dragging: null,
+      state: { selection: { empty: selectionEmpty } },
+      posAtCoords: vi.fn(() => null),
+      dispatch: vi.fn(),
+    },
+  } as unknown as Editor;
+  return { root, paragraph, editor };
+}
+
+describe("useSelectionAutoScroll", () => {
+  it("does not scroll while the mouse is only pressed or held", () => {
+    const { root, paragraph, editor } = setupEditor();
+    const raf = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation(() => 1);
+    const { unmount } = renderHook(() => useSelectionAutoScroll(editor));
+
+    fireEvent.mouseDown(paragraph, { button: 0, clientX: 20, clientY: 20 });
+    fireEvent.mouseMove(document, { clientX: 21, clientY: 21 });
+    expect(raf).not.toHaveBeenCalled();
+    fireEvent.mouseUp(document);
+
+    unmount();
+    raf.mockRestore();
+    root.remove();
+  });
+
+  it("ignores drags that start inside non-editable node views", () => {
+    const { root, editor } = setupEditor();
+    const block = document.createElement("div");
+    block.setAttribute("contenteditable", "false");
+    const child = document.createElement("span");
+    block.appendChild(child);
+    root.appendChild(block);
+    const raf = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation(() => 1);
+    const { unmount } = renderHook(() => useSelectionAutoScroll(editor));
+
+    fireEvent.mouseDown(child, { button: 0, clientX: 20, clientY: 20 });
+    fireEvent.mouseMove(document, { clientX: 20, clientY: 760 });
+    expect(raf).not.toHaveBeenCalled();
+    fireEvent.mouseUp(document);
+
+    unmount();
+    raf.mockRestore();
+    root.remove();
+  });
+
+  it("auto-scrolls while dragging a non-empty selection near the edge", () => {
+    const { root, paragraph, editor } = setupEditor(false);
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => {
+        frames.push(callback);
+        return frames.length;
+      });
+    const cancel = vi
+      .spyOn(window, "cancelAnimationFrame")
+      .mockImplementation(() => {});
+    const { unmount } = renderHook(() => useSelectionAutoScroll(editor));
+
+    fireEvent.mouseDown(paragraph, { button: 0, clientX: 20, clientY: 500 });
+    fireEvent.mouseMove(document, { clientX: 20, clientY: 760 });
+    expect(frames.length).toBeGreaterThan(0);
+    act(() => frames.shift()!(1000));
+    expect(document.documentElement.scrollTop).toBeGreaterThan(0);
+    fireEvent.mouseUp(document);
+
+    unmount();
+    document.documentElement.scrollTop = 0;
+    raf.mockRestore();
+    cancel.mockRestore();
+    root.remove();
   });
 });

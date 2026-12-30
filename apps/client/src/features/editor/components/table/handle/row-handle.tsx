@@ -87,6 +87,7 @@ export const RowHandle = React.memo(function RowHandle({
             ...(isReferenceHidden ? { visibility: "hidden" as const } : {}),
           }}
           className={clsx(classes.handle, classes.rowHandle)}
+          data-table-handle="row"
           role="button"
           tabIndex={0}
           aria-label={t("Row actions")}

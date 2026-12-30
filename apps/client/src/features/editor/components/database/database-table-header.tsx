@@ -1,6 +1,10 @@
 import { useState, type PointerEvent } from "react";
-import { ActionIcon, Checkbox, Text, UnstyledButton } from "@mantine/core";
-import { IconSortAscending, IconSortDescending } from "@tabler/icons-react";
+import { ActionIcon, Text, UnstyledButton } from "@mantine/core";
+import {
+  IconChevronDown,
+  IconSortAscending,
+  IconSortDescending,
+} from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import {
   DATABASE_MIN_COLUMN_WIDTH,
@@ -53,8 +57,6 @@ interface HeaderProps {
   setMenuColumnId: (id: string | null) => void;
   selectedColumnId: string | null;
   draggingColumnId: string | null;
-  checkState: "none" | "some" | "all";
-  onCheckAll: () => void;
   onColumnPointerDown: (
     event: PointerEvent<HTMLElement>,
     column: DatabaseColumn,
@@ -70,8 +72,6 @@ export function DatabaseTableHeader({
   setMenuColumnId,
   selectedColumnId,
   draggingColumnId,
-  checkState,
-  onCheckAll,
   onColumnPointerDown,
 }: HeaderProps) {
   const { t } = useTranslation();
@@ -116,23 +116,7 @@ export function DatabaseTableHeader({
   return (
     <thead>
       <tr>
-        <th className={classes.gutterCell}>
-          <div className={classes.gutter}>
-            {db.editable && (
-              <Checkbox
-                size="xs"
-                className={classes.rowCheck}
-                wrapperProps={{
-                  "data-visible": checkState !== "none" || undefined,
-                }}
-                aria-label={t("Select all")}
-                checked={checkState === "all"}
-                indeterminate={checkState === "some"}
-                onChange={onCheckAll}
-              />
-            )}
-          </div>
-        </th>
+        <th className={classes.gutterCell} />
         {db.view.showRowNumbers && (
           <th
             className={classes.rowNumberCell}
@@ -150,18 +134,11 @@ export function DatabaseTableHeader({
               data-align={columnAlign(db, column)}
               disabled={!db.editable}
               data-draggable={draggable || undefined}
-              title={
-                draggable
-                  ? t("Drag to reorder, double-click to edit")
-                  : undefined
-              }
+              title={draggable ? t("Drag to reorder") : undefined}
               onPointerDown={
                 draggable
                   ? (event) => onColumnPointerDown(event, column)
                   : undefined
-              }
-              onDoubleClick={() =>
-                setMenuColumnId(menuColumnId === column.id ? null : column.id)
               }
               onKeyDown={(event) => {
                 if (event.key === "Enter") setMenuColumnId(column.id);
@@ -182,30 +159,9 @@ export function DatabaseTableHeader({
             : undefined;
           const SortIcon =
             sort?.direction === "desc" ? IconSortDescending : IconSortAscending;
-          return (
-            <th
-              key={column.id}
-              data-column-id={column.id}
-              data-title-cell={isTitle || undefined}
-              data-selected={selectedColumnId === column.id || undefined}
-              data-dragging={draggingColumnId === column.id || undefined}
-              data-sorted={sort ? true : undefined}
-              style={{ width: columnWidth(db, column, liveWidths) }}
-            >
-              {db.editable ? (
-                <ColumnMenu
-                  db={db}
-                  column={column}
-                  opened={menuColumnId === column.id}
-                  onClose={() => setMenuColumnId(null)}
-                  onInserted={setMenuColumnId}
-                  alignable
-                >
-                  {label}
-                </ColumnMenu>
-              ) : (
-                label
-              )}
+          const content = (
+            <div className={classes.headerContent}>
+              {label}
               {sort && (
                 <ActionIcon
                   size="xs"
@@ -229,6 +185,51 @@ export function DatabaseTableHeader({
                 >
                   <SortIcon size={14} />
                 </ActionIcon>
+              )}
+              {db.editable && (
+                <ActionIcon
+                  size="xs"
+                  variant="subtle"
+                  color="gray"
+                  className={classes.headerMenuButton}
+                  aria-label={t("Column actions")}
+                  title={t("Column actions")}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setMenuColumnId(
+                      menuColumnId === column.id ? null : column.id,
+                    );
+                  }}
+                >
+                  <IconChevronDown size={14} />
+                </ActionIcon>
+              )}
+            </div>
+          );
+          return (
+            <th
+              key={column.id}
+              data-column-id={column.id}
+              data-title-cell={isTitle || undefined}
+              data-selected={selectedColumnId === column.id || undefined}
+              data-dragging={draggingColumnId === column.id || undefined}
+              data-sorted={sort ? true : undefined}
+              style={{ width: columnWidth(db, column, liveWidths) }}
+            >
+              {db.editable ? (
+                <ColumnMenu
+                  db={db}
+                  column={column}
+                  opened={menuColumnId === column.id}
+                  onClose={() => setMenuColumnId(null)}
+                  onInserted={setMenuColumnId}
+                  alignable
+                >
+                  {content}
+                </ColumnMenu>
+              ) : (
+                content
               )}
               {db.editable && (
                 <div

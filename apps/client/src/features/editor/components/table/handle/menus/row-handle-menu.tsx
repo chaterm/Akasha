@@ -17,7 +17,6 @@ import { useTableMoveRowColumn } from "../hooks/use-table-move-row-column";
 import { useTableClear } from "../hooks/use-table-clear";
 import { useTableDeleteActions } from "../../use-table-delete-actions";
 import { AlignmentSubmenu } from "./alignment-submenu";
-import { DeleteTableMenuItem } from "./delete-table-menu-item";
 
 interface RowHandleMenuProps {
   editor: Editor;
@@ -99,31 +98,14 @@ export const RowHandleMenu = React.memo(function RowHandleMenu({
         leftSection={<IconRowInsertTop size={16} />}
         onClick={() => editor.chain().focus().addRowBefore().run()}
       >
-        {t("Add row above")}
+        {t("Insert row above")}
       </Menu.Item>
       <Menu.Item
         leftSection={<IconRowInsertBottom size={16} />}
         onClick={() => editor.chain().focus().addRowAfter().run()}
       >
-        {t("Add row below")}
+        {t("Insert row below")}
       </Menu.Item>
-
-      <Menu.Divider />
-
-      <Menu.Item leftSection={<IconEraser size={16} />} onClick={clearRow}>
-        {t("Clear cells")}
-      </Menu.Item>
-      {available.deleteRow && (
-        <Menu.Item
-          leftSection={<IconRowRemove size={16} />}
-          onClick={() => run("deleteRow")}
-        >
-          {t("Delete row")}
-        </Menu.Item>
-      )}
-
-      <Menu.Divider />
-
       <Menu.Item
         leftSection={<IconArrowUp size={16} />}
         onClick={moveUp.handleMove}
@@ -138,10 +120,20 @@ export const RowHandleMenu = React.memo(function RowHandleMenu({
       >
         {t("Move row down")}
       </Menu.Item>
-      <DeleteTableMenuItem
-        disabled={!available.deleteTable}
-        onClick={() => run("deleteTable")}
-      />
+
+      <Menu.Divider />
+
+      <Menu.Item leftSection={<IconEraser size={16} />} onClick={clearRow}>
+        {t("Clear row")}
+      </Menu.Item>
+      {available.deleteRow && (
+        <Menu.Item
+          leftSection={<IconRowRemove size={16} />}
+          onClick={() => run("deleteRow")}
+        >
+          {t("Delete row")}
+        </Menu.Item>
+      )}
     </>
   );
 });

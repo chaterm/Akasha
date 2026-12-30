@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { hasUsableDragCoords } from "./drag-handle";
+import type { EditorView } from "@tiptap/pm/view";
+import { hasUsableDragCoords, nodeDOMAtCoords } from "./drag-handle";
 import { autoScrollSpeed } from "@/features/editor/utils/auto-scroll";
 
 describe("hasUsableDragCoords", () => {
@@ -16,6 +17,72 @@ describe("hasUsableDragCoords", () => {
   it("accepts coordinates past the viewport, which drive the jump to the end", () => {
     expect(hasUsableDragCoords({ clientX: 600, clientY: -40 })).toBe(true);
     expect(hasUsableDragCoords({ clientX: 600, clientY: 2000 })).toBe(true);
+  });
+});
+
+describe("nodeDOMAtCoords", () => {
+  const options = { dragHandleWidth: 20, excludedTags: [], customNodes: [] };
+  let original: PropertyDescriptor | undefined;
+
+  beforeEach(() => {
+    original = Object.getOwnPropertyDescriptor(document, "elementsFromPoint");
+    document.body.innerHTML = "";
+  });
+
+  afterEach(() => {
+    if (original) {
+      Object.defineProperty(document, "elementsFromPoint", original);
+    } else {
+      delete (document as unknown as { elementsFromPoint?: unknown })
+        .elementsFromPoint;
+    }
+  });
+
+  function mockElementsAt(elements: Element[]) {
+    Object.defineProperty(document, "elementsFromPoint", {
+      value: () => elements,
+      configurable: true,
+    });
+  }
+
+  it("anchors to the database node when the point hits a paragraph inside a group row", () => {
+    const proseMirror = document.createElement("div");
+    proseMirror.className = "ProseMirror";
+    const database = document.createElement("div");
+    database.className = "react-renderer node-database";
+    const wrapper = document.createElement("div");
+    wrapper.className = "wrapper";
+    const toggle = document.createElement("button");
+    const chevron = document.createElementNS(
+      "http://www.w3.org/2000/svg",
+      "svg",
+    );
+    const label = document.createElement("p");
+    label.textContent = "Done";
+    toggle.append(chevron, label);
+    wrapper.append(toggle);
+    database.append(wrapper);
+    proseMirror.append(database);
+    document.body.append(proseMirror);
+
+    expect(label.matches("p:not(:first-child)")).toBe(true);
+    mockElementsAt([label, toggle, wrapper, database, proseMirror]);
+
+    const view = { dom: proseMirror } as unknown as EditorView;
+    expect(nodeDOMAtCoords({ x: 10, y: 10 }, options, view)).toBe(database);
+  });
+
+  it("still resolves top-level blocks outside the database", () => {
+    const proseMirror = document.createElement("div");
+    proseMirror.className = "ProseMirror";
+    const paragraph = document.createElement("p");
+    proseMirror.append(paragraph);
+    document.body.append(proseMirror);
+
+    mockElementsAt([paragraph, proseMirror]);
+
+    const view = { dom: proseMirror } as unknown as EditorView;
+    expect(nodeDOMAtCoords({ x: 10, y: 10 }, options, view)).toBe(paragraph);
   });
 });
 

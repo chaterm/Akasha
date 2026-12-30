@@ -338,14 +338,14 @@ function matchCondition(
           return a.includes(b);
         case 'notContains':
           return !a.includes(b);
-        case 'is':
-          return a === b;
-        case 'isNot':
-          return a !== b;
         case 'startsWith':
           return a.startsWith(b);
         case 'endsWith':
           return a.endsWith(b);
+        case 'is':
+          return a === b;
+        case 'isNot':
+          return a !== b;
       }
       return true;
     }

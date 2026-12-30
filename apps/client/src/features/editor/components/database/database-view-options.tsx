@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   ActionIcon,
   Button,
@@ -10,12 +10,14 @@ import {
   Switch,
   Text,
   UnstyledButton,
+  VisuallyHidden,
 } from "@mantine/core";
 import {
   IconAdjustmentsHorizontal,
-  IconChevronRight,
+  IconCopy,
   IconEye,
   IconEyeOff,
+  IconListDetails,
   IconListNumbers,
   IconLock,
   IconTrash,
@@ -23,9 +25,15 @@ import {
 import { useTranslation } from "react-i18next";
 import {
   deleteDatabaseView,
+  duplicateDatabaseView,
   type DatabaseCardSize,
   type DatabaseRowHeight,
 } from "@docmost/editor-ext";
+import {
+  TEXT_ALIGN_ITEMS,
+  isTextAlignValue,
+  type TextAlignValue,
+} from "@/features/editor/components/common/text-align-items";
 import {
   columnAlign,
   isDateView,
@@ -36,9 +44,7 @@ import {
   type DatabaseContext,
 } from "./database-context";
 import {
-  AlignPicker,
   COLUMN_TYPE_ICONS,
-  MenuBack,
   MenuDivider,
 } from "./database-ui";
 import { SortableList } from "./sortable-list";
@@ -69,13 +75,7 @@ function OptionRow({
   );
 }
 
-function PropertiesPage({
-  db,
-  onBack,
-}: {
-  db: DatabaseContext;
-  onBack: () => void;
-}) {
+export function FieldsPanel({ db }: { db: DatabaseContext }) {
   const { t } = useTranslation();
   const byId = new Map(db.columns.map((column) => [column.id, column]));
   const [titleEntry, ...entries] = db.view.columns;
@@ -91,11 +91,19 @@ function PropertiesPage({
   const hidden = new Set(
     entries.filter((entry) => entry.hidden).map((entry) => entry.id),
   );
+  const shownCount = db.view.columns.filter((entry) => !entry.hidden).length;
 
   return (
-    <Stack gap={4}>
-      <MenuBack label={t("Properties")} onBack={onBack} />
-      <Group gap={4} justify="flex-end">
+    <Stack gap={2}>
+      <Group justify="space-between" gap={8} px={8} wrap="nowrap">
+        <Text size="sm" fw={600}>
+          {t("Fields")}
+        </Text>
+        <Text size="xs" c="dimmed">
+          {t("{{count}} shown", { count: shownCount })}
+        </Text>
+      </Group>
+      <Group gap={4} justify="flex-end" px={2} pb={2}>
         <Button
           size="compact-xs"
           variant="subtle"
@@ -113,103 +121,171 @@ function PropertiesPage({
           {t("Hide all")}
         </Button>
       </Group>
-      {isTableView(db.view) && (
-        <Group gap={8} px={8} wrap="nowrap" className={classes.propertyRow}>
-          <IconListNumbers size={15} className={classes.menuIcon} />
-          <Text
-            size="xs"
-            flex={1}
-            truncate
-            c={db.view.showRowNumbers ? undefined : "dimmed"}
-          >
-            {t("No.")}
+      <div className={classes.fieldsList}>
+        {isTableView(db.view) && (
+          <Group gap={8} px={8} wrap="nowrap" className={classes.propertyRow}>
+            <IconListNumbers size={15} className={classes.menuIcon} />
+            <Text
+              size="xs"
+              flex={1}
+              truncate
+              c={db.view.showRowNumbers ? undefined : "dimmed"}
+            >
+              {t("No.")}
+            </Text>
+            <ActionIcon
+              size="sm"
+              variant="subtle"
+              color="gray"
+              aria-label={db.view.showRowNumbers ? t("Hide") : t("Show")}
+              onClick={() =>
+                patchView(db, { showRowNumbers: !db.view.showRowNumbers })
+              }
+            >
+              {db.view.showRowNumbers ? (
+                <IconEye size={14} />
+              ) : (
+                <IconEyeOff size={14} />
+              )}
+            </ActionIcon>
+          </Group>
+        )}
+        <Group
+          gap={8}
+          px={8}
+          wrap="nowrap"
+          className={classes.propertyRow}
+          title={t("Title")}
+        >
+          <TitleIcon size={15} className={classes.menuIcon} />
+          <Text size="xs" flex={1} truncate>
+            {title.name || t("Untitled")}
           </Text>
-          <ActionIcon
-            size="sm"
-            variant="subtle"
-            color="gray"
-            aria-label={db.view.showRowNumbers ? t("Hide") : t("Show")}
-            onClick={() =>
-              patchView(db, { showRowNumbers: !db.view.showRowNumbers })
-            }
-          >
-            {db.view.showRowNumbers ? (
-              <IconEye size={14} />
-            ) : (
-              <IconEyeOff size={14} />
-            )}
-          </ActionIcon>
+          <span className={classes.fieldLock}>
+            <IconLock size={14} className={classes.menuIcon} />
+          </span>
         </Group>
-      )}
-      <Group
-        gap={8}
-        px={8}
-        wrap="nowrap"
-        className={classes.propertyRow}
-        title={t("Title")}
-      >
-        <TitleIcon size={15} className={classes.menuIcon} />
-        <Text size="xs" flex={1} truncate>
-          {title.name || t("Untitled")}
-        </Text>
-        <IconLock size={14} className={classes.menuIcon} />
-      </Group>
-      <SortableList
-        items={entries}
-        getKey={(entry) => entry.id}
-        onMove={(from, to) =>
-          patchView(db, {
-            columns: [titleEntry, ...moveItem(entries, from, to)],
-          })
-        }
-        renderItem={(entry) => {
-          const column = byId.get(entry.id)!;
-          const TypeIcon = COLUMN_TYPE_ICONS[column.type];
-          return (
-            <Group gap={8} wrap="nowrap" pr={4} className={classes.propertyRow}>
-              <TypeIcon size={15} className={classes.menuIcon} />
-              <Text
-                size="xs"
-                flex={1}
-                truncate
-                c={entry.hidden ? "dimmed" : undefined}
-              >
-                {column.name || t("Untitled")}
-              </Text>
-              <ActionIcon
-                size="sm"
-                variant="subtle"
-                color="gray"
-                aria-label={entry.hidden ? t("Show") : t("Hide")}
-                onClick={() => {
-                  const next = new Set(hidden);
-                  if (entry.hidden) next.delete(entry.id);
-                  else next.add(entry.id);
-                  setHidden(next);
-                }}
-              >
-                {entry.hidden ? (
-                  <IconEyeOff size={14} />
-                ) : (
-                  <IconEye size={14} />
-                )}
-              </ActionIcon>
-            </Group>
-          );
-        }}
-      />
+        <SortableList
+          items={entries}
+          getKey={(entry) => entry.id}
+          dragWholeItem
+          onMove={(from, to) =>
+            patchView(db, {
+              columns: [titleEntry, ...moveItem(entries, from, to)],
+            })
+          }
+          renderItem={(entry) => {
+            const column = byId.get(entry.id)!;
+            const TypeIcon = COLUMN_TYPE_ICONS[column.type];
+            return (
+              <Group gap={8} wrap="nowrap" px={8} className={classes.propertyRow}>
+                <TypeIcon size={15} className={classes.menuIcon} />
+                <Text
+                  size="xs"
+                  flex={1}
+                  truncate
+                  c={entry.hidden ? "dimmed" : undefined}
+                >
+                  {column.name || t("Untitled")}
+                </Text>
+                <ActionIcon
+                  size="sm"
+                  variant="subtle"
+                  color="gray"
+                  aria-label={entry.hidden ? t("Show") : t("Hide")}
+                  onClick={() => {
+                    const next = new Set(hidden);
+                    if (entry.hidden) next.delete(entry.id);
+                    else next.add(entry.id);
+                    setHidden(next);
+                  }}
+                >
+                  {entry.hidden ? (
+                    <IconEyeOff size={14} />
+                  ) : (
+                    <IconEye size={14} />
+                  )}
+                </ActionIcon>
+              </Group>
+            );
+          }}
+        />
+      </div>
     </Stack>
+  );
+}
+
+export function FieldsButton({ db }: { db: DatabaseContext }) {
+  const { t } = useTranslation();
+  const [opened, setOpened] = useState(false);
+  const totalCount = db.view.columns.length;
+  const shownCount = db.view.columns.filter((entry) => !entry.hidden).length;
+  return (
+    <Popover
+      opened={opened}
+      onChange={setOpened}
+      position="bottom-end"
+      width={300}
+      shadow="md"
+      withinPortal
+    >
+      <Popover.Target>
+        <Button
+          size="compact-xs"
+          variant="subtle"
+          color="gray"
+          leftSection={<IconListDetails size={14} />}
+          onClick={() => setOpened((value) => !value)}
+        >
+          {`${t("Fields")} ${shownCount}/${totalCount}`}
+        </Button>
+      </Popover.Target>
+      <Popover.Dropdown {...stopBubbling} p="xs">
+        <FieldsPanel db={db} />
+      </Popover.Dropdown>
+    </Popover>
+  );
+}
+
+export function AlignSegmented({
+  value,
+  onChange,
+  iconOnly = false,
+}: {
+  value: TextAlignValue | null;
+  onChange: (align: TextAlignValue) => void;
+  iconOnly?: boolean;
+}) {
+  const { t } = useTranslation();
+  return (
+    <SegmentedControl
+      size="xs"
+      value={value}
+      onChange={(next) => {
+        if (isTextAlignValue(next)) onChange(next);
+      }}
+      data={TEXT_ALIGN_ITEMS.map((item) => {
+        const ItemIcon = item.icon;
+        return {
+          value: item.value,
+          label: iconOnly ? (
+            <span className={classes.alignIconOption} title={t(item.label)}>
+              <ItemIcon size={14} />
+              <VisuallyHidden>{t(item.shortLabel)}</VisuallyHidden>
+            </span>
+          ) : (
+            t(item.shortLabel)
+          ),
+        };
+      })}
+    />
   );
 }
 
 export function ViewOptions({ db }: { db: DatabaseContext }) {
   const { t } = useTranslation();
   const [opened, setOpened] = useState(false);
-  const [page, setPage] = useState<"main" | "properties">("main");
   const { view, columns } = db;
-  useEffect(() => {
-    if (!opened) setPage("main");
-  }, [opened]);
 
   const ofTypes = (types: readonly string[]) =>
     columns
@@ -218,7 +294,6 @@ export function ViewOptions({ db }: { db: DatabaseContext }) {
         value: column.id,
         label: column.name || t("Untitled"),
       }));
-  const shownCount = view.columns.filter((entry) => !entry.hidden).length;
   const aligns = new Set(
     visibleColumns(db).map((column) => columnAlign(db, column)),
   );
@@ -226,18 +301,6 @@ export function ViewOptions({ db }: { db: DatabaseContext }) {
 
   const main = (
     <Stack gap={4}>
-      <UnstyledButton
-        className={`${classes.optionRow} ${classes.optionLink}`}
-        onClick={() => setPage("properties")}
-      >
-        <Text className={classes.optionLabel}>{t("Properties")}</Text>
-        <Group gap={4} wrap="nowrap">
-          <Text size="xs" c="dimmed">
-            {t("{{count}} shown", { count: shownCount })}
-          </Text>
-          <IconChevronRight size={14} className={classes.menuIcon} />
-        </Group>
-      </UnstyledButton>
       {view.type === "kanban" && (
         <OptionRow label={t("Direction")}>
           <SegmentedControl
@@ -290,7 +353,7 @@ export function ViewOptions({ db }: { db: DatabaseContext }) {
       {(isTableView(view) ||
         (view.type === "kanban" && view.orientation === "vertical")) && (
         <OptionRow label={t("View alignment")}>
-          <AlignPicker
+          <AlignSegmented
             value={view.align}
             onChange={(align) => patchView(db, { align })}
           />
@@ -298,11 +361,12 @@ export function ViewOptions({ db }: { db: DatabaseContext }) {
       )}
       {isTableView(view) && (
         <OptionRow label={t("Cell alignment")}>
-          <AlignPicker
+          <AlignSegmented
             value={sharedAlign}
             onChange={(align) =>
               patchView(db, {
                 columns: view.columns.map((entry) => ({ ...entry, align })),
+                cellAligns: {},
               })
             }
           />
@@ -355,22 +419,42 @@ export function ViewOptions({ db }: { db: DatabaseContext }) {
           </OptionRow>
         </>
       )}
+      <MenuDivider />
+      <UnstyledButton
+        className={`${classes.optionRow} ${classes.optionLink} ${classes.optionEnd}`}
+        onClick={() => {
+          let id = "";
+          db.apply((tr, pos) => {
+            id =
+              duplicateDatabaseView(
+                tr,
+                pos,
+                view.id,
+                `${view.name || t("Untitled")} ${t("copy")}`,
+              ) ?? "";
+          });
+          setOpened(false);
+          if (id) db.setActiveView(id);
+        }}
+      >
+        <Group gap={6} wrap="nowrap">
+          <IconCopy size={14} />
+          <Text className={classes.optionLabel}>{t("Duplicate view")}</Text>
+        </Group>
+      </UnstyledButton>
       {db.views.length > 1 && (
-        <>
-          <MenuDivider />
-          <UnstyledButton
-            className={`${classes.optionRow} ${classes.optionDanger}`}
-            onClick={() => {
-              setOpened(false);
-              db.apply((tr, pos) => deleteDatabaseView(tr, pos, view.id));
-            }}
-          >
-            <Group gap={6} wrap="nowrap">
-              <IconTrash size={14} />
-              <Text className={classes.optionLabel}>{t("Delete view")}</Text>
-            </Group>
-          </UnstyledButton>
-        </>
+        <UnstyledButton
+          className={`${classes.optionRow} ${classes.optionDanger} ${classes.optionEnd}`}
+          onClick={() => {
+            setOpened(false);
+            db.apply((tr, pos) => deleteDatabaseView(tr, pos, view.id));
+          }}
+        >
+          <Group gap={6} wrap="nowrap">
+            <IconTrash size={14} />
+            <Text className={classes.optionLabel}>{t("Delete view")}</Text>
+          </Group>
+        </UnstyledButton>
       )}
     </Stack>
   );
@@ -396,11 +480,7 @@ export function ViewOptions({ db }: { db: DatabaseContext }) {
         </ActionIcon>
       </Popover.Target>
       <Popover.Dropdown {...stopBubbling} p="xs">
-        {page === "properties" ? (
-          <PropertiesPage db={db} onBack={() => setPage("main")} />
-        ) : (
-          main
-        )}
+        {main}
       </Popover.Dropdown>
     </Popover>
   );

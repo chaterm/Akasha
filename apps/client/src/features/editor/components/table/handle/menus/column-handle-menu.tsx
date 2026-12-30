@@ -20,7 +20,6 @@ import { useTableClear } from "../hooks/use-table-clear";
 import { useTableSort } from "../hooks/use-table-sort";
 import { useTableDeleteActions } from "../../use-table-delete-actions";
 import { AlignmentSubmenu } from "./alignment-submenu";
-import { DeleteTableMenuItem } from "./delete-table-menu-item";
 
 interface ColumnHandleMenuProps {
   editor: Editor;
@@ -135,13 +134,13 @@ export const ColumnHandleMenu = React.memo(function ColumnHandleMenu({
         leftSection={<IconColumnInsertLeft size={16} />}
         onClick={() => editor.chain().focus().addColumnBefore().run()}
       >
-        {t("Add column left")}
+        {t("Insert column left")}
       </Menu.Item>
       <Menu.Item
         leftSection={<IconColumnInsertRight size={16} />}
         onClick={() => editor.chain().focus().addColumnAfter().run()}
       >
-        {t("Add column right")}
+        {t("Insert column right")}
       </Menu.Item>
 
       <Menu.Divider />
@@ -150,7 +149,7 @@ export const ColumnHandleMenu = React.memo(function ColumnHandleMenu({
         leftSection={<IconEraser size={16} />}
         onClick={clearCol}
       >
-        {t("Clear cells")}
+        {t("Clear column content")}
       </Menu.Item>
       {available.deleteColumn && (
         <Menu.Item
@@ -177,10 +176,6 @@ export const ColumnHandleMenu = React.memo(function ColumnHandleMenu({
       >
         {t("Move column right")}
       </Menu.Item>
-      <DeleteTableMenuItem
-        disabled={!available.deleteTable}
-        onClick={() => run("deleteTable")}
-      />
     </>
   );
 });

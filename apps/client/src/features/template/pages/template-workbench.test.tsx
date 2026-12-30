@@ -70,6 +70,15 @@ vi.mock("@/features/editor/components/link/link-menu", () => ({
 vi.mock("@/features/editor/components/table/table-menu.tsx", () => ({
   default: () => null,
 }));
+vi.mock("@/features/editor/components/table/table-cell-menu.tsx", () => ({
+  default: () => null,
+}));
+vi.mock(
+  "@/features/editor/components/table/handle/table-handles-layer.tsx",
+  () => ({
+    TableHandlesLayer: () => null,
+  }),
+);
 vi.mock("@/features/editor/components/callout/callout-menu.tsx", () => ({
   default: () => null,
 }));

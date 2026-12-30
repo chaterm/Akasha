@@ -36,7 +36,7 @@ import {
 } from "./database-context";
 import { FilterGroupEditor, newCondition } from "./database-filter";
 import { SortableList } from "./sortable-list";
-import { ViewOptions } from "./database-view-options";
+import { FieldsButton, ViewOptions } from "./database-view-options";
 import { moveItem } from "./database-utils";
 import { MenuRow, COLUMN_TYPE_ICONS } from "./database-ui";
 import classes from "./database.module.css";
@@ -384,6 +384,7 @@ export function DatabaseToolbar({
           {(isTableView(db.view) || db.view.type === "kanban") && (
             <GroupButton db={db} />
           )}
+          <FieldsButton db={db} />
           <ViewOptions db={db} />
         </>
       )}

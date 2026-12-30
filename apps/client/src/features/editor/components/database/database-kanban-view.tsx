@@ -32,12 +32,8 @@ import {
   type DatabaseContext,
 } from "./database-context";
 import { KanbanCard } from "./database-kanban-card";
-import {
-  GroupName,
-  KanbanGroupHeader,
-  groupLabel,
-} from "./database-kanban-group";
-import { MenuRow, OptionLabel } from "./database-ui";
+import { GroupName, KanbanGroupHeader } from "./database-kanban-group";
+import { MenuRow } from "./database-ui";
 import { elementAt, hitTestList, usePointerDrag } from "./use-pointer-drag";
 import { focusWithoutScroll, moveItem } from "./database-utils";
 import classes from "./database.module.css";
@@ -210,13 +206,7 @@ export default function DatabaseKanbanView({ db }: { db: DatabaseContext }) {
         {others.map((target) => (
           <MenuRow
             key={target.key}
-            label={
-              target.option ? (
-                <OptionLabel type={column.type} option={target.option} menu />
-              ) : (
-                groupLabel(column, target, t)
-              )
-            }
+            label={<GroupName column={column} group={target} />}
             onClick={() => {
               close();
               db.apply((tr, pos) =>
@@ -441,11 +431,7 @@ function HiddenGroups({
             key={group.key}
             label={
               <Group gap={6} wrap="nowrap">
-                {group.option ? (
-                  <OptionLabel type={column.type} option={group.option} menu />
-                ) : (
-                  groupLabel(column, group, t)
-                )}
+                <GroupName column={column} group={group} />
                 <Text size="xs" c="dimmed">
                   {group.rows.length}
                 </Text>
