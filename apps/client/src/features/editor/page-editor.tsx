@@ -52,6 +52,7 @@ import CommentDialog from "@/features/comment/components/comment-dialog";
 import { EditorBubbleMenu } from "@/features/editor/components/bubble-menu/bubble-menu";
 import { ReadonlyBubbleMenu } from "@/features/editor/components/bubble-menu/readonly-bubble-menu";
 import TableMenu from "@/features/editor/components/table/table-menu.tsx";
+import TableCellMenu from "@/features/editor/components/table/table-cell-menu.tsx";
 import { TableHandlesLayer } from "@/features/editor/components/table/handle/table-handles-layer";
 import ImageMenu from "@/features/editor/components/image/image-menu.tsx";
 import { ImageHoverMenu } from "@/features/editor/components/image/image-hover-menu.tsx";
@@ -82,6 +83,7 @@ import { jwtDecode } from "jwt-decode";
 import { searchSpotlight } from "@/features/search/constants.ts";
 import { useEditorScroll } from "./hooks/use-editor-scroll";
 import { useSelectionAutoScroll } from "./hooks/use-selection-auto-scroll";
+import { findScroller } from "./utils/auto-scroll";
 import {
   CITATION_PARAM,
   readCitationQuote,
@@ -177,6 +179,11 @@ export default function PageEditor({
   );
   const isComponentMounted = useRef(false);
   const editorRef = useRef<Editor | null>(null);
+  const bottomClickScrollRef = useRef<{
+    scroller: HTMLElement;
+    top: number;
+    left: number;
+  } | null>(null);
 
   useEffect(() => {
     isComponentMounted.current = true;
@@ -572,6 +579,7 @@ export default function PageEditor({
                 <EditorLinkMenu editor={editor} />
                 <EditorBubbleMenu editor={editor} />
                 <TableMenu editor={editor} />
+                <TableCellMenu editor={editor} />
                 <TableHandlesLayer editor={editor} />
                 <ImageMenu editor={editor} />
                 <ImageHoverMenu editor={editor} />
@@ -598,7 +606,38 @@ export default function PageEditor({
             )}
           </div>
           <div
-            onClick={() => editor.commands.focus("end")}
+            onMouseDown={(event) => {
+              if (event.button !== 0) return;
+              const scroller = findScroller(event.currentTarget);
+              bottomClickScrollRef.current = {
+                scroller,
+                top: scroller.scrollTop,
+                left: scroller.scrollLeft,
+              };
+              event.preventDefault();
+            }}
+            onClick={() => {
+              if (!editor.isEditable) return;
+              const saved = bottomClickScrollRef.current;
+              const scroller =
+                saved?.scroller ??
+                (document.scrollingElement as HTMLElement | null) ??
+                document.documentElement;
+              const top = saved?.top ?? scroller.scrollTop;
+              const left = saved?.left ?? scroller.scrollLeft;
+              // Focusing at the end can make the browser scroll the caret
+              // into view, so keep the viewport where the user clicked.
+              editor.commands.focus("end", { scrollIntoView: false });
+              const restore = () => {
+                if (scroller.scrollTop !== top) scroller.scrollTop = top;
+                if (scroller.scrollLeft !== left) scroller.scrollLeft = left;
+              };
+              restore();
+              requestAnimationFrame(() => {
+                restore();
+                requestAnimationFrame(restore);
+              });
+            }}
             style={{ paddingBottom: "20vh" }}
           ></div>
         </div>

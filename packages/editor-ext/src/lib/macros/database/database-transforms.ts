@@ -15,6 +15,7 @@ import {
   isDatabaseDate,
   normalizeDatabaseCellValue,
   normalizeDatabaseColumns,
+  normalizeDatabaseRowOrder,
   normalizeDatabaseViews,
   type DatabaseAlign,
   type DatabaseCellValue,
@@ -147,7 +148,41 @@ export function deleteDatabaseRow(
   rowId: string,
 ): Transaction {
   const row = findRow(tr, dbPos, rowId);
-  if (row) tr.delete(row.pos, row.pos + row.node.nodeSize);
+  if (!row) return tr;
+  const db = getDatabase(tr, dbPos);
+  const views = getViews(db);
+  let viewsChanged = false;
+  const nextViews = views.map((view) => {
+    let cellAligns = view.cellAligns;
+    if (view.cellAligns && rowId in view.cellAligns) {
+      const rest = { ...view.cellAligns };
+      delete rest[rowId];
+      cellAligns = rest;
+    }
+    let cardOrder = view.cardOrder;
+    let cardOrderChanged = false;
+    const nextCardOrder: Record<string, string[]> = {};
+    for (const [key, ids] of Object.entries(view.cardOrder)) {
+      const kept = ids.filter((id) => id !== rowId);
+      if (kept.length !== ids.length) cardOrderChanged = true;
+      if (kept.length) nextCardOrder[key] = kept;
+    }
+    if (cardOrderChanged) cardOrder = nextCardOrder;
+    if (cellAligns === view.cellAligns && cardOrder === view.cardOrder)
+      return view;
+    viewsChanged = true;
+    return { ...view, cellAligns, cardOrder };
+  });
+  tr.delete(row.pos, row.pos + row.node.nodeSize);
+  if (viewsChanged) writeViews(tr, dbPos, nextViews);
+  const rowOrder = normalizeDatabaseRowOrder(db.attrs.rowOrder);
+  if (rowOrder.includes(rowId)) {
+    tr.setNodeAttribute(
+      dbPos,
+      'rowOrder',
+      rowOrder.filter((id) => id !== rowId),
+    );
+  }
   return tr;
 }
 
@@ -358,11 +393,22 @@ export function deleteDatabaseColumn(
   }
   for (const { from, to } of cellPositions.reverse()) tr.delete(from, to);
 
+  const views = getViews(db).map((view) => {
+    if (!view.cellAligns) return view;
+    const cellAligns: typeof view.cellAligns = {};
+    for (const [rowId, aligns] of Object.entries(view.cellAligns)) {
+      const next = { ...aligns };
+      delete next[columnId];
+      if (Object.keys(next).length) cellAligns[rowId] = next;
+    }
+    return { ...view, cellAligns };
+  });
+
   return writeSchema(
     tr,
     dbPos,
     columns.filter((column) => column.id !== columnId),
-    getViews(db),
+    views,
   );
 }
 
@@ -398,6 +444,23 @@ export function updateDatabaseView(
     return next;
   });
   return writeViews(tr, dbPos, views);
+}
+
+export function duplicateDatabaseView(
+  tr: Transaction,
+  dbPos: number,
+  viewId: string,
+  name: string,
+): string | null {
+  const db = getDatabase(tr, dbPos);
+  const views = getViews(db);
+  const source = views.find((view) => view.id === viewId);
+  if (!source) return null;
+  const copy = JSON.parse(
+    JSON.stringify({ ...source, id: generateNodeId(), name }),
+  ) as DatabaseView;
+  writeViews(tr, dbPos, [...views, copy]);
+  return copy.id;
 }
 
 export function deleteDatabaseView(
