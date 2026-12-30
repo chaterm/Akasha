@@ -204,17 +204,34 @@ export class AttachmentRepo {
     opts?: {
       trx?: KyselyTransaction;
     },
-  ): Promise<Pick<Attachment, 'id' | 'archivedAt'>[]> {
+  ): Promise<Pick<Attachment, 'id' | 'fileName' | 'archivedAt'>[]> {
     const db = dbOrTx(this.db, opts?.trx);
 
     return db
       .selectFrom('attachments')
-      .select(['id', 'archivedAt'])
+      .select(['id', 'fileName', 'archivedAt'])
       .where('pageId', '=', pageId)
       .where('type', '=', AttachmentType.File)
       .where('deletedAt', 'is', null)
       .where('confluenceVersion', 'is', null)
       .execute();
+  }
+
+  async renamePageFiles(
+    pageId: string,
+    names: Map<string, string>,
+    trx: KyselyTransaction,
+  ): Promise<void> {
+    // Keep the storage key stable: links and historical versions resolve by ID.
+    await sql`
+      UPDATE attachments AS a
+      SET file_name = changes.name, updated_at = now()
+      FROM unnest(${[...names.keys()]}::uuid[], ${[...names.values()]}::text[])
+        AS changes(id, name)
+      WHERE a.id = changes.id AND a.page_id = ${pageId}
+        AND a.type = ${AttachmentType.File} AND a.deleted_at IS NULL
+        AND a.confluence_version IS NULL AND a.archived_at IS NULL
+    `.execute(trx);
   }
 
   async updateAttachmentsArchivedAt(

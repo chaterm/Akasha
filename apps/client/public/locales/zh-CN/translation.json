@@ -694,6 +694,9 @@
   "Modified": "已修改",
   "No files": "暂无文件",
   "File is unavailable": "文件不可用",
+  "Rename file": "重命名文件",
+  "Enter a valid file name (up to 255 bytes) without changing the extension.": "请输入有效的文件名（最多 255 字节），并保留原扩展名。",
+  "The file name changed. Please try again.": "文件名已更改，请重新编辑。",
   "Uploading files…": "正在上传文件…",
   "Drop files here or browse": "拖放上传或浏览文件",
   "All spaces": "所有空间",
@@ -2392,9 +2395,5 @@
   "Error loading attachments.": "加载附件时出错。",
   "No attachments on this page yet.": "此页面暂无附件。",
   "Uploaded by {{name}}": "由 {{name}} 上传",
-  "Download {{name}}": "下载 {{name}}",
-  "Delete attachment": "删除附件",
-  "Delete {{name}}": "删除 {{name}}",
-  "Attachment deleted": "附件已删除",
-  "Failed to delete attachment": "删除附件失败"
+  "Download {{name}}": "下载 {{name}}"
 }

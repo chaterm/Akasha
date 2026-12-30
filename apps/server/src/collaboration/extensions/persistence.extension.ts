@@ -213,9 +213,10 @@ export class PersistenceExtension implements Extension {
             pageId,
             trx,
           );
-          await this.attachmentRehome.syncPageAttachmentArchive(
+          await this.attachmentRehome.syncPageAttachments(
             pageId,
             attachmentIds,
+            { previous: page.content, current: tiptapJson },
             trx,
           );
         }

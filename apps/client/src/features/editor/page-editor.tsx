@@ -246,6 +246,9 @@ export default function PageEditor({
         try {
           const message = JSON.parse(payload);
           if (message?.type !== "page.updated" || !message.updatedAt) return;
+          void queryClient.invalidateQueries({
+            queryKey: ["page-attachments", pageId],
+          });
           const pageData = queryClient.getQueryData<IPage>(["pages", slugId]);
           if (pageData) {
             queryClient.setQueryData(["pages", slugId], {

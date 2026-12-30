@@ -1,4 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
+import {
+  isValidAttachmentRename,
+  localAttachmentId,
+} from '@docmost/editor-ext';
+import type { JSONContent } from '@tiptap/core';
 import * as Y from 'yjs';
 import { v7 as uuid7, validate as isValidUUID } from 'uuid';
 import { AttachmentRepo } from '@akasha/db/repos/attachment/attachment.repo';
@@ -80,22 +85,35 @@ export class PageAttachmentRehomeService {
     return remap;
   }
 
-  async syncPageAttachmentArchive(
+  async syncPageAttachments(
     pageId: string,
     referencedAttachmentIds: string[],
-    trx?: KyselyTransaction,
+    content: { previous: unknown; current: unknown },
+    trx: KyselyTransaction,
   ): Promise<void> {
     const attachments =
       await this.attachmentRepo.findCurrentPageFileAttachments(pageId, { trx });
     if (attachments.length === 0) return;
 
     const referenced = new Set(referencedAttachmentIds);
+    const names = fileListNames(content.current);
+    let previousNames: Map<string, string> | undefined;
+    const toRename = new Map<string, string>();
     const toArchive: string[] = [];
     const toRestore: string[] = [];
 
     for (const attachment of attachments) {
       if (referenced.has(attachment.id)) {
         if (attachment.archivedAt != null) toRestore.push(attachment.id);
+        const name = names.get(attachment.id);
+        if (!name || name === attachment.fileName) continue;
+        previousNames ??= fileListNames(content.previous);
+        if (
+          name !== previousNames.get(attachment.id) &&
+          isValidAttachmentRename(attachment.fileName, name)
+        ) {
+          toRename.set(attachment.id, name);
+        }
       } else if (attachment.archivedAt == null) {
         toArchive.push(attachment.id);
       }
@@ -112,6 +130,9 @@ export class PageAttachmentRehomeService {
       await this.attachmentRepo.updateAttachmentsArchivedAt(toRestore, null, {
         trx,
       });
+    }
+    if (toRename.size) {
+      await this.attachmentRepo.renamePageFiles(pageId, toRename, trx);
     }
   }
 
@@ -169,6 +190,30 @@ export class PageAttachmentRehomeService {
       return null;
     }
   }
+}
+
+// Imported rows may use a display label different from the stored file name.
+// Compare snapshots so unrelated page edits never normalize those labels.
+function fileListNames(content: unknown): Map<string, string> {
+  const names = new Map<string, string>();
+  const visit = (node: JSONContent) => {
+    if (!Array.isArray(node?.content)) return;
+    if (node.type !== 'fileList') {
+      node.content.forEach(visit);
+      return;
+    }
+    for (const row of node.content) {
+      if (row.type !== 'attachment' || typeof row.attrs?.name !== 'string')
+        continue;
+      const id = localAttachmentId(row.attrs);
+      if (!id) continue;
+      // Conflicting labels cannot unambiguously rename one shared attachment.
+      const name = row.attrs.name;
+      names.set(id, names.has(id) && names.get(id) !== name ? '' : name);
+    }
+  };
+  visit(content as JSONContent);
+  return names;
 }
 
 function remapAttributes(

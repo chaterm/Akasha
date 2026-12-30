@@ -41,10 +41,6 @@ import {
   inlineFileExtensions,
   MAX_AVATAR_SIZE,
 } from './attachment.constants';
-import {
-  SpaceCaslAction,
-  SpaceCaslSubject,
-} from '../casl/interfaces/space-ability.type';
 import SpaceAbilityFactory from '../casl/abilities/space-ability.factory';
 import {
   WorkspaceCaslAction,
@@ -61,7 +57,6 @@ import { JwtAttachmentPayload, JwtType } from '../auth/dto/jwt-payload';
 import * as path from 'path';
 import {
   AttachmentInfoDto,
-  DeleteAttachmentDto,
   PageIdDto,
   RemoveIconDto,
 } from './dto/attachment.dto';
@@ -518,67 +513,6 @@ export class AttachmentController {
 
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
-  @Post('attachments/delete')
-  async deleteAttachment(
-    @Body() dto: DeleteAttachmentDto,
-    @AuthUser() user: User,
-    @AuthWorkspace() workspace: Workspace,
-  ) {
-    const attachment = await this.attachmentRepo.findById(dto.attachmentId);
-    if (
-      !attachment ||
-      !attachment.pageId ||
-      attachment.workspaceId !== workspace.id ||
-      attachment.type !== AttachmentType.File
-    ) {
-      throw new NotFoundException('File not found');
-    }
-
-    if (
-      attachment.confluenceVersion != null ||
-      attachment.archivedAt != null
-    ) {
-      throw new ForbiddenException(
-        'Historical attachments cannot be deleted separately',
-      );
-    }
-
-    const page = await this.pageRepo.findById(attachment.pageId);
-    if (!page) {
-      throw new NotFoundException('File not found');
-    }
-
-    await this.pageAccessService.validateCanEdit(page, user);
-
-    const spaceAbility = await this.spaceAbility.createForUser(
-      user,
-      page.spaceId,
-    );
-    if (
-      spaceAbility.cannot(SpaceCaslAction.Manage, SpaceCaslSubject.Settings)
-    ) {
-      throw new ForbiddenException('Only space admins can delete files');
-    }
-
-    await this.attachmentService.deleteAttachment(attachment);
-
-    this.auditService.log({
-      event: AuditEvent.ATTACHMENT_DELETED,
-      resourceType: AuditResource.ATTACHMENT,
-      resourceId: attachment.id,
-      spaceId: page.spaceId,
-      changes: {
-        before: {
-          fileName: attachment.fileName,
-          pageId: page.id,
-          creatorId: attachment.creatorId,
-        },
-      },
-    });
-  }
-
-  @UseGuards(JwtAuthGuard)
-  @HttpCode(HttpStatus.OK)
   @Post('attachments/remove-icon')
   async removeIcon(
     @Body() dto: RemoveIconDto,
@@ -646,12 +580,18 @@ export class AttachmentController {
       "base-uri 'none'; object-src 'self'; default-src 'self';",
     );
 
-    if (!inlineFileExtensions.includes(attachment.fileExt)) {
-      res.header(
-        'Content-Disposition',
-        `attachment; filename="${encodeURIComponent(attachment.fileName)}"`,
-      );
-    }
+    // The URL may still contain the old name after a file-list rename.
+    const disposition = inlineFileExtensions.includes(attachment.fileExt)
+      ? 'inline'
+      : 'attachment';
+    const encodedName = encodeURIComponent(attachment.fileName).replace(
+      /['()*]/g,
+      (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
+    res.header(
+      'Content-Disposition',
+      `${disposition}; filename="${encodedName}"; filename*=UTF-8''${encodedName}`,
+    );
 
     if (rangeHeader && fileSize) {
       const match = rangeHeader.match(/bytes=(\d+)-(\d*)/);

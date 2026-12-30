@@ -16,7 +16,7 @@ export default function AttachmentView(props: NodeViewProps) {
     pos <= doc.content.size &&
     doc.resolve(pos).parent.type.name === "fileList"
   ) {
-    return <FileListRow node={props.node} />;
+    return <FileListRow {...props} />;
   }
   return <StandaloneAttachmentView {...props} />;
 }
