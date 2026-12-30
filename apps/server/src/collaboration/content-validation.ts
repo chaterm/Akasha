@@ -12,7 +12,7 @@ import {
 import { tiptapExtensions } from './collaboration.util';
 
 export const CONTENT_MAX_BYTES = 1_000_000;
-export const CONTENT_MAX_NODES = 30_000;
+export const CONTENT_MAX_NODES = 200_000;
 export const CONTENT_MAX_DEPTH = 100;
 
 export type NormalizeEditorOptions = {
