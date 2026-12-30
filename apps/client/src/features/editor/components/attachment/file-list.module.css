@@ -22,8 +22,84 @@
 }
 
 .row:hover,
-.row:global(.ProseMirror-selectednode) {
+.row[data-selected],
+.row:focus-within {
   background: var(--mantine-color-default-hover);
+}
+
+.list:has(.row[data-actions]) {
+  --file-list-columns: minmax(0, 3fr) minmax(155px, 1fr);
+}
+
+.row[data-actions] .modified {
+  padding-inline-end: 60px;
+}
+
+.actions {
+  display: flex;
+  position: absolute;
+  inset-inline-end: 6px;
+  top: 50%;
+  translate: 0 -50%;
+}
+
+.actions button > *,
+.rename button > * {
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .row:not(:hover, :focus-within, [data-selected]) .actions {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+@media print {
+  .actions {
+    display: none;
+  }
+}
+
+.nameContent {
+  flex: 1;
+  min-width: 0;
+}
+
+.rename {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--mantine-color-dimmed);
+  font-size: var(--mantine-font-size-sm);
+}
+
+.rename input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--mantine-color-body);
+  color: var(--mantine-color-text);
+  font: inherit;
+}
+
+.rename input:focus {
+  outline: 1px solid var(--mantine-primary-color-filled);
+}
+
+.error {
+  font-size: var(--mantine-font-size-xs);
+  color: var(--mantine-color-error);
+}
+
+.row:has(.rename) .filename {
+  grid-column: 1 / -1;
+}
+
+.row:has(.rename) .modified {
+  display: none;
 }
 
 .filename {

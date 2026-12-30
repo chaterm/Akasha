@@ -50,6 +50,7 @@ function createSubject(attachments: unknown[], canView = true) {
     insertAttachment: jest.fn().mockResolvedValue(undefined),
     findCurrentPageFileAttachments: jest.fn().mockResolvedValue([]),
     updateAttachmentsArchivedAt: jest.fn().mockResolvedValue(undefined),
+    renamePageFiles: jest.fn().mockResolvedValue(undefined),
   };
   const pageRepo = {
     findById: jest.fn(
@@ -195,6 +196,76 @@ describe('PageAttachmentRehomeService', () => {
     expect(pageAccessService.validateCanView).toHaveBeenCalledTimes(1);
   });
 
+  function fileList(name: string, id = OLD_ID) {
+    return {
+      type: 'doc',
+      content: [
+        {
+          type: 'fileList',
+          content: [
+            {
+              type: 'attachment',
+              attrs: {
+                attachmentId: id,
+                name,
+                url: `/api/files/${id}/${encodeURIComponent(name)}`,
+              },
+            },
+          ],
+        },
+      ],
+    };
+  }
+
+  it('文件列表改名和撤销都在页面事务内更新本页附件名称，不复制原文件', async () => {
+    const { service, attachmentRepo, storageService } = createSubject([]);
+    const trx = {} as any;
+    const next = '项目 进度 #1.png';
+    for (const [before, after] of [
+      ['chart.png', next],
+      [next, 'chart.png'],
+    ]) {
+      attachmentRepo.findCurrentPageFileAttachments.mockResolvedValue([
+        { id: OLD_ID, fileName: before, archivedAt: null },
+      ]);
+      await service.syncPageAttachments(
+        'target-page',
+        [OLD_ID],
+        { previous: fileList(before), current: fileList(after) },
+        trx,
+      );
+      expect(attachmentRepo.renamePageFiles).toHaveBeenLastCalledWith(
+        'target-page',
+        new Map([[OLD_ID, after]]),
+        trx,
+      );
+    }
+    expect(storageService.copy).not.toHaveBeenCalled();
+  });
+
+  it('不改写导入的旧显示名称、其他页面的附件或非法文件名', async () => {
+    const { service, attachmentRepo } = createSubject([]);
+    attachmentRepo.findCurrentPageFileAttachments.mockResolvedValue([
+      { id: OLD_ID, fileName: 'chart.png', archivedAt: null },
+    ]);
+    const previous = fileList('原始显示名.png');
+    for (const current of [
+      previous,
+      fileList('foreign.png', OTHER_ID),
+      fileList('../a.png'),
+      fileList('a.exe'),
+      fileList('测'.repeat(100) + '.png'),
+    ]) {
+      await service.syncPageAttachments(
+        'target-page',
+        [OLD_ID, OTHER_ID],
+        { previous, current },
+        undefined,
+      );
+    }
+    expect(attachmentRepo.renamePageFiles).not.toHaveBeenCalled();
+  });
+
   it('页面保存时把不再引用的附件归档到历史附件', async () => {
     const { service, attachmentRepo } = createSubject([]);
     attachmentRepo.findCurrentPageFileAttachments.mockResolvedValue([
@@ -202,7 +273,12 @@ describe('PageAttachmentRehomeService', () => {
       { id: OTHER_ID, archivedAt: null },
     ]);
 
-    await service.syncPageAttachmentArchive('target-page', [OLD_ID]);
+    await service.syncPageAttachments(
+      'target-page',
+      [OLD_ID],
+      { previous: null, current: imageDoc(OLD_ID) },
+      undefined,
+    );
 
     expect(attachmentRepo.updateAttachmentsArchivedAt).toHaveBeenCalledWith(
       [OTHER_ID],
@@ -218,7 +294,12 @@ describe('PageAttachmentRehomeService', () => {
       { id: OTHER_ID, archivedAt: null },
     ]);
 
-    await service.syncPageAttachmentArchive('target-page', [OLD_ID]);
+    await service.syncPageAttachments(
+      'target-page',
+      [OLD_ID],
+      { previous: null, current: imageDoc(OLD_ID) },
+      undefined,
+    );
 
     expect(attachmentRepo.updateAttachmentsArchivedAt).toHaveBeenCalledWith(
       [OLD_ID],
@@ -234,7 +315,12 @@ describe('PageAttachmentRehomeService', () => {
       { id: OTHER_ID, archivedAt: new Date() },
     ]);
 
-    await service.syncPageAttachmentArchive('target-page', [OLD_ID]);
+    await service.syncPageAttachments(
+      'target-page',
+      [OLD_ID],
+      { previous: null, current: imageDoc(OLD_ID) },
+      undefined,
+    );
 
     expect(attachmentRepo.updateAttachmentsArchivedAt).not.toHaveBeenCalled();
   });

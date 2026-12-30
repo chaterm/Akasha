@@ -60,6 +60,50 @@ function request() {
 
 const reply = () => ({ send: jest.fn((value) => value) }) as any;
 
+describe('AttachmentController.getFile', () => {
+  it.each([
+    ['.pdf', 'inline'],
+    ['.xlsx', 'attachment'],
+  ])('uses the new %s name even through an old URL', async (ext, mode) => {
+    const { controller } = subject();
+    const id = '01900000-0000-7000-8000-000000000001';
+    const fileName = `预算 #2${ext}`;
+    const filePath = `ws-1/files/${id}/old${ext}`;
+    const readStream = jest.fn().mockResolvedValue('data');
+    Object.assign(controller, {
+      pageAccessService: { validateCanView: jest.fn() },
+      storageService: { readStream },
+      attachmentRepo: {
+        findById: jest.fn().mockResolvedValue({
+          id,
+          pageId,
+          spaceId: 'sp-1',
+          workspaceId: workspace.id,
+          fileExt: ext,
+          fileName,
+          filePath,
+        }),
+      },
+    });
+    const res = { ...reply(), header: jest.fn(), headers: jest.fn() };
+    await controller.getFile(
+      { headers: {} } as any,
+      res,
+      user,
+      workspace,
+      id,
+      `old${ext}`,
+    );
+    expect(readStream).toHaveBeenCalledWith(filePath);
+    expect(res.header).toHaveBeenCalledWith(
+      'Content-Disposition',
+      expect.stringContaining(
+        `${mode}; filename="${encodeURIComponent(fileName)}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+      ),
+    );
+  });
+});
+
 describe('AttachmentController.uploadFile', () => {
   it('validates page edit permission without an agent key', async () => {
     const { controller, pageAccessService, agentAccessService } = subject();

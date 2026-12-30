@@ -1,11 +1,24 @@
-import { useRef, useState, type DragEvent } from "react";
+import { useRef, useState, type DragEvent, type ReactNode } from "react";
+import {
+  attachmentExtension,
+  isValidAttachmentRename,
+  localAttachmentId,
+} from "@docmost/editor-ext";
 import {
   NodeViewContent,
   type NodeViewProps,
   NodeViewWrapper,
   useEditorState,
 } from "@tiptap/react";
-import { IconUpload } from "@tabler/icons-react";
+import { ActionIcon } from "@mantine/core";
+import {
+  IconCheck,
+  IconPencil,
+  IconTrash,
+  IconUpload,
+  IconX,
+} from "@tabler/icons-react";
+import { useIsEditable } from "@/features/editor/hooks/use-is-editable";
 import { useTranslation } from "react-i18next";
 import { AttachmentFileIcon } from "@/features/attachments/components/attachment-file-icon";
 import { userAtom } from "@/features/user/atoms/current-user-atom";
@@ -15,17 +28,196 @@ import { getFileUploadSizeLimit, getFileUrl } from "@/lib/config";
 import { formatBytes } from "@/lib";
 import { notifications } from "@mantine/notifications";
 import { notifyError } from "@/lib/errors";
+import { renameAttachmentReferences } from "./rename-attachment-references";
 import classes from "./file-list.module.css";
 
-export function FileListRow({ node }: Pick<NodeViewProps, "node">) {
+export function FileListRow({
+  editor,
+  node,
+  selected,
+  getPos,
+  deleteNode,
+}: NodeViewProps) {
+  const { t } = useTranslation();
+  const editable = useIsEditable(editor);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const id = localAttachmentId(node.attrs);
+  const name = node.attrs.name;
+  const canRename = editable && !!id && typeof name === "string" && !!name;
+
+  if (renaming && (!canRename || renaming !== id)) setRenaming(null);
+
+  function rename(original: string, next: string) {
+    setRenaming(null);
+    if (editor.isDestroyed || !editor.isEditable || next === original) return;
+    const pos = getPos();
+    const { doc, tr } = editor.state;
+    const current = pos === undefined ? null : doc.nodeAt(pos);
+    if (
+      !current ||
+      localAttachmentId(current.attrs) !== id ||
+      current.attrs.name !== original
+    ) {
+      notifications.show({
+        color: "red",
+        message: t("The file name changed. Please try again."),
+      });
+      return;
+    }
+
+    // Keep repeated references in sync and undo them as one editor operation.
+    renameAttachmentReferences(tr, id, original, next);
+    editor.view.dispatch(tr);
+  }
+
   return (
-    <NodeViewWrapper className={classes.row} data-drag-handle>
-      <FileListRowContent node={node} />
+    <NodeViewWrapper
+      className={classes.row}
+      data-drag-handle
+      data-selected={selected || undefined}
+      data-actions={editable || undefined}
+    >
+      <FileListRowContent node={node}>
+        {canRename && renaming && (
+          <FileNameInput
+            name={name}
+            onSave={rename}
+            onCancel={() => setRenaming(null)}
+          />
+        )}
+      </FileListRowContent>
+      {editable && !renaming && (
+        <div
+          className={classes.actions}
+          onMouseDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onClick={(event) => event.stopPropagation()}
+        >
+          {canRename && (
+            <ActionIcon
+              type="button"
+              variant="subtle"
+              color="gray"
+              title={t("Rename file")}
+              aria-label={`${t("Rename file")}: ${name}`}
+              onClick={() => setRenaming(id)}
+            >
+              <IconPencil size={16} />
+            </ActionIcon>
+          )}
+          <ActionIcon
+            type="button"
+            variant="subtle"
+            color="red"
+            title={t("Delete row")}
+            aria-label={[t("Delete row"), name].filter(Boolean).join(": ")}
+            onClick={() => {
+              if (!editor.isDestroyed && editor.isEditable) deleteNode();
+            }}
+          >
+            <IconTrash size={16} />
+          </ActionIcon>
+        </div>
+      )}
     </NodeViewWrapper>
   );
 }
 
-export function FileListRowContent({ node }: Pick<NodeViewProps, "node">) {
+function FileNameInput({
+  name,
+  onSave,
+  onCancel,
+}: {
+  name: string;
+  onSave: (original: string, next: string) => void;
+  onCancel: () => void;
+}) {
+  const { t } = useTranslation();
+  const [original] = useState(name);
+  const extension = attachmentExtension(original);
+  const [draft, setDraft] = useState(
+    original.slice(0, original.length - extension.length),
+  );
+  const [error, setError] = useState("");
+
+  function save() {
+    const next = draft.trim() + extension;
+    if (!draft.trim() || !isValidAttachmentRename(original, next)) {
+      setError(
+        t(
+          "Enter a valid file name (up to 255 bytes) without changing the extension.",
+        ),
+      );
+      return;
+    }
+    onSave(original, next);
+  }
+
+  return (
+    <div
+      onMouseDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          onCancel();
+        }
+        if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
+          event.preventDefault();
+          save();
+        }
+      }}
+    >
+      <div className={classes.rename}>
+        <input
+          autoFocus
+          aria-label={t("Rename file")}
+          aria-invalid={!!error}
+          value={draft}
+          onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => {
+            setDraft(event.currentTarget.value);
+            setError("");
+          }}
+        />
+        {extension && <span>{extension}</span>}
+        <ActionIcon
+          type="button"
+          variant="subtle"
+          aria-label={t("Save")}
+          title={t("Save")}
+          onClick={save}
+        >
+          <IconCheck size={16} />
+        </ActionIcon>
+        <ActionIcon
+          type="button"
+          variant="subtle"
+          color="gray"
+          aria-label={t("Cancel")}
+          title={t("Cancel")}
+          onClick={onCancel}
+        >
+          <IconX size={16} />
+        </ActionIcon>
+      </div>
+      {error && (
+        <div role="alert" className={classes.error}>
+          {error}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function FileListRowContent({
+  node,
+  children,
+}: Pick<NodeViewProps, "node"> & { children?: ReactNode }) {
   const { t } = useTranslation();
   const { url, name, mime, modifiedAt, modifiedBy, comment } = node.attrs;
   const fileExt = name?.match(/\.[^.]+$/)?.[0];
@@ -34,14 +226,19 @@ export function FileListRowContent({ node }: Pick<NodeViewProps, "node">) {
     <>
       <div className={classes.filename} contentEditable={false}>
         <AttachmentFileIcon fileExt={fileExt} mimeType={mime} size={22} />
-        <div>
-          {url ? (
-            <a href={getFileUrl(url)} target="_blank" rel="noopener noreferrer">
-              {name}
-            </a>
-          ) : (
-            <span title={t("File is unavailable")}>{name}</span>
-          )}
+        <div className={classes.nameContent}>
+          {children ||
+            (url ? (
+              <a
+                href={getFileUrl(url)}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {name}
+              </a>
+            ) : (
+              <span title={t("File is unavailable")}>{name}</span>
+            ))}
           {comment && <div className={classes.comment}>{comment}</div>}
         </div>
       </div>

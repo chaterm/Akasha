@@ -580,12 +580,18 @@ export class AttachmentController {
       "base-uri 'none'; object-src 'self'; default-src 'self';",
     );
 
-    if (!inlineFileExtensions.includes(attachment.fileExt)) {
-      res.header(
-        'Content-Disposition',
-        `attachment; filename="${encodeURIComponent(attachment.fileName)}"`,
-      );
-    }
+    // The URL may still contain the old name after a file-list rename.
+    const disposition = inlineFileExtensions.includes(attachment.fileExt)
+      ? 'inline'
+      : 'attachment';
+    const encodedName = encodeURIComponent(attachment.fileName).replace(
+      /['()*]/g,
+      (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
+    res.header(
+      'Content-Disposition',
+      `${disposition}; filename="${encodedName}"; filename*=UTF-8''${encodedName}`,
+    );
 
     if (rangeHeader && fileSize) {
       const match = rangeHeader.match(/bytes=(\d+)-(\d*)/);

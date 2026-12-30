@@ -48,7 +48,7 @@ describe('PersistenceExtension', () => {
     };
     const attachmentRehome = {
       copyForeignAttachments: jest.fn().mockResolvedValue(new Map()),
-      syncPageAttachmentArchive: jest.fn().mockResolvedValue(undefined),
+      syncPageAttachments: jest.fn().mockResolvedValue(undefined),
     };
     const extension = new PersistenceExtension(
       pageRepo as any,
@@ -131,9 +131,10 @@ describe('PersistenceExtension', () => {
 
     await extension.onStoreDocument(payload() as any);
 
-    expect(attachmentRehome.syncPageAttachmentArchive).toHaveBeenCalledWith(
+    expect(attachmentRehome.syncPageAttachments).toHaveBeenCalledWith(
       'page-1',
       [],
+      { previous: oldContent, current: newContent },
       expect.anything(),
     );
   });
