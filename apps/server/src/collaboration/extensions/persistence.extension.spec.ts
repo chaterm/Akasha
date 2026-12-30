@@ -614,6 +614,26 @@ describe('PersistenceExtension', () => {
     expect(pageRepo.updatePage).not.toHaveBeenCalled();
   });
 
+  it('persists a full table snapshot beyond the external input limits', async () => {
+    const cell = {
+      type: 'tableCell',
+      attrs: { colspan: 1, rowspan: 1, colwidth: [120] },
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'value' }] },
+      ],
+    };
+    const row = { type: 'tableRow', content: Array(11).fill(cell) };
+    const content = {
+      type: 'doc',
+      content: [{ type: 'table', content: Array(1218).fill(row) }],
+    };
+    jest.spyOn(TiptapTransformer, 'fromYdoc').mockReturnValue(content);
+    const { extension, pageRepo } = createSubject({ type: 'doc', content: [] });
+    await extension.onStoreDocument(payload() as any);
+    expect(pageRepo.updatePage).toHaveBeenCalledTimes(1);
+    expect(pageRepo.updatePage.mock.calls[0][0].content).toBe(content);
+  });
+
   it('rejects new over-depth content in the Yjs persistence path', async () => {
     const oldContent = {
       type: 'doc',

@@ -7,6 +7,7 @@ export enum AgentCapability {
   PAGE_TREE_READ = 'page.tree.read',
   PAGE_CREATE = 'page.create',
   PAGE_CONTENT_UPDATE = 'page.content.update',
+  PAGE_MOVE = 'page.move',
   PAGE_DELETE = 'page.delete',
   PAGE_PUBLISH = 'page.publish',
   PAGE_PERMISSION_READ = 'page.permission.read',

@@ -18,6 +18,7 @@ const API_CATEGORIES: Record<string, AgentOpCategory> = {
   'page.tree.read': 'read',
   'page.create': 'write',
   'page.content.update': 'write',
+  'page.move': 'write',
   'page.delete': 'delete',
   'page.publish': 'write',
   'page.permission.read': 'read',

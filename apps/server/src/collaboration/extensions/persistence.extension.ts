@@ -158,10 +158,10 @@ export class PersistenceExtension implements Extension {
         }
 
         try {
-          normalizeEditorDocument(
-            tiptapJson,
-            legacyNormalizeOptions(page.content),
-          );
+          normalizeEditorDocument(tiptapJson, {
+            ...legacyNormalizeOptions(page.content),
+            collaborativeSnapshot: true,
+          });
         } catch (err) {
           this.logger.warn({ pageId, err }, 'Rejected invalid page content');
           page = null;

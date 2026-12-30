@@ -141,7 +141,7 @@ The repository also ships a `Makefile` with shortcuts for the common steps:
 ## API reference
 
 - [`iself-agent-api-key.yaml`](./iself-agent-api-key.yaml): agent API-key provisioning
-  and space binding endpoints used by the iself platform.
+  and space binding, plus same-space page moves and reordering (`POST /api/pages/move`).
 - [`iself-llm-wiki-query.yaml`](./iself-llm-wiki-query.yaml): knowledge retrieval
   endpoint consumed by iself agents, including request fields and response shapes.
 

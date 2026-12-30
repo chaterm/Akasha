@@ -2,7 +2,14 @@ jest.mock('../../collaboration/collaboration.gateway', () => ({
   CollaborationGateway: class CollaborationGateway {},
 }));
 
-import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+  ValidationPipe,
+} from '@nestjs/common';
+import { MovePageDto } from './dto/move-page.dto';
 import { PaginationOptions } from '@akasha/db/pagination/pagination-options';
 import type { Page, User, Workspace } from '@akasha/db/types/entity.types';
 import { withApiKeyAccess } from '../../common/auth/api-key-access';
@@ -605,6 +612,8 @@ describe('PageController Agent space scope', () => {
 
   function createSubject() {
     const pageService = {
+      movePage: jest.fn(),
+      nextPagePosition: jest.fn().mockResolvedValue('a0001'),
       removePage: jest.fn(),
       forceDelete: jest.fn(),
       getRecentPages: jest.fn().mockResolvedValue({ items: [] }),
@@ -634,10 +643,11 @@ describe('PageController Agent space scope', () => {
       {} as never,
       new AgentAccessService({} as never, pageAccessService as never),
     );
-    return { controller, pageService, pageRepo, spaceAbility };
+    return { controller, pageService, pageRepo, spaceAbility, pageAccessService };
   }
 
   it.each([
+    ['movePage', AgentCapability.PAGE_MOVE],
     ['delete', AgentCapability.PAGE_DELETE],
     ['getRecentPages', AgentCapability.PAGE_READ],
   ])('%s declares its Agent capability', (handler, capability) => {
@@ -647,6 +657,149 @@ describe('PageController Agent space scope', () => {
         (PageController.prototype as any)[handler],
       ),
     ).toBe(capability);
+  });
+
+  describe('movePage', () => {
+    const source = {
+      id: 'page-1',
+      workspaceId: workspace.id,
+      spaceId: 'space-1',
+      parentPageId: 'old-parent',
+    };
+    const parent = { ...source, id: 'new-parent', parentPageId: null };
+    const move = {
+      pageId: source.id,
+      parentPageId: parent.id,
+      position: 'a0002',
+    };
+    const pipe = new ValidationPipe({ whitelist: true, transform: true });
+    const parse = (body: object) =>
+      pipe.transform(body, { type: 'body', metatype: MovePageDto });
+
+    it('keeps the cross-space endpoint off the Agent allowlist', () => {
+      expect(
+        Reflect.getMetadata(
+          AGENT_CAPABILITY,
+          PageController.prototype.movePageToSpace,
+        ),
+      ).toBeUndefined();
+    });
+
+    it('checks both pages as the caller and keeps the drag position', async () => {
+      const { controller, pageRepo, pageService, pageAccessService } =
+        createSubject();
+      pageRepo.findById
+        .mockResolvedValueOnce(source)
+        .mockResolvedValueOnce(parent);
+      await controller.movePage(await parse(move), user, agentAccess);
+      expect(pageAccessService.validateCanEdit.mock.calls).toEqual([
+        [source, user],
+        [parent, user],
+      ]);
+      expect(pageService.nextPagePosition).not.toHaveBeenCalled();
+      expect(pageService.movePage).toHaveBeenCalledWith(move, source);
+    });
+
+    it.each([parent.id, null])(
+      'appends under %s without a sort key',
+      async (parentPageId) => {
+        const { controller, pageRepo, pageService } = createSubject();
+        pageRepo.findById
+          .mockResolvedValueOnce(source)
+          .mockResolvedValueOnce(parent);
+        const dto = await parse({ pageId: source.id, parentPageId });
+        await controller.movePage(dto, user, agentAccess);
+        expect(pageService.nextPagePosition).toHaveBeenCalledWith(
+          source.spaceId,
+          parentPageId,
+        );
+        expect(pageService.movePage).toHaveBeenCalledWith(
+          { pageId: source.id, parentPageId, position: 'a0001' },
+          source,
+        );
+      },
+    );
+
+    it('reorders in place when the Agent omits the parent', async () => {
+      const { controller, pageRepo, pageService } = createSubject();
+      pageRepo.findById.mockResolvedValueOnce(source);
+      const dto = await parse({ pageId: source.id, position: move.position });
+      await controller.movePage(dto, user, agentAccess);
+      expect(pageService.movePage).toHaveBeenCalledWith(
+        { ...move, parentPageId: source.parentPageId },
+        source,
+      );
+    });
+
+    it('requires a destination and keeps the non-Agent position requirement', async () => {
+      const { controller, pageService } = createSubject();
+      await expect(
+        controller.movePage({ pageId: source.id }, user, agentAccess),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        controller.movePage({ pageId: source.id, parentPageId: null }, user),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(pageService.movePage).not.toHaveBeenCalled();
+    });
+
+    it.each([{ position: null }, { position: 'bad' }, { parentPageId: '' }])(
+      'rejects an invalid move parameter %j',
+      async (params) => {
+        await expect(parse({ ...move, ...params })).rejects.toBeInstanceOf(
+          BadRequestException,
+        );
+      },
+    );
+
+    it('rejects a source outside the key scope', async () => {
+      const { controller, pageRepo, pageService } = createSubject();
+      pageRepo.findById.mockResolvedValue({ ...source, spaceId: 'space-2' });
+      await expect(
+        controller.movePage(move, user, agentAccess),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(pageService.movePage).not.toHaveBeenCalled();
+    });
+
+    it('rejects a cross-space parent even when both spaces are bound', async () => {
+      const { controller, pageRepo, pageService } = createSubject();
+      const access = { workspace, spaceIds: ['space-1', 'space-2'] } as never;
+      pageRepo.findById
+        .mockResolvedValueOnce(source)
+        .mockResolvedValueOnce({ ...parent, spaceId: 'space-2' });
+      await expect(
+        controller.movePage(move, user, access),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(pageService.movePage).not.toHaveBeenCalled();
+    });
+
+    it.each(['space', 'source', 'parent'])(
+      'honors denied %s edit access',
+      async (denied) => {
+        const {
+          controller,
+          pageRepo,
+          pageService,
+          spaceAbility,
+          pageAccessService,
+        } = createSubject();
+        pageRepo.findById
+          .mockResolvedValueOnce(source)
+          .mockResolvedValueOnce(parent);
+        if (denied === 'space') {
+          spaceAbility.createForUser.mockResolvedValue({ cannot: () => true });
+        } else {
+          if (denied === 'parent')
+            pageAccessService.validateCanEdit.mockResolvedValueOnce({});
+          pageAccessService.validateCanEdit.mockRejectedValueOnce(
+            new ForbiddenException(),
+          );
+        }
+        await expect(
+          controller.movePage(move, user, agentAccess),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        expect(pageService.movePage).not.toHaveBeenCalled();
+      },
+    );
   });
 
   it('rejects deleting a page outside the Agent key spaces', async () => {

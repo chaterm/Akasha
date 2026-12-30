@@ -18,6 +18,23 @@ describe('strict editor content validation', () => {
     content: [{ type: 'text', text }],
   });
 
+  it('keeps API limits separate from bounded collaborative snapshots', () => {
+    const doc = (size: number) => ({
+      type: 'doc',
+      content: [paragraph('a'.repeat(size))],
+    });
+    const options = { collaborativeSnapshot: true };
+    expect(() => normalizeEditorDocument(doc(1_000_000))).toThrow(
+      BadRequestException,
+    );
+    expect(() =>
+      normalizeEditorDocument(doc(1_000_000), options),
+    ).not.toThrow();
+    expect(() => normalizeEditorDocument(doc(5_000_000), options)).toThrow(
+      BadRequestException,
+    );
+  });
+
   it('adds schema defaults without mutating the caller snapshot', () => {
     const input: JSONContent = { type: 'doc', content: [paragraph('正文')] };
     const snapshot = structuredClone(input);
