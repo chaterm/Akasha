@@ -182,6 +182,7 @@ describe('categorizeAgentOp', () => {
   it('classifies REST capabilities and MCP tools', () => {
     expect(categorizeAgentOp('knowledge.query')).toBe('query');
     expect(categorizeAgentOp('page.content.update')).toBe('write');
+    expect(categorizeAgentOp('page.move')).toBe('write');
     expect(categorizeAgentOp('mcp:query_knowledge')).toBe('query');
     expect(categorizeAgentOp('mcp:search_attachments')).toBe('search');
     expect(categorizeAgentOp('mcp:list_spaces')).toBe('read');

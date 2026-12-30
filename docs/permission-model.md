@@ -95,6 +95,7 @@ SSO 令牌有两种验证路径：普通用户令牌，以及带 `x-iself-agent:
 | `POST /api/pages/sidebar-pages` | `page.tree.read` |
 | `POST /api/pages/create` | `page.create` |
 | `POST /api/pages/update` | `page.content.update` |
+| `POST /api/pages/move` | `page.move`（仅同空间） |
 | `POST /api/pages/delete` | `page.delete` |
 | `POST /api/pages/permission-info` | `page.permission.read` |
 | `POST /api/pages/restrict`、`remove-restriction`、`add-permission`、`update-permission`、`remove-permission` | `page.permission.manage` |
@@ -125,11 +126,21 @@ SSO 令牌有两种验证路径：普通用户令牌，以及带 `x-iself-agent:
 
 **MCP（`/mcp`）不接受 Agent 密钥**，连接时即返回 401。MCP 只支持个人密钥和 SSO 令牌。
 
-白名单之外的接口（含 `pages/restore`、`pages/move-to-space`、`pages/move`、`pages/duplicate`、`pages/permissions`、评论等）带 Agent 密钥一律 403。
+白名单之外的接口（含 `pages/restore`、`pages/move-to-space`、`pages/duplicate`、`pages/permissions`、评论等）带 Agent 密钥一律 403。
 
-> 带 Agent 密钥是**整个请求**降到白名单内，不是「只有 Agent 相关逻辑受限」。同一个人用个人密钥能调 `pages/move`，加上 Agent 密钥后同一请求会 403。客户端若把密钥固定配在所有请求上，会连本人原有的能力一起失去；要混用必须按接口决定是否发送该头。
+> 带 Agent 密钥是**整个请求**降到白名单内，不是「只有 Agent 相关逻辑受限」。同一个人用个人密钥能调 `pages/move-to-space`，加上 Agent 密钥后同一请求会 403。客户端若把密钥固定配在所有请求上，会连本人原有的能力一起失去；要混用必须按接口决定是否发送该头。
 
 > 守卫只检查声明是否存在，不校验能力名与接口实际行为是否一致。能力名只进使用统计的 `op` 字段。
+
+### Agent 同空间移动页面
+
+`POST /api/pages/move` 与侧栏拖动共用移动逻辑。请求必须带用户身份和 `x-akasha-public-key` 才适用以下 Agent 参数规则：
+
+- `pageId` 必填；`parentPageId` 和 `position` 至少提供一个。
+- `parentPageId` 指定新父页面，显式传 `null` 移至空间根目录。省略时只在当前层级排序。
+- `position` 是与侧栏拖动相同的 5～12 位排序键，不是序号。省略时排在目标层级末尾。例如 `{"pageId":"A","parentPageId":"B"}` 将 A 连同子树移到 B 的子页面末尾。
+
+源空间必须绑定到该密钥，用户须有空间页面编辑权限，并可编辑源页面和新父页面。新父页面必须在同一空间且不能是源页面自身或其后代。更换父页面会改变继承的页面限制。即便同时绑定两个空间也不允许跨空间移动。`pages/update` 仍不允许 Agent 修改页面位置。
 
 ## 空间范围
 

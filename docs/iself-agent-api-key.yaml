@@ -1,6 +1,6 @@
 api:
   name: iself Agent API Key 接口
-  description: 创建、管理 agent 用户及其空间绑定。管理接口默认仅允许工作区 owner 使用普通 SSO/JWT；绑定更新必须同时提供用户凭证和 agent API Key。
+  description: 创建、管理 agent 用户及其空间绑定，调整同一空间内的页面层级和排序。管理接口默认仅允许工作区 owner 使用普通 SSO/JWT；绑定更新必须同时提供用户凭证和 agent API Key。
   note: agent API Key 不构成身份，只圈定空间范围，必须与人类凭据（会话、SSO Token 或个人 API Key）同时提供。单独提供返回 401。
 
 authentication:
@@ -55,6 +55,44 @@ endpoints:
     body:
       spaceIds: uuid[]
     response: 更新后的绑定空间列表。
+  - method: POST
+    path: /api/pages/move
+    capability: page.move
+    description: >-
+      同一空间内移动页面及其子树或调整同级顺序，效果与侧栏拖动一致。
+      使用此接口而非 /api/pages/update。即使两个空间都已绑定，也不支持跨空间移动。
+    auth: agent + 用户凭证（会话、SSO Token 或个人 API Key 三选一）
+    headers:
+      Content-Type: application/json
+      x-akasha-public-key: Agent API Key（必填）
+      x-token: 使用 SSO 时提供原始 Token，不加 Bearer 前缀
+      Authorization: 使用个人 API Key 时提供 Bearer 凭证
+      Cookie: 使用登录会话时提供
+    permissions: >-
+      空间须已绑定到该 Agent Key。用户须有空间页面编辑权限，且能编辑源页面和新父页面。
+      新父页面不能是源页面自身或其后代。移动后按新层级继承页面权限。
+    body:
+      pageId: string，必填，待移动页面 ID
+      parentPageId: string 或 null，目标父页面 ID；显式传 null 移至根目录，省略则保留原父页面
+      position: string，5～12 位有效排序键（非数字序号）；省略则排在目标层级末尾
+    note: >-
+      携带 Agent Key 时，parentPageId 与 position 至少传一个。仅调整层级时建议省略 position。
+      精确排序时调用 POST /api/pages/sidebar-pages（根目录传 spaceId，子目录传父页面的 pageId），
+      排除待移动页面后，用 fractional-indexing-jittered 的 generateJitteredKeyBetween(prev, next)
+      按目标前后相邻页面的 position 生成新键，缺少一侧用 null。不要直接复用相邻页面的排序键。
+    examples:
+      - description: 将 A 及其子树移到 B 下，排在最后
+        body: { pageId: A, parentPageId: B }
+      - description: 将 A 移到根目录末尾
+        body: { pageId: A, parentPageId: null }
+      - description: 仅调整 A 的同级排序（示例键按实际位置替换）
+        body: { pageId: A, position: a0V12 }
+    response: HTTP 200，success 为 true；不返回页面详情，可重新查询目录确认位置。
+    errors:
+      400: 缺少目标层级和排序键、排序键无效，或试图移到自身或后代下。
+      401: 缺少有效用户身份或 Agent Key 无效。
+      403: 空间未绑定、编辑权限不足，或使用 Agent Key 调用跨空间接口 /api/pages/move-to-space。
+      404: 源页面或目标父页面不存在、已删除，或目标父页面在其他空间。
 
 errors:
   400: 空间 ID 无效、重复，或 agent API Key 名称、agent_id 为空。

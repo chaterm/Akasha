@@ -1426,10 +1426,27 @@ export class PageController {
 
   @HttpCode(HttpStatus.OK)
   @Post('move')
-  async movePage(@Body() dto: MovePageDto, @AuthUser() user: User) {
-    const movedPage = await this.pageRepo.findById(dto.pageId);
-    if (!movedPage) {
+  @AgentCallable(AgentCapability.PAGE_MOVE)
+  async movePage(
+    @Body() dto: MovePageDto,
+    @AuthUser() user: User,
+    @AgentAccess() agentAccess?: AgentAccessContext,
+  ) {
+    if (
+      dto.position === undefined &&
+      (!agentAccess || dto.parentPageId === undefined)
+    ) {
+      throw new BadRequestException('Move position is required');
+    }
+
+    const movedPage = await this.pageRepo.findById(dto.pageId, {
+      workspaceId: user.workspaceId,
+    });
+    if (!movedPage || movedPage.deletedAt) {
       throw new NotFoundException('Moved page not found');
+    }
+    if (agentAccess) {
+      await this.agentAccessService.assertPageInScope(agentAccess, movedPage);
     }
 
     const ability = await this.spaceAbility.createForUser(
@@ -1443,15 +1460,33 @@ export class PageController {
 
     await this.pageAccessService.validateCanEdit(movedPage, user);
 
-    if (dto.parentPageId && dto.parentPageId !== movedPage.parentPageId) {
-      const targetParent = await this.pageRepo.findById(dto.parentPageId);
-      if (!targetParent || targetParent.deletedAt) {
+    // Agent reorders keep the current parent; only an explicit null means root.
+    let parentPageId =
+      agentAccess && dto.parentPageId === undefined
+        ? movedPage.parentPageId
+        : dto.parentPageId;
+    if (parentPageId && parentPageId !== movedPage.parentPageId) {
+      const targetParent = await this.pageRepo.findById(parentPageId, {
+        workspaceId: movedPage.workspaceId,
+      });
+      if (
+        !targetParent ||
+        targetParent.deletedAt ||
+        targetParent.spaceId !== movedPage.spaceId
+      ) {
         throw new NotFoundException('Target parent page not found');
       }
       await this.pageAccessService.validateCanEdit(targetParent, user);
+      parentPageId = targetParent.id;
     }
 
-    return this.pageService.movePage(dto, movedPage);
+    const position =
+      dto.position ??
+      (await this.pageService.nextPagePosition(movedPage.spaceId, parentPageId));
+    return this.pageService.movePage(
+      { pageId: movedPage.id, parentPageId, position },
+      movedPage,
+    );
   }
 
   @HttpCode(HttpStatus.OK)
