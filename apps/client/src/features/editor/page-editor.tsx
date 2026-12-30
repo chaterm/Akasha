@@ -428,8 +428,8 @@ export default function PageEditor({
       },
       onUpdate({ editor }) {
         if (editor.isEmpty) return;
-        const editorJson = editor.getJSON();
-        debouncedUpdateContent(editorJson);
+        // PM documents are immutable. Serialize only the last snapshot in a burst.
+        debouncedUpdateContent(editor.state.doc);
       },
     },
     [pageId, editable, extensions],
@@ -461,16 +461,19 @@ export default function PageEditor({
   const showEmptyPageHint =
     editable && pageEditMode === PageEditMode.Edit && editorIsEmpty;
 
-  const debouncedUpdateContent = useDebouncedCallback((newContent: any) => {
-    const pageData = queryClient.getQueryData<IPage>(["pages", slugId]);
+  const debouncedUpdateContent = useDebouncedCallback(
+    (doc: Editor["state"]["doc"]) => {
+      const pageData = queryClient.getQueryData<IPage>(["pages", slugId]);
 
-    if (pageData) {
-      queryClient.setQueryData(["pages", slugId], {
-        ...pageData,
-        content: newContent,
-      });
-    }
-  }, 3000);
+      if (pageData) {
+        queryClient.setQueryData(["pages", slugId], {
+          ...pageData,
+          content: doc.toJSON(),
+        });
+      }
+    },
+    3000,
+  );
 
   const handleActiveCommentEvent = (event) => {
     const { commentId, resolved } = event.detail;

@@ -15,7 +15,13 @@ export const CONTENT_MAX_BYTES = 1_000_000;
 export const CONTENT_MAX_NODES = 200_000;
 export const CONTENT_MAX_DEPTH = 100;
 
+// A full collaborative snapshot can include thousands of cells and their
+// default attributes. Keep the stricter limits for API and block input.
+const COLLAB_MAX_BYTES = 5_000_000;
+const COLLAB_MAX_NODES = 500_000;
+
 export type NormalizeEditorOptions = {
+  collaborativeSnapshot?: boolean;
   allowNestingViolation?: boolean;
   allowStructuralViolation?: boolean;
 };
@@ -55,10 +61,10 @@ export function invalidContent(path: string, message?: string) {
   });
 }
 
-function assertBounded(raw: unknown, path: string): void {
+function assertBounded(raw: unknown, path: string, maxNodes: number): void {
   let count = 0;
   const walk = (value: any, depth: number) => {
-    if (++count > CONTENT_MAX_NODES || depth > CONTENT_MAX_DEPTH) {
+    if (++count > maxNodes || depth > CONTENT_MAX_DEPTH) {
       throw invalidContent(path);
     }
     if (value && typeof value === 'object') {
@@ -111,15 +117,22 @@ export function normalizeEditorNode(
     if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !raw.type) {
       throw invalidContent(path);
     }
-    if (Buffer.byteLength(JSON.stringify(raw)) > CONTENT_MAX_BYTES) {
+    const serialized = JSON.stringify(raw);
+    const maxBytes = options.collaborativeSnapshot
+      ? COLLAB_MAX_BYTES
+      : CONTENT_MAX_BYTES;
+    const maxNodes = options.collaborativeSnapshot
+      ? COLLAB_MAX_NODES
+      : CONTENT_MAX_NODES;
+    if (Buffer.byteLength(serialized) > maxBytes) {
       throw invalidContent(path);
     }
-    assertBounded(raw, path);
+    assertBounded(raw, path, maxNodes);
     const schema = editorSchema();
     if (!schema.nodes[raw.type]) {
       throw invalidContent(path, `Unknown node type: ${raw.type}`);
     }
-    const node = Node.fromJSON(schema, JSON.parse(JSON.stringify(raw)));
+    const node = Node.fromJSON(schema, JSON.parse(serialized));
     const nestingViolation = findNestingLimitViolation(node);
     if (nestingViolation && !options.allowNestingViolation) {
       throw invalidContent(

@@ -1,4 +1,11 @@
-import { MarkViewContent, MarkViewProps } from "@tiptap/react";
+import {
+  MarkViewContent,
+  MarkViewProps,
+  ReactMarkViewRenderer,
+  ReactRenderer,
+} from "@tiptap/react";
+import type { MarkViewRenderer } from "@tiptap/core";
+import { forwardRef, useImperativeHandle } from "react";
 import { useNavigate, useLocation, useParams } from "react-router-dom";
 import {
   IconFileDescription,
@@ -55,7 +62,61 @@ const parseInternalLink = (
   };
 };
 
-export default function LinkView(props: MarkViewProps) {
+// Keep the actual anchor and its text owned by ProseMirror. Only create a
+// React portal for the active link, not thousands of closed popovers.
+const ExistingTarget = forwardRef<
+  HTMLSpanElement,
+  { element: HTMLSpanElement }
+>(({ element }, ref) => {
+  useImperativeHandle(ref, () => element, [element]);
+  return null;
+});
+
+const standardLinkView = ReactMarkViewRenderer(LinkView);
+
+export const renderLinkView: MarkViewRenderer = (props) => {
+  const { editor, view, mark } = props;
+  const { href, internal } = mark.attrs;
+  const { isInternal } = parseInternalLink(href, internal);
+  // Preserve SPA and shared-page routing for internal links in read mode.
+  if (
+    view.state.doc.content.size < 50000 ||
+    (isInternal && !editor.isEditable)
+  ) {
+    return standardLinkView(props);
+  }
+  const dom = document.createElement("span");
+  dom.className = classes.linkWrapper;
+  const anchor = dom.appendChild(document.createElement("a"));
+  anchor.spellcheck = false;
+  anchor.href = sanitizeUrl(isInternal ? href : normalizeUrl(href));
+  if (!isInternal) {
+    anchor.target = "_blank";
+    anchor.rel = "noopener noreferrer";
+  }
+  let popup: ReactRenderer | undefined;
+  const close = () => {
+    popup?.destroy();
+    popup = undefined;
+  };
+  dom.onclick = (event) => {
+    event.stopPropagation();
+    if (!editor.isEditable) return;
+    event.preventDefault();
+    popup ??= new ReactRenderer(LinkView, {
+      editor,
+      props: { ...props, target: dom, onClose: close },
+    });
+  };
+  return { dom, contentDOM: anchor, destroy: close };
+};
+
+export default function LinkView(
+  props: MarkViewProps & {
+    target?: HTMLSpanElement;
+    onClose?: () => void;
+  },
+) {
   const { mark, editor } = props;
   const href = mark.attrs.href as string;
   const navigate = useNavigate();
@@ -66,12 +127,15 @@ export default function LinkView(props: MarkViewProps) {
 
   const [popoverState, setPopoverState] = useState<
     "closed" | "preview" | "edit"
-  >("closed");
+  >(props.target ? "preview" : "closed");
   const [linkTitle, setLinkTitle] = useState("");
   const [linkUrl, setLinkUrl] = useState("");
   const [showSearch, setShowSearch] = useState(false);
   const lastOpenState = useRef<"preview" | "edit">("preview");
-  const wrapperRef = useRef<HTMLSpanElement>(null);
+  const wrapperRef = useRef<HTMLSpanElement>(props.target ?? null);
+  useEffect(() => {
+    if (popoverState === "closed") props.onClose?.();
+  }, [popoverState, props.onClose]);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const isEditable = editor.isEditable;
   const {
@@ -383,21 +447,25 @@ export default function LinkView(props: MarkViewProps) {
       closeOnClickOutside={false}
     >
       <Popover.Target>
-        <span
-          ref={wrapperRef}
-          className={classes.linkWrapper}
-          onClick={handleClick}
-        >
-          <a
-            href={displayHref}
-            spellCheck={false}
-            onClick={(e) => e.preventDefault()}
-            target={isInternal ? undefined : "_blank"}
-            rel={isInternal ? undefined : "noopener noreferrer"}
+        {props.target ? (
+          <ExistingTarget element={props.target} />
+        ) : (
+          <span
+            ref={wrapperRef}
+            className={classes.linkWrapper}
+            onClick={handleClick}
           >
-            <MarkViewContent />
-          </a>
-        </span>
+            <a
+              href={displayHref}
+              spellCheck={false}
+              onClick={(e) => e.preventDefault()}
+              target={isInternal ? undefined : "_blank"}
+              rel={isInternal ? undefined : "noopener noreferrer"}
+            >
+              <MarkViewContent />
+            </a>
+          </span>
+        )}
       </Popover.Target>
 
       <Popover.Dropdown

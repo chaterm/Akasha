@@ -111,9 +111,9 @@ import fortran from "highlight.js/lib/languages/fortran";
 import haskell from "highlight.js/lib/languages/haskell";
 import scala from "highlight.js/lib/languages/scala";
 import mentionRenderItems from "@/features/editor/components/mention/mention-suggestion.ts";
-import { ReactNodeViewRenderer, ReactMarkViewRenderer } from "@tiptap/react";
+import { ReactNodeViewRenderer } from "@tiptap/react";
 import MentionView from "@/features/editor/components/mention/mention-view.tsx";
-import LinkView from "@/features/editor/components/link/link-view.tsx";
+import { renderLinkView } from "@/features/editor/components/link/link-view.tsx";
 import i18n from "@/i18n.ts";
 import { MarkdownClipboard } from "@/features/editor/extensions/markdown-clipboard.ts";
 import EmojiCommand from "./emoji-command";
@@ -121,6 +121,7 @@ import { countWords } from "alfaaz";
 import AutoJoiner from "@/features/editor/extensions/autojoiner.ts";
 import GlobalDragHandle from "@/features/editor/extensions/drag-handle.ts";
 import { CleanStyles } from "@/features/editor/extensions/clean-styles.ts";
+import { TableWidthRepair } from "./table-width-repair";
 import { NestingLimits } from "@/features/editor/extensions/nesting-limits.ts";
 
 const lowlight = createLowlight(common);
@@ -238,7 +239,7 @@ export const mainExtensions = [
     openOnClick: false,
   }).extend({
     addMarkView() {
-      return ReactMarkViewRenderer(LinkView);
+      return renderLinkView;
     },
   }),
   Superscript,
@@ -279,6 +280,7 @@ export const mainExtensions = [
       return ReactNodeViewRenderer(MentionView);
     },
   }),
+  TableWidthRepair,
   CustomTable.configure({
     resizable: true,
     lastColumnResizable: true,
