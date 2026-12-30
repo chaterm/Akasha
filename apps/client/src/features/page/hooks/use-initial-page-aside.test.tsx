@@ -15,13 +15,18 @@ vi.mock("@/features/comment/queries/comment-query", () => ({
 
 afterEach(() => localStorage.removeItem("currentUser"));
 
-function setup(preference?: boolean) {
+function setup(preference?: boolean, comments?: boolean) {
   const store = createStore();
   function setPreference(value?: boolean) {
     store.set(currentUserAtom, {
       user: {
         id: "user-1",
-        settings: { preferences: { openPageTocByDefault: value } },
+        settings: {
+          preferences: {
+            openPageTocByDefault: value,
+            openPageCommentsByDefault: comments,
+          },
+        },
       },
     } as ICurrentUser);
   }
@@ -39,7 +44,7 @@ function setup(preference?: boolean) {
 it.each([undefined, false])(
   "keeps the aside closed with preference %s",
   (preference) => {
-    const { state, wrapper } = setup(preference);
+    const { state, wrapper } = setup(preference, preference);
     renderHook(() => useInitialPageAside("page-1", false), { wrapper });
     expect(state()).toEqual({ tab: "", isAsideOpen: false });
   },
@@ -73,7 +78,7 @@ it("opens the contents without moving focus, only when entering a page", () => {
 });
 
 it("does not auto-open for embedded or not-yet-loaded pages", () => {
-  const { state, wrapper } = setup(true);
+  const { state, wrapper } = setup(true, true);
   renderHook(() => useInitialPageAside("page-1", true), { wrapper });
   expect(state().isAsideOpen).toBe(false);
   renderHook(() => useInitialPageAside(undefined, false), { wrapper });
@@ -96,3 +101,22 @@ it("lets an explicit comment link open the Comments tab instead", () => {
   );
   expect(state()).toEqual({ tab: "comments", isAsideOpen: true });
 });
+
+it.each([undefined, true])(
+  "opens comments once per page without moving focus (contents: %s)",
+  (toc) => {
+    const { store, state, wrapper } = setup(toc, true);
+    const { rerender } = renderHook(
+      (pageId: string) => useInitialPageAside(pageId, false),
+      { initialProps: "page-1", wrapper },
+    );
+    const comments = { tab: "comments", isAsideOpen: true, focusOnOpen: false };
+    expect(state()).toEqual(comments);
+
+    act(() => store.set(asideStateAtom, { ...comments, isAsideOpen: false }));
+    rerender("page-1");
+    expect(state().isAsideOpen).toBe(false);
+    rerender("page-2");
+    expect(state()).toEqual(comments);
+  },
+);

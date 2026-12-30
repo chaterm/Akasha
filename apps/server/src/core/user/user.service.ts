@@ -64,6 +64,14 @@ export class UserService {
       );
     }
 
+    if (typeof updateUserDto.openPageCommentsByDefault !== 'undefined') {
+      return this.userRepo.updatePreference(
+        userId,
+        'openPageCommentsByDefault',
+        updateUserDto.openPageCommentsByDefault,
+      );
+    }
+
     if (typeof updateUserDto.pageEditMode !== 'undefined') {
       return this.userRepo.updatePreference(
         userId,
