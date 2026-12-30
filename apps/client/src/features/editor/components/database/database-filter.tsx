@@ -42,10 +42,10 @@ import classes from "./database.module.css";
 const OPERATOR_LABELS: Record<DatabaseFilterOperator, string> = {
   contains: "contains",
   notContains: "does not contain",
-  is: "is",
-  isNot: "is not",
   startsWith: "starts with",
   endsWith: "ends with",
+  is: "is",
+  isNot: "is not",
   eq: "=",
   neq: "≠",
   gt: ">",
@@ -414,6 +414,10 @@ export function FilterGroupEditor({
         }
         const column = byId.get(item.columnId)!;
         const TypeIcon = COLUMN_TYPE_ICONS[column.type];
+        const operators = getDatabaseFilterOperators(column.type);
+        const operatorOptions = operators.includes(item.op)
+          ? operators
+          : [item.op, ...operators];
         return (
           <Group key={index} gap={6} wrap="nowrap">
             {prefix(index)}
@@ -435,7 +439,7 @@ export function FilterGroupEditor({
               w={112}
               aria-label={t("Condition")}
               allowDeselect={false}
-              data={getDatabaseFilterOperators(column.type).map((op) => ({
+              data={operatorOptions.map((op) => ({
                 value: op,
                 label: t(OPERATOR_LABELS[op]),
               }))}

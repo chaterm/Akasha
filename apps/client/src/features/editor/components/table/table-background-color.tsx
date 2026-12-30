@@ -1,17 +1,16 @@
 import React, { FC } from "react";
 import { IconCheck, IconPalette } from "@tabler/icons-react";
 import {
-  ActionIcon,
   ColorSwatch,
   Popover,
   Stack,
   Text,
-  Tooltip,
   UnstyledButton,
 } from "@mantine/core";
 import type { Editor } from "@tiptap/react";
 import { useEditorState } from "@tiptap/react";
 import { useTranslation } from "react-i18next";
+import { ToolbarIconButton } from "@/features/editor/components/common/toolbar-icon-button";
 
 export interface TableColorItem {
   name: string;
@@ -93,16 +92,15 @@ export const TableBackgroundColor: FC<TableBackgroundColorProps> = ({
       transitionProps={{ transition: "pop" }}
     >
       <Popover.Target>
-        <Tooltip label={t("Background color")} withArrow>
-          <ActionIcon
-            variant="subtle"
-            size="lg"
-            aria-label={t("Background color")}
-            onClick={() => setOpened(!opened)}
-          >
-            <IconPalette size={18} />
-          </ActionIcon>
-        </Tooltip>
+        <ToolbarIconButton
+          label={t("Background color")}
+          withinPortal={false}
+          withArrow
+          tooltipDisabled={opened}
+          onClick={() => setOpened(!opened)}
+        >
+          <IconPalette size={18} />
+        </ToolbarIconButton>
       </Popover.Target>
 
       <Popover.Dropdown>

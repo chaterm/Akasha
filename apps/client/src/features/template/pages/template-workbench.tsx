@@ -37,6 +37,8 @@ import { templateExtensions } from "@/features/editor/extensions/extensions";
 import { EditorBubbleMenu } from "@/features/editor/components/bubble-menu/bubble-menu";
 import { EditorLinkMenu } from "@/features/editor/components/link/link-menu";
 import TableMenu from "@/features/editor/components/table/table-menu.tsx";
+import TableCellMenu from "@/features/editor/components/table/table-cell-menu.tsx";
+import { TableHandlesLayer } from "@/features/editor/components/table/handle/table-handles-layer";
 import CalloutMenu from "@/features/editor/components/callout/callout-menu.tsx";
 import { TransclusionLookupProvider } from "@/features/editor/components/transclusion/transclusion-lookup-context";
 import {
@@ -502,6 +504,8 @@ function Workbench({
                 <EditorBubbleMenu editor={editor} templateMode />
                 <EditorLinkMenu editor={editor} />
                 <TableMenu editor={editor} />
+                <TableCellMenu editor={editor} />
+                <TableHandlesLayer editor={editor} />
                 <CalloutMenu editor={editor} />
               </>
             )}

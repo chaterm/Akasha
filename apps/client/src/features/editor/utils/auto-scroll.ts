@@ -21,7 +21,11 @@ export function autoScrollSpeed(
 }
 
 export function isDocumentScroller(scroller: HTMLElement) {
-  return scroller === document.scrollingElement || scroller === document.body;
+  return (
+    scroller === document.scrollingElement ||
+    scroller === document.documentElement ||
+    scroller === document.body
+  );
 }
 
 export function findScroller(target: HTMLElement): HTMLElement {

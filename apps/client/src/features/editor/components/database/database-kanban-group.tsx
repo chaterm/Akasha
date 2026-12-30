@@ -1,5 +1,5 @@
 import { useState, type PointerEvent } from "react";
-import { ActionIcon, Group, Popover, Text } from "@mantine/core";
+import { ActionIcon, Badge, Group, Popover, Text } from "@mantine/core";
 import {
   IconChevronsLeft,
   IconDots,
@@ -44,9 +44,18 @@ export function GroupName({
   return group.option ? (
     <OptionLabel type={column.type} option={group.option} menu />
   ) : (
-    <Text size="xs" fw={500} c="dimmed">
+    <Badge
+      component="span"
+      size="sm"
+      radius="sm"
+      variant="light"
+      color="gray"
+      tt="none"
+      fw={500}
+      className={classes.optionBadge}
+    >
       {groupLabel(column, group, t)}
-    </Text>
+    </Badge>
   );
 }
 

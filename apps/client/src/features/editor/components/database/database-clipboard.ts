@@ -10,6 +10,7 @@ import {
   normalizeDatabaseCellValue,
   parseDatabaseNumber,
   readDatabaseValue,
+  updateDatabaseView,
   type DatabaseCellValue,
   type DatabaseColumn,
   type DatabaseRowData,
@@ -186,7 +187,16 @@ export function pasteIntoTable(
   rows: DatabaseRowData[],
   columns: DatabaseColumn[],
   range: { top: number; left: number; height: number; width: number },
-): { rowIds: string[]; columnIds: string[] } | null {
+  group?: {
+    key: string;
+    values: Record<string, DatabaseCellValue>;
+    rowIds: string[];
+  },
+): {
+  rowIds: string[];
+  columnIds: string[];
+  createdRowIds: string[];
+} | null {
   let matrix = parseTSV(text).slice(0, MAX_PASTE_ROWS);
   if (matrix.length === 1 && matrix[0].length === 1) {
     const [[value]] = matrix;
@@ -217,6 +227,7 @@ export function pasteIntoTable(
   );
 
   const rowIds: string[] = [];
+  const createdRowIds: string[] = [];
   db.apply((tr, pos) => {
     for (const column of targets) {
       const options = created.get(column.id);
@@ -241,11 +252,25 @@ export function pasteIntoTable(
         values: {
           ...getDatabaseFilterDefaults(db.view.filter, db.columns),
           ...db.prepareRow?.(tr, pos),
+          ...group?.values,
           ...cells,
         },
       });
       rowIds.push(last);
+      createdRowIds.push(last);
     });
+    if (group && createdRowIds.length && !db.view.sorts.length) {
+      updateDatabaseView(tr, pos, db.view.id, {
+        cardOrder: {
+          ...db.view.cardOrder,
+          [group.key]: [...group.rowIds, ...createdRowIds],
+        },
+      });
+    }
   });
-  return { rowIds, columnIds: targets.map((column) => column.id) };
+  return {
+    rowIds,
+    columnIds: targets.map((column) => column.id),
+    createdRowIds,
+  };
 }

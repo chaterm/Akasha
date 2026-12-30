@@ -10,10 +10,15 @@ import {
 
 export { autoScrollSpeed as selectionScrollSpeed };
 
+const DRAG_THRESHOLD_PX = 4;
+
 interface SelectionDrag {
+  startX: number;
+  startY: number;
   clientX: number;
   clientY: number;
   scroller: HTMLElement;
+  moved: boolean;
 }
 
 export function useSelectionAutoScroll(editor: Editor | null) {
@@ -64,11 +69,15 @@ export function useSelectionAutoScroll(editor: Editor | null) {
 
     const tick = (now: number) => {
       frame = 0;
-      if (!drag) return;
+      if (!drag || !drag.moved) return;
       const elapsed = lastFrameAt
         ? Math.min(now - lastFrameAt, MAX_FRAME_MS)
         : 16;
       lastFrameAt = now;
+      if (view.dragging || view.state.selection.empty) {
+        frame = requestAnimationFrame(tick);
+        return;
+      }
       const { top, bottom } = bounds(drag.scroller);
       const speed = autoScrollSpeed(drag.clientY, top, bottom);
       if (!Number.isFinite(speed)) {
@@ -90,20 +99,35 @@ export function useSelectionAutoScroll(editor: Editor | null) {
       const target = event.target as HTMLElement | null;
       if (!target || !root.contains(target)) return;
       if (target.closest('[contenteditable="true"]') !== root) return;
+      const nonEditable = target.closest('[contenteditable="false"]');
+      if (nonEditable && root.contains(nonEditable)) return;
       if (target.closest("[data-drag-handle]")) return;
       drag = {
+        startX: event.clientX,
+        startY: event.clientY,
         clientX: event.clientX,
         clientY: event.clientY,
         scroller: findScroller(target),
+        moved: false,
       };
       lastFrameAt = 0;
-      if (!frame) frame = requestAnimationFrame(tick);
     };
 
     const onMouseMove = (event: MouseEvent) => {
       if (!drag) return;
       drag.clientX = event.clientX;
       drag.clientY = event.clientY;
+      if (drag.moved) return;
+      if (
+        Math.hypot(
+          event.clientX - drag.startX,
+          event.clientY - drag.startY,
+        ) < DRAG_THRESHOLD_PX
+      )
+        return;
+      drag.moved = true;
+      lastFrameAt = 0;
+      if (!frame) frame = requestAnimationFrame(tick);
     };
 
     const stop = () => {

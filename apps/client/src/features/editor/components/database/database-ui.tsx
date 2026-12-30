@@ -295,6 +295,7 @@ export function OptionBadge({
 }) {
   return (
     <Badge
+      component="span"
       size="sm"
       radius="sm"
       variant="light"
@@ -330,6 +331,7 @@ interface MenuRowProps {
   submenu?: boolean;
   danger?: boolean;
   active?: boolean;
+  disabled?: boolean;
   onClick: () => void;
 }
 
@@ -340,6 +342,7 @@ export function MenuRow({
   submenu,
   danger,
   active,
+  disabled,
   onClick,
 }: MenuRowProps) {
   return (
@@ -347,7 +350,9 @@ export function MenuRow({
       className={classes.menuRow}
       data-danger={danger || undefined}
       data-active={active || undefined}
-      onClick={onClick}
+      data-disabled={disabled || undefined}
+      disabled={disabled}
+      onClick={disabled ? undefined : onClick}
     >
       <Group gap={8} wrap="nowrap" flex={1} miw={0}>
         {RowIcon && <RowIcon size={15} className={classes.menuIcon} />}

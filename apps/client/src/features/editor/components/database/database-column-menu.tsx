@@ -2,13 +2,13 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   ActionIcon,
   Group,
-  Popover,
+  Menu,
   Switch,
   Text,
   TextInput,
 } from "@mantine/core";
 import {
-  IconLayoutAlignLeft,
+  IconAlignLeft,
   IconArrowLeft,
   IconArrowRight,
   IconCheck,
@@ -41,19 +41,20 @@ import {
 import {
   columnAlign,
   stopBubbling,
+  withoutCellAligns,
   patchView,
   setColumnSort,
   type DatabaseContext,
 } from "./database-context";
 import {
   ADDABLE_COLUMN_TYPES,
-  AlignPicker,
   COLUMN_TYPE_ICONS,
   COLUMN_TYPE_LABELS,
   MenuBack,
   MenuDivider,
   MenuRow,
 } from "./database-ui";
+import { AlignSegmented } from "./database-view-options";
 import { focusWithoutScroll } from "./database-utils";
 import classes from "./database.module.css";
 
@@ -215,16 +216,18 @@ export function ColumnMenu({
       {alignable && (
         <Group justify="space-between" px={8} py={2} wrap="nowrap">
           <Group gap={8} wrap="nowrap">
-            <IconLayoutAlignLeft size={15} className={classes.menuIcon} />
-            <Text size="sm">{t("Cell alignment")}</Text>
+            <IconAlignLeft size={15} className={classes.menuIcon} />
+            <Text size="sm">{t("Text alignment")}</Text>
           </Group>
-          <AlignPicker
+          <AlignSegmented
+            iconOnly
             value={columnAlign(db, column)}
             onChange={(align) =>
               patchView(db, {
                 columns: db.view.columns.map((entry) =>
                   entry.id === column.id ? { ...entry, align } : entry,
                 ),
+                cellAligns: withoutCellAligns(db.view.cellAligns, [column.id]),
               })
             }
           />
@@ -264,32 +267,32 @@ export function ColumnMenu({
       {!isTitle && (
         <MenuRow
           icon={IconColumnInsertLeft}
-          label={t("Insert left")}
+          label={t("Insert column left")}
           onClick={() => insert("left")}
         />
       )}
       <MenuRow
         icon={IconColumnInsertRight}
-        label={t("Insert right")}
+        label={t("Insert column right")}
         onClick={() => insert("right")}
       />
       {visibleIndex > 1 && (
         <MenuRow
           icon={IconArrowLeft}
-          label={t("Move left")}
+          label={t("Move column left")}
           onClick={() => run(() => moveColumnInView(db, column.id, -1))}
         />
       )}
       {!isTitle && visibleIndex < visible.length - 1 && (
         <MenuRow
           icon={IconArrowRight}
-          label={t("Move right")}
+          label={t("Move column right")}
           onClick={() => run(() => moveColumnInView(db, column.id, 1))}
         />
       )}
       <MenuRow
         icon={IconCopy}
-        label={t("Duplicate")}
+        label={t("Duplicate column")}
         onClick={() =>
           run(() =>
             db.apply((tr, pos) =>
@@ -396,7 +399,7 @@ export function ColumnMenu({
   );
 
   return (
-    <Popover
+    <Menu
       opened={opened}
       onChange={(next) => {
         if (!next) {
@@ -409,10 +412,10 @@ export function ColumnMenu({
       shadow="md"
       withinPortal
     >
-      <Popover.Target>{children}</Popover.Target>
-      <Popover.Dropdown {...stopBubbling} p={4} className={classes.menu}>
+      <Menu.Target>{children}</Menu.Target>
+      <Menu.Dropdown {...stopBubbling} p={4} className={classes.menu}>
         {page === "type" ? typePage : page === "format" ? formatPage : main}
-      </Popover.Dropdown>
-    </Popover>
+      </Menu.Dropdown>
+    </Menu>
   );
 }

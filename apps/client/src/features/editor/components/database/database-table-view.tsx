@@ -6,19 +6,30 @@ import {
   type KeyboardEvent,
 } from "react";
 import { ScrollArea, UnstyledButton } from "@mantine/core";
+import type { Transaction } from "@tiptap/pm/state";
 import type { CSSProperties } from "react";
 import { IconPlus } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import {
   addDatabaseColumn,
+  deleteDatabaseColumn,
+  deleteDatabaseRow,
+  moveDatabaseCard,
   moveDatabaseRow,
   setDatabaseCellValue,
+  updateDatabaseView,
+  type DatabaseAlign,
+  type DatabaseCellAligns,
   type DatabaseCellValue,
+  type DatabaseGroup,
   type DatabaseRowData,
+  type DatabaseViewPatch,
 } from "@docmost/editor-ext";
 import {
+  cellAlign,
   createRow,
   groupValues,
+  orderedGroupRowIds,
   patchView,
   useViewGroups,
   useViewRows,
@@ -35,16 +46,51 @@ import { DatabaseTableRow } from "./database-table-row";
 import { DatabaseTableGroupRow } from "./database-table-group";
 import { elementAt, hitTestList, usePointerDrag } from "./use-pointer-drag";
 import { useStickyHeader } from "./use-sticky-header";
-import { planRowMoves } from "./database-utils";
+import { moveItem, planRowMoves } from "./database-utils";
 import { pasteIntoTable, rangeToTSV } from "./database-clipboard";
-import { DatabaseBulkBar, DatabaseRangeBar } from "./database-bulk-bar";
+import { DatabaseRangeBar } from "./database-bulk-bar";
+import { DatabaseRowActionBar } from "./database-row-action-bar";
+import { DatabaseTableRowMenu } from "./database-table-row-menu";
+import { GroupName } from "./database-kanban-group";
 import classes from "./database.module.css";
 
 export interface CellPosition {
   rowId: string;
   columnId: string;
+  groupKey: string | null;
 }
 
+interface RowEntry {
+  row: DatabaseRowData;
+  groupKey: string | null;
+}
+
+function instanceKey(rowId: string, groupKey: string | null) {
+  return groupKey === null ? rowId : `${groupKey}:${rowId}`;
+}
+
+interface RowDragData {
+  rowId: string;
+  groupKey: string | null;
+}
+
+interface RowDropTarget {
+  groupKey: string | null;
+  index: number;
+}
+
+function escapeSelectorValue(value: string) {
+  return typeof CSS !== "undefined" && CSS.escape
+    ? CSS.escape(value)
+    : value.replace(/["\\]/g, "\\$&");
+}
+
+interface RowMoveState {
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+}
+
+const NO_ROW_MOVE: RowMoveState = { canMoveUp: false, canMoveDown: false };
 const GUTTER_WIDTH = 72;
 const PAGE_SIZE = 50;
 const HEADER_ROW = "__header";
@@ -80,20 +126,38 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
   const [frozen, setFrozen] = useState<string[] | null>(null);
   const [menuColumnId, setMenuColumnId] = useState<string | null>(null);
   const [liveWidths, setLiveWidths] = useState<Record<string, number>>({});
-  const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const [rowDrop, setRowDrop] = useState<RowDropTarget | null>(null);
+  const [groupDrop, setGroupDrop] = useState<number | null>(null);
   const [columnDrop, setColumnDrop] = useState<number | null>(null);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [localExpanded, setLocalExpanded] = useState<Record<string, string[]>>(
+    {},
+  );
+  const collapsed = useMemo(() => {
+    const expanded = new Set(localExpanded[db.view.id] ?? []);
+    return new Set(
+      db.view.collapsedGroups.filter(
+        (key) => db.editable || !expanded.has(key),
+      ),
+    );
+  }, [db.view.collapsedGroups, db.editable, db.view.id, localExpanded]);
   const [rangeEnd, setRangeEnd] = useState<CellPosition | null>(null);
+  const rangeDragCleanupRef = useRef<(() => void) | null>(null);
   const select = (position: CellPosition | null) => {
     setSelection(position);
     setRangeEnd(null);
   };
-  const [checked, setChecked] = useState<Set<string>>(new Set());
-  const lastChecked = useRef<string | null>(null);
   const [limits, setLimits] = useState<Record<string, number>>({});
   const limitOf = (key: string) => limits[key] ?? PAGE_SIZE;
   const sinkRef = useRef<HTMLTextAreaElement>(null);
   useStickyHeader(tableRef);
+
+  useEffect(
+    () => () => {
+      rangeDragCleanupRef.current?.();
+      rangeDragCleanupRef.current = null;
+    },
+    [],
+  );
 
   const ordered = useMemo(() => {
     if (!frozen) return viewRows;
@@ -105,42 +169,129 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
     return [...kept, ...viewRows.filter((row) => !keptIds.has(row.id))];
   }, [frozen, viewRows, db.rows]);
   const grouping = useViewGroups(db, ordered);
-  const rows = useMemo(() => {
-    const seen = new Set<string>();
-    const shown = grouping
-      ? grouping.groups
-          .filter((group) => !collapsed.has(group.key))
-          .flatMap((group) => group.rows.slice(0, limitOf(group.key)))
-      : ordered.slice(0, limitOf(""));
-    return shown.filter((row) => !seen.has(row.id) && !!seen.add(row.id));
-  }, [grouping, ordered, collapsed, limits]);
-  const pasteRows = grouping ? rows : ordered;
-
-  useEffect(() => {
-    if (!checked.size) return;
-    const ids = new Set(viewRows.map((row) => row.id));
-    if ([...checked].some((id) => !ids.has(id)))
-      setChecked(new Set([...checked].filter((id) => ids.has(id))));
-  }, [viewRows, checked]);
-
-  useEffect(() => {
-    if (!selection) return;
-    if (
-      (selection.rowId !== HEADER_ROW &&
-        !rows.some((row) => row.id === selection.rowId)) ||
-      !columns.some((c) => c.id === selection.columnId)
-    ) {
-      select(null);
-      setEditing(null);
+  const visibleEntries = useMemo<RowEntry[]>(() => {
+    if (grouping) {
+      return grouping.groups
+        .filter((group) => !collapsed.has(group.key))
+        .flatMap((group) =>
+          group.rows.slice(0, limitOf(group.key)).map((row) => ({
+            row,
+            groupKey: group.key,
+          })),
+        );
     }
-  }, [rows, columns, selection]);
+    return ordered.slice(0, limitOf("")).map((row) => ({
+      row,
+      groupKey: null,
+    }));
+  }, [grouping, ordered, collapsed, limits]);
+  const rows = useMemo(
+    () => visibleEntries.map((entry) => entry.row),
+    [visibleEntries],
+  );
+  const pasteEntries = useMemo<RowEntry[]>(
+    () =>
+      grouping
+        ? visibleEntries
+        : ordered.map((row) => ({ row, groupKey: null })),
+    [grouping, visibleEntries, ordered],
+  );
+  const pasteRows = useMemo(
+    () => pasteEntries.map((entry) => entry.row),
+    [pasteEntries],
+  );
+  const rowMoveStates = useMemo(() => {
+    const states = new Map<string, RowMoveState>();
+    if (db.view.sorts.length) return states;
+    if (grouping) {
+      for (const group of grouping.groups) {
+        const visibleCount = Math.min(
+          group.rows.length,
+          limits[group.key] ?? PAGE_SIZE,
+        );
+        group.rows.forEach((row, index) => {
+          states.set(instanceKey(row.id, group.key), {
+            canMoveUp: index > 0,
+            canMoveDown: index < visibleCount - 1,
+          });
+        });
+      }
+      return states;
+    }
+    viewRows.forEach((row, index) => {
+      states.set(instanceKey(row.id, null), {
+        canMoveUp: index > 0,
+        canMoveDown: index < viewRows.length - 1,
+      });
+    });
+    return states;
+  }, [db.view.sorts.length, grouping, limits, viewRows]);
+  const groupTargets = useMemo(
+    () =>
+      grouping
+        ? grouping.groups.map((group) => ({
+            key: group.key,
+            label: <GroupName column={grouping.column} group={group} />,
+          }))
+        : [],
+    [grouping],
+  );
 
-  const focusGrid = () => containerRef.current?.focus({ preventScroll: true });
+  useEffect(() => {
+    const positionValid = (
+      entries: RowEntry[],
+      position: CellPosition,
+    ) =>
+      (position.rowId === HEADER_ROW ||
+        entries.some(
+          (entry) =>
+            entry.row.id === position.rowId &&
+            entry.groupKey === position.groupKey,
+        )) &&
+      columns.some((column) => column.id === position.columnId);
+    if (selection && !positionValid(visibleEntries, selection)) {
+      setSelection(null);
+      setEditing(null);
+      setRangeEnd(null);
+      return;
+    }
+    if (rangeEnd && !positionValid(pasteEntries, rangeEnd)) {
+      setRangeEnd(null);
+    }
+  }, [visibleEntries, pasteEntries, columns, selection, rangeEnd]);
+
+  const focusGrid = () => {
+    containerRef.current?.focus({ preventScroll: true });
+    db.blurEditor?.();
+  };
+
+  useEffect(() => {
+    const editor = db.editor;
+    if (!editor) return;
+    const clear = () => {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        active.closest("[data-db-focus]")
+      ) {
+        return;
+      }
+      setSelection(null);
+      setRangeEnd(null);
+      setEditing(null);
+    };
+    editor.on("focus", clear);
+    editor.on("selectionUpdate", clear);
+    return () => {
+      editor.off("focus", clear);
+      editor.off("selectionUpdate", clear);
+    };
+  }, [db.editor]);
   const freeze = (extra?: {
     id: string;
     afterId: string | null | undefined;
   }) => {
-    const ids = rows.map((row) => row.id);
+    const ids = [...new Set(visibleEntries.map((entry) => entry.row.id))];
     if (extra) {
       const at =
         extra.afterId === undefined
@@ -159,11 +310,15 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
       return;
     }
     const column = columns.find((item) => item.id === position.columnId);
-    const row = rows.find((item) => item.id === position.rowId);
-    if (!db.editable || !column || !row) return;
+    const entry = visibleEntries.find(
+      (item) =>
+        item.row.id === position.rowId &&
+        item.groupKey === position.groupKey,
+    );
+    if (!db.editable || !column || !entry) return;
     select(position);
     if (column.type === "checkbox") {
-      toggleCheckbox(db, row, column);
+      toggleCheckbox(db, entry.row, column);
       return;
     }
     if (!frozen) freeze();
@@ -173,26 +328,34 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
   const move = (rowDelta: number, columnDelta: number, wrap = false) => {
     if (!columns.length) return;
     if (!selection) {
+      const first = visibleEntries[0];
       select({
-        rowId: rows[0]?.id ?? HEADER_ROW,
+        rowId: first?.row.id ?? HEADER_ROW,
         columnId: columns[0].id,
+        groupKey: first?.groupKey ?? null,
       });
       return;
     }
     let r =
       selection.rowId === HEADER_ROW
         ? -1
-        : rows.findIndex((row) => row.id === selection.rowId);
+        : visibleEntries.findIndex(
+            (entry) =>
+              entry.row.id === selection.rowId &&
+              entry.groupKey === selection.groupKey,
+          );
     let c =
       columns.findIndex((column) => column.id === selection.columnId) +
       columnDelta;
     if (wrap && c >= columns.length) [r, c] = [r + 1, 0];
     if (wrap && c < 0) [r, c] = [r - 1, columns.length - 1];
-    r = Math.min(Math.max(r + rowDelta, -1), rows.length - 1);
+    r = Math.min(Math.max(r + rowDelta, -1), visibleEntries.length - 1);
     c = Math.min(Math.max(c, 0), columns.length - 1);
+    const next = r < 0 ? null : visibleEntries[r];
     select({
-      rowId: r < 0 ? HEADER_ROW : rows[r].id,
+      rowId: next?.row.id ?? HEADER_ROW,
       columnId: columns[c].id,
+      groupKey: next?.groupKey ?? null,
     });
   };
 
@@ -200,7 +363,11 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
     if (!selection || selection.rowId === HEADER_ROW) return null;
     const end = rangeEnd ?? selection;
     const index = (position: CellPosition) => ({
-      r: pasteRows.findIndex((row) => row.id === position.rowId),
+      r: pasteEntries.findIndex(
+        (entry) =>
+          entry.row.id === position.rowId &&
+          entry.groupKey === position.groupKey,
+      ),
       c: columns.findIndex((column) => column.id === position.columnId),
     });
     const a = index(selection);
@@ -214,10 +381,17 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
     };
   };
   const range = selectedRange();
-  const rangeRows = range ? pasteRows.slice(range.top, range.bottom + 1) : [];
+  const rangeEntries = range
+    ? pasteEntries.slice(range.top, range.bottom + 1)
+    : [];
+  const rangeRows = rangeEntries.map((entry) => entry.row);
   const rangeColumns = range ? columns.slice(range.left, range.right + 1) : [];
   const multiCell = rangeRows.length * rangeColumns.length > 1;
-  const rangeRowIds = new Set(multiCell ? rangeRows.map((row) => row.id) : []);
+  const rangeRowKeys = new Set(
+    multiCell
+      ? rangeEntries.map((entry) => instanceKey(entry.row.id, entry.groupKey))
+      : [],
+  );
   const rangeColumnIds = new Set(rangeColumns.map((column) => column.id));
 
   const extend = (rowDelta: number, columnDelta: number) => {
@@ -225,10 +399,13 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
     const end = rangeEnd ?? selection;
     const r = Math.min(
       Math.max(
-        pasteRows.findIndex((row) => row.id === end.rowId) + rowDelta,
+        pasteEntries.findIndex(
+          (entry) =>
+            entry.row.id === end.rowId && entry.groupKey === end.groupKey,
+        ) + rowDelta,
         0,
       ),
-      pasteRows.length - 1,
+      pasteEntries.length - 1,
     );
     const c = Math.min(
       Math.max(
@@ -238,7 +415,11 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
       columns.length - 1,
     );
     if (r < 0 || c < 0) return;
-    setRangeEnd({ rowId: pasteRows[r].id, columnId: columns[c].id });
+    setRangeEnd({
+      rowId: pasteEntries[r].row.id,
+      columnId: columns[c].id,
+      groupKey: pasteEntries[r].groupKey,
+    });
   };
 
   const clearRange = () =>
@@ -264,22 +445,73 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
 
   const paste = (text: string) => {
     if (!range || !db.editable) return;
-    const result = pasteIntoTable(db, text, pasteRows, columns, {
-      top: range.top,
-      left: range.left,
-      height: range.bottom - range.top + 1,
-      width: range.right - range.left + 1,
-    });
+    const rangeTopEntry = pasteEntries[range.top];
+    const anchorGroupKey = grouping
+      ? (rangeTopEntry?.groupKey ?? selection?.groupKey ?? null)
+      : null;
+    const anchorGroup =
+      grouping && anchorGroupKey !== null
+        ? (grouping.groups.find((group) => group.key === anchorGroupKey) ??
+          null)
+        : null;
+    const anchorRowIds = anchorGroup
+      ? orderedGroupRowIds(db, anchorGroup.key)
+      : [];
+    const result = pasteIntoTable(
+      db,
+      text,
+      pasteRows,
+      columns,
+      {
+        top: range.top,
+        left: range.left,
+        height: range.bottom - range.top + 1,
+        width: range.right - range.left + 1,
+      },
+      grouping && anchorGroup
+        ? {
+            key: anchorGroup.key,
+            values: groupValues(grouping.column, anchorGroup),
+            rowIds: anchorRowIds,
+          }
+        : undefined,
+    );
     if (!result?.rowIds.length) return;
-    const shown = range.top + result.rowIds.length;
-    if (!grouping && shown > limitOf(""))
-      setLimits((current) => ({ ...current, "": shown }));
-    setSelection({ rowId: result.rowIds[0], columnId: result.columnIds[0] });
+    if (grouping) {
+      const created = result.createdRowIds.length;
+      if (created > 0 && anchorGroup && anchorGroupKey !== null) {
+        const needed = anchorRowIds.length + created;
+        setLimits((current) => ({
+          ...current,
+          [anchorGroupKey]: Math.max(
+            current[anchorGroupKey] ?? PAGE_SIZE,
+            needed,
+          ),
+        }));
+      }
+    } else {
+      const shown = range.top + result.rowIds.length;
+      if (shown > limitOf(""))
+        setLimits((current) => ({ ...current, "": shown }));
+    }
+    const lastEntry = pasteEntries[range.top + result.rowIds.length - 1];
+    const firstGroupKey = grouping
+      ? (rangeTopEntry?.groupKey ?? anchorGroupKey)
+      : null;
+    const lastGroupKey = grouping
+      ? (lastEntry?.groupKey ?? anchorGroupKey)
+      : null;
+    setSelection({
+      rowId: result.rowIds[0],
+      columnId: result.columnIds[0],
+      groupKey: firstGroupKey,
+    });
     setRangeEnd(
       result.rowIds.length * result.columnIds.length > 1
         ? {
             rowId: result.rowIds[result.rowIds.length - 1],
             columnId: result.columnIds[result.columnIds.length - 1],
+            groupKey: lastGroupKey,
           }
         : null,
     );
@@ -298,20 +530,32 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
     side: { afterRowId?: string; beforeRowId?: string } = {},
     values?: Record<string, DatabaseCellValue>,
     groupKey = "",
+    extra?: (tr: Transaction, pos: number, rowId: string) => void,
+    minLimit = 0,
   ) => {
-    const id = createRow(db, { ...side, values });
+    const id = createRow(db, { ...side, values }, extra);
     if (!id) return;
     setLimits((current) => ({
       ...current,
-      [groupKey]: (current[groupKey] ?? PAGE_SIZE) + 1,
+      [groupKey]: Math.max((current[groupKey] ?? PAGE_SIZE) + 1, minLimit),
     }));
+    const targetGroupKey = grouping && groupKey ? groupKey : null;
     const afterId = side.beforeRowId
-      ? (rows[rows.findIndex((row) => row.id === side.beforeRowId) - 1]?.id ??
-        null)
+      ? (visibleEntries[
+          visibleEntries.findIndex(
+            (entry) =>
+              entry.row.id === side.beforeRowId &&
+              entry.groupKey === targetGroupKey,
+          ) - 1
+        ]?.row.id ?? null)
       : side.afterRowId;
     freeze({ id, afterId });
     if (!columns.length) return;
-    select({ rowId: id, columnId: columns[0].id });
+    select({
+      rowId: id,
+      columnId: columns[0].id,
+      groupKey: targetGroupKey,
+    });
     setEditing({});
   };
 
@@ -349,10 +593,15 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
     }
     if (mod && key === "a" && pasteRows.length && columns.length) {
       handled();
-      setSelection({ rowId: pasteRows[0].id, columnId: columns[0].id });
+      setSelection({
+        rowId: pasteEntries[0].row.id,
+        columnId: columns[0].id,
+        groupKey: pasteEntries[0].groupKey,
+      });
       setRangeEnd({
-        rowId: pasteRows[pasteRows.length - 1].id,
+        rowId: pasteEntries[pasteEntries.length - 1].row.id,
         columnId: columns[columns.length - 1].id,
+        groupKey: pasteEntries[pasteEntries.length - 1].groupKey,
       });
       return;
     }
@@ -366,10 +615,6 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
           handled();
           return select(null);
         }
-        if (checked.size) {
-          handled();
-          setChecked(new Set());
-        }
         return;
     }
     if (!selection || !db.editable) return;
@@ -381,9 +626,9 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
       return;
     }
     if (event.key === "Enter") {
+      if (event.shiftKey) return;
       handled();
-      if (event.shiftKey) addRow({ afterRowId: selection.rowId });
-      else startEdit(selection);
+      startEdit(selection);
     } else if (event.key === "Backspace" || event.key === "Delete") {
       handled();
       clearRange();
@@ -403,22 +648,91 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
     }
   };
 
-  const dragBlocked = grouping
-    ? t("Remove grouping to reorder rows")
-    : db.view.sorts.length
+  const moveBlocked = db.view.sorts.length
+    ? t("Remove sorting to reorder rows")
+    : null;
+  const dragBlocked =
+    !grouping && db.view.sorts.length
       ? t("Remove sorting to reorder rows")
       : null;
-  const canDragRows = db.editable && !dragBlocked;
-  const rowDrag = usePointerDrag<string>({
-    onMove: (_, x, y) => setDropIndex(visibleDropIndex(x, y)),
-    onDrop: (rowId, x, y) => {
-      setDropIndex(null);
-      const index = visibleDropIndex(x, y);
-      if (index === null) return;
-      const before = beforeRowIdAt(index);
-      db.apply((tr, pos) => moveDatabaseRow(tr, pos, rowId, before));
+  const rowDrag = usePointerDrag<RowDragData>({
+    onMove: (drag, x, y) => setRowDrop(rowDropTargetAt(drag, x, y)),
+    onDrop: (drag, x, y) => {
+      setRowDrop(null);
+      const target = rowDropTargetAt(drag, x, y);
+      if (!target) return;
+      if (!grouping) {
+        const before = beforeRowIdAt(target.index);
+        db.apply((tr, pos) =>
+          moveDatabaseRow(tr, pos, drag.rowId, before),
+        );
+        return;
+      }
+      if (target.groupKey === null) return;
+      const group = grouping.groups.find(
+        (item) => item.key === target.groupKey,
+      );
+      if (!group) return;
+      const sorted = db.view.sorts.length > 0;
+      if (sorted && target.groupKey === drag.groupKey) return;
+      const visible = group.rows
+        .slice(0, limitOf(group.key))
+        .filter((row) => row.id !== drag.rowId);
+      const withoutDragged = group.rows.filter(
+        (row) => row.id !== drag.rowId,
+      );
+      const beforeRowId =
+        (target.index < visible.length
+          ? visible[target.index]
+          : withoutDragged[visible.length]
+        )?.id ?? null;
+      if (!sorted && target.index >= limitOf(group.key)) {
+        setLimits((current) => ({
+          ...current,
+          [group.key]: target.index + 1,
+        }));
+      }
+      db.apply((tr, pos) =>
+        moveDatabaseCard(tr, pos, db.view.id, {
+          rowId: drag.rowId,
+          fromKey: drag.groupKey ?? "",
+          toKey: target.groupKey,
+          beforeRowId,
+        }),
+      );
     },
-    onCancel: () => setDropIndex(null),
+    onCancel: () => setRowDrop(null),
+    scrollContainer: () => viewportRef.current,
+    cursor: "grabbing",
+  });
+
+  const groupDrag = usePointerDrag<string>({
+    onMove: (_, x, y) =>
+      setGroupDrop(
+        hitTestList(containerRef.current, "tr[data-group-key]", "y", x, y),
+      ),
+    onDrop: (key, x, y) => {
+      setGroupDrop(null);
+      if (!grouping) return;
+      const to = hitTestList(
+        containerRef.current,
+        "tr[data-group-key]",
+        "y",
+        x,
+        y,
+      );
+      const keys = grouping.groups.map((group) => group.key);
+      const from = keys.indexOf(key);
+      if (from < 0 || to === from || to === from + 1) return;
+      const reordered = moveItem(keys, from, to);
+      patchView(db, {
+        groupOrder: [
+          ...reordered,
+          ...grouping.allKeys.filter((item) => !reordered.includes(item)),
+        ],
+      });
+    },
+    onCancel: () => setGroupDrop(null),
     scrollContainer: () => viewportRef.current,
     cursor: "grabbing",
   });
@@ -461,6 +775,49 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
     return index < 0 ? null : index + (y > rect.top + rect.height / 2 ? 1 : 0);
   }
 
+  function groupedDropTarget(
+    drag: RowDragData,
+    x: number,
+    y: number,
+  ): RowDropTarget | null {
+    const container = containerRef.current;
+    if (!container) return null;
+    const element = elementAt(
+      x,
+      y,
+      "tr[data-row-id], tr[data-group-key], tr[data-row-group]",
+    );
+    if (!element || !container.contains(element)) return null;
+    const groupKey =
+      element.dataset.rowGroup ?? element.dataset.groupKey ?? null;
+    if (groupKey === null) return null;
+    const rowElements = [
+      ...container.querySelectorAll<HTMLElement>(
+        `tr[data-row-id][data-row-group="${escapeSelectorValue(groupKey)}"]`,
+      ),
+    ].filter((rowElement) => rowElement.dataset.rowId !== drag.rowId);
+    const index = rowElements.findIndex((rowElement) => {
+      const rect = rowElement.getBoundingClientRect();
+      return y < rect.top + rect.height / 2;
+    });
+    return { groupKey, index: index < 0 ? rowElements.length : index };
+  }
+
+  function rowDropTargetAt(
+    drag: RowDragData,
+    x: number,
+    y: number,
+  ): RowDropTarget | null {
+    if (!grouping) {
+      const index = visibleDropIndex(x, y);
+      return index === null ? null : { groupKey: null, index };
+    }
+    const target = groupedDropTarget(drag, x, y);
+    if (!target) return null;
+    if (db.view.sorts.length && target.groupKey === drag.groupKey) return null;
+    return target;
+  }
+
   function beforeRowIdAt(index: number): string | null {
     if (index < rows.length) return rows[index].id;
     const docIndex = db.rows.findIndex(
@@ -479,55 +836,402 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
   const tableWidth = GUTTER_WIDTH + dataWidth;
   const addColumnWidth = db.editable ? ADD_COLUMN_WIDTH : 0;
 
-  const toggleGroup = (key: string) =>
-    setCollapsed((current) => {
-      const next = new Set(current);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
+  const toggleGroup = (key: string) => {
+    if (!db.editable) {
+      setLocalExpanded((current) => {
+        const list = current[db.view.id] ?? [];
+        if (list.includes(key)) return current;
+        return { ...current, [db.view.id]: [...list, key] };
+      });
+      return;
+    }
+    patchView(db, {
+      collapsedGroups: collapsed.has(key)
+        ? db.view.collapsedGroups.filter((item) => item !== key)
+        : [...db.view.collapsedGroups, key],
     });
+  };
+
+  const addRowToGroup = (group: DatabaseGroup) => {
+    if (!grouping || !db.editable) return;
+    const values = groupValues(grouping.column, group);
+    const minLimit = group.rows.length + 1;
+    addRow(
+      {},
+      values,
+      group.key,
+      (tr, pos, newId) => {
+        const patch: DatabaseViewPatch = {};
+        if (!db.view.sorts.length) {
+          const ids = orderedGroupRowIds(db, group.key);
+          ids.push(newId);
+          patch.cardOrder = { ...db.view.cardOrder, [group.key]: ids };
+        }
+        if (db.view.collapsedGroups.includes(group.key)) {
+          patch.collapsedGroups = db.view.collapsedGroups.filter(
+            (key) => key !== group.key,
+          );
+        }
+        if (Object.keys(patch).length)
+          updateDatabaseView(tr, pos, db.view.id, patch);
+      },
+      minLimit,
+    );
+  };
+
+  const insertRowNear = (
+    rowId: string,
+    groupKey: string | null,
+    side: "above" | "below",
+  ) => {
+    const group =
+      grouping && groupKey !== null
+        ? grouping.groups.find((item) => item.key === groupKey)
+        : null;
+    const values =
+      grouping && group ? groupValues(grouping.column, group) : undefined;
+    const placeInGroup =
+      grouping && group && !db.view.sorts.length
+        ? (tr: Transaction, pos: number, newId: string) => {
+            const ids = orderedGroupRowIds(db, group.key);
+            const index = ids.indexOf(rowId);
+            const at =
+              index < 0
+                ? side === "above"
+                  ? 0
+                  : ids.length
+                : index + (side === "below" ? 1 : 0);
+            ids.splice(at, 0, newId);
+            updateDatabaseView(tr, pos, db.view.id, {
+              cardOrder: {
+                ...db.view.cardOrder,
+                [groupKey ?? ""]: ids,
+              },
+            });
+          }
+        : undefined;
+    addRow(
+      side === "above" ? { beforeRowId: rowId } : { afterRowId: rowId },
+      values,
+      groupKey ?? "",
+      placeInGroup,
+    );
+  };
+
+  const moveRowBy = (
+    rowId: string,
+    groupKey: string | null,
+    direction: "up" | "down",
+  ) => {
+    if (grouping) {
+      const group =
+        groupKey !== null
+          ? grouping.groups.find((item) => item.key === groupKey)
+          : undefined;
+      if (!group) return;
+      const rows = group.rows;
+      const index = rows.findIndex((row) => row.id === rowId);
+      if (index < 0) return;
+      const visibleCount = Math.min(rows.length, limitOf(group.key));
+      let beforeRowId: string | null;
+      if (direction === "up") {
+        if (index <= 0) return;
+        beforeRowId = rows[index - 1].id;
+      } else {
+        if (index >= visibleCount - 1) return;
+        beforeRowId = rows[index + 2]?.id ?? null;
+      }
+      db.apply((tr, pos) =>
+        moveDatabaseCard(tr, pos, db.view.id, {
+          rowId,
+          fromKey: group.key,
+          toKey: group.key,
+          beforeRowId,
+        }),
+      );
+      return;
+    }
+    const moves = planRowMoves(
+      db.rows.map((row) => row.id),
+      viewRows.map((row) => row.id),
+      new Set([rowId]),
+      direction,
+    );
+    if (!moves.length) return;
+    db.apply((tr, pos) => {
+      for (const move of moves)
+        moveDatabaseRow(tr, pos, move.rowId, move.beforeRowId);
+    });
+  };
+
+  const clearRowValues = (rowId: string) => {
+    db.apply((tr, pos) => {
+      for (const column of db.columns)
+        setDatabaseCellValue(tr, pos, rowId, column.id, null);
+    });
+  };
+
+  const deleteRowById = (rowId: string) => {
+    db.apply((tr, pos) => deleteDatabaseRow(tr, pos, rowId));
+  };
+
+  const clearCell = (rowId: string, columnId: string) => {
+    db.apply((tr, pos) =>
+      setDatabaseCellValue(tr, pos, rowId, columnId, null),
+    );
+  };
+
+  const setCellsAlign = (
+    rowsToAlign: DatabaseRowData[],
+    columnsToAlign: { id: string }[],
+    align: DatabaseAlign,
+  ) => {
+    const next: DatabaseCellAligns = {};
+    for (const [rowId, map] of Object.entries(db.view.cellAligns ?? {})) {
+      next[rowId] = { ...map };
+    }
+    for (const row of rowsToAlign) {
+      next[row.id] = { ...(next[row.id] ?? {}) };
+      for (const column of columnsToAlign) next[row.id][column.id] = align;
+    }
+    patchView(db, { cellAligns: next });
+  };
+
+  const addColumnRelative = (columnId: string, side: "left" | "right") => {
+    if (side === "left" && columnId === db.columns[0]?.id) return;
+    db.apply((tr, pos) => {
+      addDatabaseColumn(
+        tr,
+        pos,
+        { name: t("Text"), type: "text" },
+        { anchorId: columnId, side },
+      );
+    });
+  };
+
+  const deleteColumnById = (columnId: string) => {
+    if (columnId === db.columns[0]?.id) return;
+    db.apply((tr, pos) => deleteDatabaseColumn(tr, pos, columnId));
+    select(null);
+    focusGrid();
+  };
+
+  const duplicateRow = (rowId: string, groupKey: string | null) => {
+    const source = db.rows.find((row) => row.id === rowId);
+    if (!source) return;
+    const sourceGroup =
+      grouping && groupKey !== null
+        ? (grouping.groups.find((group) => group.key === groupKey) ?? null)
+        : null;
+    const targetKey = sourceGroup?.key ?? "";
+    const id = createRow(
+      db,
+      { afterRowId: rowId, values: { ...source.values } },
+      (tr, pos, newId) => {
+        if (!grouping || db.view.sorts.length) return;
+        const ids = sourceGroup
+          ? orderedGroupRowIds(db, sourceGroup.key)
+          : [];
+        const at = ids.indexOf(rowId);
+        ids.splice(at < 0 ? ids.length : at + 1, 0, newId);
+        updateDatabaseView(tr, pos, db.view.id, {
+          cardOrder: { ...db.view.cardOrder, [targetKey]: ids },
+        });
+      },
+    );
+    if (!id) return;
+    setLimits((current) => ({
+      ...current,
+      [targetKey]: (current[targetKey] ?? PAGE_SIZE) + 1,
+    }));
+  };
+
+  const moveRowToGroup = (
+    rowId: string,
+    fromKey: string | null,
+    toKey: string,
+  ) => {
+    if (!grouping) return;
+    const sourceKey = fromKey ?? "";
+    if (sourceKey === toKey) return;
+    db.apply((tr, pos) =>
+      moveDatabaseCard(tr, pos, db.view.id, {
+        rowId,
+        fromKey: sourceKey,
+        toKey,
+        beforeRowId: null,
+      }),
+    );
+  };
+
+  const deleteRangeRows = () => {
+    const ids = [...new Set(rangeRows.map((row) => row.id))];
+    if (!ids.length) return;
+    db.apply((tr, pos) => {
+      for (const id of ids) deleteDatabaseRow(tr, pos, id);
+    });
+    select(null);
+    focusGrid();
+  };
+
+  const deleteRangeColumns = () => {
+    const titleId = db.columns[0]?.id;
+    const ids = rangeColumns
+      .filter((column) => column.id !== titleId)
+      .map((column) => column.id);
+    if (!ids.length) return;
+    db.apply((tr, pos) => {
+      for (const id of ids) deleteDatabaseColumn(tr, pos, id);
+    });
+    select(null);
+    focusGrid();
+  };
+
+  const selectedColumn =
+    selection && selection.rowId !== HEADER_ROW
+      ? (columns.find((column) => column.id === selection.columnId) ?? null)
+      : null;
+  const selectedEntry =
+    selection && selection.rowId !== HEADER_ROW
+      ? (visibleEntries.find(
+          (entry) =>
+            entry.row.id === selection.rowId &&
+            entry.groupKey === selection.groupKey,
+        ) ?? null)
+      : null;
+  const selectedRow = selectedEntry?.row ?? null;
+  const selectedGroupKey = grouping ? (selectedEntry?.groupKey ?? null) : null;
+  const rowActionsVisible =
+    !!selectedRow &&
+    !!selectedColumn &&
+    db.editable &&
+    !editing &&
+    !multiCell &&
+    !rowDrag.dragging &&
+    !groupDrag.dragging &&
+    !columnDrag.dragging;
+  const rowMoveState = (rowId: string, groupKey: string | null) =>
+    rowMoveStates.get(instanceKey(rowId, groupKey)) ?? NO_ROW_MOVE;
+  const selectedMoveState = selectedRow
+    ? rowMoveState(selectedRow.id, selectedGroupKey)
+    : NO_ROW_MOVE;
+  const rangeAlignSet = new Set(
+    rangeRows.flatMap((row) =>
+      rangeColumns.map((column) => cellAlign(db, row.id, column)),
+    ),
+  );
+  const rangeAlign =
+    rangeAlignSet.size === 1 ? [...rangeAlignSet][0] : null;
+  const selectedCellAlign =
+    selectedRow && selectedColumn
+      ? cellAlign(db, selectedRow.id, selectedColumn)
+      : null;
+  const canDeleteRangeColumns = rangeColumns.some(
+    (column) => column.id !== db.columns[0]?.id,
+  );
 
   const renderRow = (
     row: DatabaseRowData,
     number: number,
     key: string,
-    index: number,
-  ) => (
+    options: { groupKey: string | null; dropBefore: boolean },
+  ) => {
+    const rowMove = rowMoveState(row.id, options.groupKey);
+    const selected =
+      selection?.rowId === row.id &&
+      selection.groupKey === options.groupKey;
+    const rangeSelected = rangeRowKeys.has(
+      instanceKey(row.id, options.groupKey),
+    );
+    return (
     <DatabaseTableRow
       key={key}
       db={db}
       row={row}
       rowNumber={db.view.showRowNumbers ? number : null}
       columns={columns}
-      selection={selection?.rowId === row.id ? selection.columnId : null}
-      rangeColumns={rangeRowIds.has(row.id) ? rangeColumnIds : null}
+      selection={!multiCell && selected ? selection!.columnId : null}
+      rangeColumns={rangeSelected ? rangeColumnIds : null}
       wrapColumns={wrapColumns}
-      checked={checked.has(row.id)}
-      checking={checked.size > 0}
-      onCheck={(shiftKey) => toggleCheck(row.id, shiftKey)}
-      editing={selection?.rowId === row.id && editing ? editing : null}
-      dragging={rowDrag.dragging === row.id}
-      dropBefore={dropIndex === index}
+      editing={selected && editing ? editing : null}
+      dragging={
+        rowDrag.dragging?.rowId === row.id &&
+        rowDrag.dragging.groupKey === options.groupKey
+      }
+      rowGroup={options.groupKey}
+      dropBefore={options.dropBefore}
       canDrag={db.editable}
       dragBlocked={dragBlocked}
+      rowMenu={
+        db.editable ? (
+          <DatabaseTableRowMenu
+            onAlign={(align) => setCellsAlign([row], columns, align)}
+            canMoveUp={rowMove.canMoveUp}
+            canMoveDown={rowMove.canMoveDown}
+            moveBlocked={moveBlocked}
+            onInsertAbove={() =>
+              insertRowNear(row.id, options.groupKey, "above")
+            }
+            onInsertBelow={() =>
+              insertRowNear(row.id, options.groupKey, "below")
+            }
+            onMoveUp={() => moveRowBy(row.id, options.groupKey, "up")}
+            onMoveDown={() => moveRowBy(row.id, options.groupKey, "down")}
+            onClearRow={() => clearRowValues(row.id)}
+            onDuplicateRow={() => duplicateRow(row.id, options.groupKey)}
+            groups={groupTargets}
+            currentGroupKey={options.groupKey}
+            onMoveToGroup={(groupKey) =>
+              moveRowToGroup(row.id, options.groupKey, groupKey)
+            }
+            onDeleteRow={() => deleteRowById(row.id)}
+            className={
+              db.view.showRowNumbers
+                ? `${classes.openButton} ${classes.hoverAction}`
+                : classes.hoverAction
+            }
+            size={db.view.showRowNumbers ? "xs" : "sm"}
+          />
+        ) : undefined
+      }
       onCellMouseDown={(columnId, shiftKey) => {
         focusGrid();
         if (shiftKey && selection && selection.rowId !== HEADER_ROW) {
-          setRangeEnd({ rowId: row.id, columnId });
+          setRangeEnd({
+            rowId: row.id,
+            columnId,
+            groupKey: options.groupKey,
+          });
           return;
         }
-        select({ rowId: row.id, columnId });
+        const position: CellPosition = {
+          rowId: row.id,
+          columnId,
+          groupKey: options.groupKey,
+        };
+        select(position);
         const column = columns.find((item) => item.id === columnId);
-        if (column?.type === "checkbox") startEdit({ rowId: row.id, columnId });
-        else startRangeDrag({ rowId: row.id, columnId });
+        if (column?.type === "checkbox") startEdit(position);
+        else startRangeDrag(position);
       }}
-      onCellDoubleClick={(columnId) => startEdit({ rowId: row.id, columnId })}
+      onCellDoubleClick={(columnId) =>
+        startEdit({
+          rowId: row.id,
+          columnId,
+          groupKey: options.groupKey,
+        })
+      }
       onEditDone={finishEdit}
       onGripPointerDown={(event) =>
-        rowDrag.onPointerDown(event, row.id, event.currentTarget.closest("tr"))
+        rowDrag.onPointerDown(
+          event,
+          { rowId: row.id, groupKey: options.groupKey },
+          event.currentTarget.closest("tr"),
+        )
       }
     />
-  );
+    );
+  };
 
   const startRangeDrag = (anchor: CellPosition) => {
     const onMove = (event: globalThis.MouseEvent) => {
@@ -536,52 +1240,31 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
         event.clientY,
         "td[data-column-id]",
       );
-      const rowId =
-        cell?.closest<HTMLElement>("tr[data-row-id]")?.dataset.rowId;
+      const rowElement = cell?.closest<HTMLElement>("tr[data-row-id]");
+      const rowId = rowElement?.dataset.rowId;
       const columnId = cell?.dataset.columnId;
       if (!rowId || !columnId || !containerRef.current?.contains(cell)) return;
+      const groupKey = rowElement?.dataset.rowGroup ?? null;
       setRangeEnd(
-        rowId === anchor.rowId && columnId === anchor.columnId
+        rowId === anchor.rowId &&
+          groupKey === anchor.groupKey &&
+          columnId === anchor.columnId
           ? null
-          : { rowId, columnId },
+          : { rowId, columnId, groupKey },
       );
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      if (rangeDragCleanupRef.current === cleanup)
+        rangeDragCleanupRef.current = null;
     };
+    const onUp = () => cleanup();
+    rangeDragCleanupRef.current?.();
+    rangeDragCleanupRef.current = cleanup;
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
   };
-
-  const toggleCheck = (rowId: string, shiftKey: boolean) => {
-    const next = new Set(checked);
-    const anchor = lastChecked.current;
-    const from = anchor ? rows.findIndex((row) => row.id === anchor) : -1;
-    const to = rows.findIndex((row) => row.id === rowId);
-    if (shiftKey && from >= 0 && to >= 0) {
-      const on = !checked.has(rowId);
-      for (const row of rows.slice(Math.min(from, to), Math.max(from, to) + 1))
-        if (on) next.add(row.id);
-        else next.delete(row.id);
-    } else if (next.has(rowId)) next.delete(rowId);
-    else next.add(rowId);
-    lastChecked.current = rowId;
-    setChecked(next);
-  };
-  const checkState: "none" | "some" | "all" = !checked.size
-    ? "none"
-    : viewRows.every((row) => checked.has(row.id))
-      ? "all"
-      : "some";
-  const checkedRows = viewRows.filter((row) => checked.has(row.id));
-  const planMoves = (direction: "up" | "down") =>
-    planRowMoves(
-      db.rows.map((row) => row.id),
-      viewRows.map((row) => row.id),
-      checked,
-      direction,
-    );
 
   const wrapColumns = new Set(
     db.view.columns.filter((entry) => entry.wrap).map((entry) => entry.id),
@@ -591,7 +1274,11 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
     const limit = limitOf(key);
     if (total <= limit) return null;
     return (
-      <tr key={`more:${key}`} className={classes.loadMoreRow}>
+      <tr
+        key={`more:${key}`}
+        className={classes.loadMoreRow}
+        data-row-group={key || undefined}
+      >
         <td className={classes.gutterCell} />
         <td colSpan={columns.length + (db.view.showRowNumbers ? 1 : 0)}>
           <UnstyledButton
@@ -617,46 +1304,6 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
 
   return (
     <div className={classes.tableView}>
-      {checkedRows.length > 0 ? (
-        <DatabaseBulkBar
-          db={db}
-          rows={checkedRows}
-          onClear={() => setChecked(new Set())}
-          moveBlocked={dragBlocked}
-          canMoveUp={planMoves("up").length > 0}
-          canMoveDown={planMoves("down").length > 0}
-          onMove={(direction) => {
-            const moves = planMoves(direction);
-            db.apply((tr, pos) => {
-              for (const move of moves)
-                moveDatabaseRow(tr, pos, move.rowId, move.beforeRowId);
-            });
-          }}
-          onInsert={(side) =>
-            addRow(
-              side === "above"
-                ? { beforeRowId: checkedRows[0].id }
-                : { afterRowId: checkedRows[checkedRows.length - 1].id },
-            )
-          }
-        />
-      ) : (
-        multiCell &&
-        db.editable &&
-        !editing && (
-          <DatabaseRangeBar
-            count={rangeRows.length * rangeColumns.length}
-            onClearValues={() => {
-              clearRange();
-              focusGrid();
-            }}
-            onCancel={() => {
-              select(null);
-              focusGrid();
-            }}
-          />
-        )
-      )}
       <ScrollArea
         ref={containerRef}
         viewportRef={viewportRef}
@@ -728,14 +1375,6 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
                   selection?.rowId === HEADER_ROW ? selection.columnId : null
                 }
                 draggingColumnId={columnDrag.dragging}
-                checkState={checkState}
-                onCheckAll={() =>
-                  setChecked(
-                    checkState === "all"
-                      ? new Set()
-                      : new Set(viewRows.map((row) => row.id)),
-                  )
-                }
                 onColumnPointerDown={(event, column) =>
                   columnDrag.onPointerDown(
                     event,
@@ -748,8 +1387,24 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
                 {grouping
                   ? (() => {
                       let number = 0;
-                      return grouping.groups.flatMap((group) => {
+                      const sorted = db.view.sorts.length > 0;
+                      return grouping.groups.flatMap((group, groupIndex) => {
                         const open = !collapsed.has(group.key);
+                        const visibleRows = open
+                          ? group.rows.slice(0, limitOf(group.key))
+                          : [];
+                        let position = 0;
+                        const entries = visibleRows.map((row) => {
+                          const draggedHere =
+                            rowDrag.dragging?.rowId === row.id &&
+                            rowDrag.dragging.groupKey === group.key;
+                          return {
+                            row,
+                            position: draggedHere ? -1 : position++,
+                          };
+                        });
+                        const target =
+                          rowDrop?.groupKey === group.key ? rowDrop : null;
                         return [
                           <DatabaseTableGroupRow
                             key={`group:${group.key}`}
@@ -760,26 +1415,57 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
                               columns.length + (db.view.showRowNumbers ? 1 : 0)
                             }
                             collapsed={!open}
+                            dropTarget={!!target}
+                            dragging={groupDrag.dragging === group.key}
+                            dropBefore={groupDrop === groupIndex}
+                            dropAfter={
+                              groupDrop === grouping.groups.length &&
+                              groupIndex === grouping.groups.length - 1
+                            }
                             onToggle={() => toggleGroup(group.key)}
-                            onAdd={() =>
-                              addRow(
-                                {},
-                                groupValues(grouping.column, group),
+                            onGripPointerDown={(event) =>
+                              groupDrag.onPointerDown(
+                                event,
                                 group.key,
+                                event.currentTarget.closest("tr"),
                               )
                             }
+                            onAdd={() => addRowToGroup(group)}
                           />,
-                          ...(open
-                            ? group.rows
-                                .slice(0, limitOf(group.key))
-                                .map((row) =>
-                                  renderRow(
-                                    row,
-                                    ++number,
-                                    `${group.key}:${row.id}`,
-                                    -1,
-                                  ),
-                                )
+                          ...entries.map(({ row, position: rowPosition }) =>
+                            renderRow(
+                              row,
+                              ++number,
+                              `${group.key}:${row.id}`,
+                              {
+                                groupKey: group.key,
+                                dropBefore:
+                                  !sorted &&
+                                  target !== null &&
+                                  target.index === rowPosition,
+                              },
+                            ),
+                          ),
+                          ...(open &&
+                          !sorted &&
+                          target &&
+                          visibleRows.length > 0 &&
+                          target.index >= position
+                            ? [
+                                <tr
+                                  key={`drop:${group.key}`}
+                                  className={classes.rowDropEndRow}
+                                  aria-hidden="true"
+                                >
+                                  <td className={classes.gutterCell} />
+                                  <td
+                                    colSpan={
+                                      columns.length +
+                                      (db.view.showRowNumbers ? 1 : 0)
+                                    }
+                                  />
+                                </tr>,
+                              ]
                             : []),
                           open && loadMore(group.key, group.rows.length),
                         ];
@@ -787,7 +1473,12 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
                     })()
                   : [
                       ...rows.map((row, index) =>
-                        renderRow(row, index + 1, row.id, index),
+                        renderRow(row, index + 1, row.id, {
+                          groupKey: null,
+                          dropBefore:
+                            rowDrop?.groupKey === null &&
+                            rowDrop.index === index,
+                        }),
                       ),
                       loadMore("", ordered.length),
                     ]}
@@ -805,7 +1496,7 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
               </UnstyledButton>
             )}
           </div>
-          {dropIndex !== null && dropIndex >= rows.length && (
+          {rowDrop?.groupKey === null && rowDrop.index >= rows.length && (
             <div className={classes.rowDropEnd} style={{ width: dataWidth }} />
           )}
           {columnDrop !== null && (
@@ -830,6 +1521,59 @@ export default function DatabaseTableView({ db }: { db: DatabaseContext }) {
           )}
         </div>
       </ScrollArea>
+      {multiCell && db.editable && !editing && (
+        <DatabaseRangeBar
+          anchor={tableRef.current}
+          count={rangeRows.length * rangeColumns.length}
+          align={rangeAlign}
+          canDeleteColumns={canDeleteRangeColumns}
+          actions={{
+            onAlign: (align) =>
+              setCellsAlign(rangeRows, rangeColumns, align),
+            onClearContents: () => {
+              clearRange();
+              focusGrid();
+            },
+            onDeleteRows: deleteRangeRows,
+            onDeleteColumns: deleteRangeColumns,
+            onCancel: () => {
+              select(null);
+              focusGrid();
+            },
+          }}
+        />
+      )}
+      {rowActionsVisible && selectedRow && selectedColumn && (
+        <DatabaseRowActionBar
+          anchor={tableRef.current}
+          align={selectedCellAlign}
+          canAddColumnLeft={selectedColumn.id !== db.columns[0]?.id}
+          canDeleteColumn={selectedColumn.id !== db.columns[0]?.id}
+          canMoveUp={selectedMoveState.canMoveUp}
+          canMoveDown={selectedMoveState.canMoveDown}
+          moveBlocked={moveBlocked}
+          actions={{
+            onAlign: (align) =>
+              setCellsAlign([selectedRow], [selectedColumn], align),
+            onClearCell: () => clearCell(selectedRow.id, selectedColumn.id),
+            onAddColumnLeft: () =>
+              addColumnRelative(selectedColumn.id, "left"),
+            onAddColumnRight: () =>
+              addColumnRelative(selectedColumn.id, "right"),
+            onDeleteColumn: () => deleteColumnById(selectedColumn.id),
+            onInsertAbove: () =>
+              insertRowNear(selectedRow.id, selectedGroupKey, "above"),
+            onInsertBelow: () =>
+              insertRowNear(selectedRow.id, selectedGroupKey, "below"),
+            onMoveUp: () =>
+              moveRowBy(selectedRow.id, selectedGroupKey, "up"),
+            onMoveDown: () =>
+              moveRowBy(selectedRow.id, selectedGroupKey, "down"),
+            onDeleteRow: () => deleteRowById(selectedRow.id),
+            onExpandDetails: () => db.openRow(selectedRow.id),
+          }}
+        />
+      )}
     </div>
   );
 }

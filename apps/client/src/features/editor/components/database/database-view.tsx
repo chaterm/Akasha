@@ -7,12 +7,13 @@ import {
   type MouseEvent,
 } from "react";
 import { NodeViewProps, NodeViewWrapper } from "@tiptap/react";
-import type { Transaction } from "@tiptap/pm/state";
+import { TextSelection, type Transaction } from "@tiptap/pm/state";
 import { Group, Text } from "@mantine/core";
 import { useAtomValue } from "jotai";
 import { userAtom } from "@/features/user/atoms/current-user-atom";
 import { useTranslation } from "react-i18next";
 import {
+  isCellSelection,
   normalizeDatabaseColumns,
   normalizeDatabaseFilter,
   normalizeDatabaseViews,
@@ -207,6 +208,21 @@ export default function DatabaseView(props: NodeViewProps) {
     locale: i18n.language,
     search: searches[view.id] ?? "",
     apply,
+    editor,
+    blurEditor: () => {
+      const { state } = editor;
+      if (isCellSelection(state.selection)) {
+        const pos = Math.min(
+          Math.max(state.selection.from, 0),
+          state.doc.content.size,
+        );
+        editor.view.dispatch(
+          state.tr.setSelection(TextSelection.near(state.doc.resolve(pos), 1)),
+        );
+      }
+      editor.view.dom.blur();
+      window.getSelection()?.removeAllRanges?.();
+    },
     openRow: setOpenRowId,
     setActiveView: setActiveViewId,
   };

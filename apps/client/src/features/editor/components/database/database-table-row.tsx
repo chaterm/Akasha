@@ -1,10 +1,10 @@
-import type { PointerEvent } from "react";
+import type { PointerEvent, ReactNode } from "react";
 import { ActionIcon, Checkbox } from "@mantine/core";
 import { IconArrowsDiagonal, IconGripVertical } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import type { DatabaseColumn, DatabaseRowData } from "@docmost/editor-ext";
 import {
-  columnAlign,
+  cellAlign,
   isTextTarget,
   type DatabaseContext,
 } from "./database-context";
@@ -19,11 +19,9 @@ interface TableRowProps {
   selection: string | null;
   rangeColumns: Set<string> | null;
   wrapColumns: Set<string>;
-  checked: boolean;
-  checking: boolean;
-  onCheck: (shiftKey: boolean) => void;
   editing: { initialText?: string } | null;
   dragging: boolean;
+  rowGroup: string | null;
   dropBefore: boolean;
   canDrag: boolean;
   dragBlocked: string | null;
@@ -31,6 +29,7 @@ interface TableRowProps {
   onCellDoubleClick: (columnId: string) => void;
   onEditDone: (reason: EditDoneReason) => void;
   onGripPointerDown: (event: PointerEvent<HTMLElement>) => void;
+  rowMenu?: ReactNode;
 }
 
 export function DatabaseTableRow({
@@ -41,11 +40,9 @@ export function DatabaseTableRow({
   selection,
   rangeColumns,
   wrapColumns,
-  checked,
-  checking,
-  onCheck,
   editing,
   dragging,
+  rowGroup,
   dropBefore,
   canDrag,
   dragBlocked,
@@ -53,6 +50,7 @@ export function DatabaseTableRow({
   onCellDoubleClick,
   onEditDone,
   onGripPointerDown,
+  rowMenu,
 }: TableRowProps) {
   const { t } = useTranslation();
   const titleId = db.columns[0]?.id;
@@ -60,8 +58,8 @@ export function DatabaseTableRow({
   return (
     <tr
       data-row-id={row.id}
+      data-row-group={rowGroup ?? undefined}
       className={classes.row}
-      data-checked={checked || undefined}
       data-dragging={dragging || undefined}
       data-drop-before={dropBefore || undefined}
     >
@@ -70,6 +68,7 @@ export function DatabaseTableRow({
           {canDrag && (
             <span
               className={`${classes.grip} ${classes.hoverAction}`}
+              data-db-grip=""
               data-disabled={dragBlocked || undefined}
               title={dragBlocked ?? t("Drag to reorder")}
               onPointerDown={dragBlocked ? undefined : onGripPointerDown}
@@ -77,48 +76,37 @@ export function DatabaseTableRow({
               <IconGripVertical size={14} />
             </span>
           )}
-          {rowNumber === null && (
-            <ActionIcon
-              size="sm"
-              variant="subtle"
-              color="gray"
-              className={classes.hoverAction}
-              aria-label={t("Expand")}
-              title={t("Expand")}
-              onClick={() => db.openRow(row.id)}
-            >
-              <IconArrowsDiagonal size={14} />
-            </ActionIcon>
-          )}
-          {db.editable && (
-            <Checkbox
-              size="xs"
-              className={classes.rowCheck}
-              wrapperProps={{
-                "data-visible": checked || checking || undefined,
-              }}
-              aria-label={t("Select row")}
-              checked={checked}
-              onChange={(event) =>
-                onCheck((event.nativeEvent as MouseEvent).shiftKey)
-              }
-            />
-          )}
+          {rowNumber === null &&
+            (rowMenu ?? (
+              <ActionIcon
+                size="sm"
+                variant="subtle"
+                color="gray"
+                className={classes.hoverAction}
+                aria-label={t("Expand")}
+                title={t("Expand")}
+                onClick={() => db.openRow(row.id)}
+              >
+                <IconArrowsDiagonal size={14} />
+              </ActionIcon>
+            ))}
         </div>
       </td>
       {rowNumber !== null && (
         <td className={classes.rowNumberCell}>
           <span className={classes.rowNumber}>{rowNumber}</span>
-          <ActionIcon
-            size="xs"
-            variant="default"
-            className={`${classes.openButton} ${classes.hoverAction}`}
-            aria-label={t("Expand")}
-            title={t("Expand")}
-            onClick={() => db.openRow(row.id)}
-          >
-            <IconArrowsDiagonal size={12} />
-          </ActionIcon>
+          {rowMenu ?? (
+            <ActionIcon
+              size="xs"
+              variant="default"
+              className={`${classes.openButton} ${classes.hoverAction}`}
+              aria-label={t("Expand")}
+              title={t("Expand")}
+              onClick={() => db.openRow(row.id)}
+            >
+              <IconArrowsDiagonal size={12} />
+            </ActionIcon>
+          )}
         </td>
       )}
       {columns.map((column) => {
@@ -148,7 +136,7 @@ export function DatabaseTableRow({
             data-selected={selected || undefined}
             data-editing={isEditing || undefined}
             data-type={column.type}
-            data-align={columnAlign(db, column)}
+            data-align={cellAlign(db, row.id, column)}
             onMouseDown={(event) => {
               if (isEditing || event.button !== 0 || isTextTarget(event.target))
                 return;

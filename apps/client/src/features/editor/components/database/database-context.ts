@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import type { Transaction } from "@tiptap/pm/state";
+import type { Editor } from "@tiptap/react";
 import {
   DATABASE_EMPTY_GROUP,
   getDatabaseFilterDefaults,
@@ -12,6 +13,7 @@ import {
   sortDatabaseRows,
   updateDatabaseView,
   type DatabaseAlign,
+  type DatabaseCellAligns,
   type DatabaseCellValue,
   type DatabaseColumn,
   type DatabaseGroup,
@@ -34,11 +36,13 @@ export interface DatabaseContext {
   rows: DatabaseRowData[];
   views: DatabaseView[];
   view: DatabaseView;
+  editor?: Editor;
   filterDraft?: DatabaseFilterDraft;
   editable: boolean;
   locale: string;
   search: string;
   apply: (build: (tr: Transaction, dbPos: number) => unknown) => void;
+  blurEditor?: () => void;
   openRow: (rowId: string) => void;
   setActiveView: (viewId: string) => void;
   prepareRow?: (
@@ -98,6 +102,33 @@ export function columnAlign(
   );
 }
 
+export function cellAlign(
+  db: Pick<DatabaseContext, "view">,
+  rowId: string,
+  column: DatabaseColumn,
+): DatabaseAlign {
+  return (
+    db.view.cellAligns?.[rowId]?.[column.id] ?? columnAlign(db, column)
+  );
+}
+
+export function withoutCellAligns(
+  cellAligns: DatabaseCellAligns | undefined,
+  columnIds: string[],
+): DatabaseCellAligns {
+  if (!cellAligns) return {};
+  const ids = new Set(columnIds);
+  const result: DatabaseCellAligns = {};
+  for (const [rowId, map] of Object.entries(cellAligns)) {
+    const next: Record<string, DatabaseAlign> = {};
+    for (const [columnId, align] of Object.entries(map)) {
+      if (!ids.has(columnId)) next[columnId] = align;
+    }
+    if (Object.keys(next).length) result[rowId] = next;
+  }
+  return result;
+}
+
 export function visibleColumns(db: Pick<DatabaseContext, "columns" | "view">) {
   return getDatabaseViewColumns(db.columns, db.view);
 }
@@ -149,19 +180,29 @@ export function isTextTarget(target: EventTarget | null): boolean {
 export function useViewGroups(
   db: DatabaseContext,
   rows: DatabaseRowData[],
-): { column: DatabaseColumn; groups: DatabaseGroup[] } | null {
+): { column: DatabaseColumn; groups: DatabaseGroup[]; allKeys: string[] } | null {
   const { view, columns } = db;
   const column = columns.find((item) => item.id === view.groupBy);
   return useMemo(() => {
     if (!column) return null;
     const hidden = new Set(view.hiddenGroups);
-    const groups = groupDatabaseRows(rows, column, view).filter(
+    const all = groupDatabaseRows(rows, column, view);
+    const groups = all.filter(
       (group) =>
         !hidden.has(group.key) &&
         (group.rows.length > 0 ||
           (group.key !== DATABASE_EMPTY_GROUP && !view.hideEmptyGroups)),
     );
-    return { column, groups };
+    return {
+      column,
+      groups,
+      allKeys: all
+        .filter(
+          (group) =>
+            group.key !== DATABASE_EMPTY_GROUP || group.rows.length > 0,
+        )
+        .map((group) => group.key),
+    };
   }, [rows, column, view]);
 }
 
@@ -177,6 +218,28 @@ export function groupValues(
       group.key,
     ),
   };
+}
+
+export function orderedGroupRowIds(
+  db: DatabaseContext,
+  groupKey: string,
+): string[] {
+  const ids = (db.view.cardOrder[groupKey] ?? []).filter(
+    (id) => typeof id === "string",
+  );
+  const column = db.columns.find((item) => item.id === db.view.groupBy);
+  if (!column) return ids;
+  const group = groupDatabaseRows(db.rows, column, db.view).find(
+    (item) => item.key === groupKey,
+  );
+  const seen = new Set(ids);
+  for (const row of group?.rows ?? []) {
+    if (!seen.has(row.id)) {
+      seen.add(row.id);
+      ids.push(row.id);
+    }
+  }
+  return ids;
 }
 
 export function isDateView(view: Pick<DatabaseView, "type">) {
