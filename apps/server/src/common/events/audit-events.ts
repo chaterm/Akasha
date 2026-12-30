@@ -91,7 +91,6 @@ export const AuditEvent = {
   TEMPLATE_DELETED: 'template.deleted',
 
   ATTACHMENT_UPLOADED: 'attachment.uploaded',
-  ATTACHMENT_DELETED: 'attachment.deleted',
 } as const;
 
 export type AuditEventType = (typeof AuditEvent)[keyof typeof AuditEvent];

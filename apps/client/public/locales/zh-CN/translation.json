@@ -2392,9 +2392,5 @@
   "Error loading attachments.": "加载附件时出错。",
   "No attachments on this page yet.": "此页面暂无附件。",
   "Uploaded by {{name}}": "由 {{name}} 上传",
-  "Download {{name}}": "下载 {{name}}",
-  "Delete attachment": "删除附件",
-  "Delete {{name}}": "删除 {{name}}",
-  "Attachment deleted": "附件已删除",
-  "Failed to delete attachment": "删除附件失败"
+  "Download {{name}}": "下载 {{name}}"
 }
