@@ -1,7 +1,7 @@
 import SettingsTitle from "@/components/settings/settings-title.tsx";
 import AccountLanguage from "@/features/user/components/account-language.tsx";
 import AccountTheme from "@/features/user/components/account-theme.tsx";
-import PageTocPref from "@/features/user/components/page-toc-pref";
+import PageAsidePrefs from "@/features/user/components/page-aside-prefs";
 import PageWidthPref from "@/features/user/components/page-width-pref.tsx";
 import FixedToolbarPref from "@/features/user/components/fixed-toolbar-pref";
 import NotificationPref from "@/features/user/components/notification-pref";
@@ -31,7 +31,7 @@ export default function AccountPreferences() {
 
       <Divider my={"md"} />
 
-      <PageTocPref />
+      <PageAsidePrefs />
 
       <Divider my={"md"} />
 

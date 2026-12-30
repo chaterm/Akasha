@@ -22,6 +22,10 @@ export class UpdateUserDto extends PartialType(
   @IsBoolean()
   openPageTocByDefault?: boolean;
 
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  openPageCommentsByDefault?: boolean;
+
   @IsOptional()
   @IsString()
   @IsIn(['read', 'edit'])

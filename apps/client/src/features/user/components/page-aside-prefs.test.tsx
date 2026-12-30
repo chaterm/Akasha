@@ -6,7 +6,7 @@ import { currentUserAtom } from "@/features/user/atoms/current-user-atom";
 import type { ICurrentUser } from "@/features/user/types/user.types";
 import { updateUser } from "@/features/user/services/user-service";
 import { notifyError } from "@/lib/errors";
-import PageTocPref from "./page-toc-pref";
+import PageAsidePrefs from "./page-aside-prefs";
 
 vi.mock("@/features/user/services/user-service", () => ({
   updateUser: vi.fn(),
@@ -31,13 +31,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderPreference(defaultExpanded?: boolean) {
+function renderPreference(toc?: boolean, comments?: boolean) {
   const store = createStore();
   const currentUser = {
     user: {
       id: "user-1",
       settings: {
-        preferences: { openPageTocByDefault: defaultExpanded },
+        preferences: {
+          openPageTocByDefault: toc,
+          openPageCommentsByDefault: comments,
+        },
       },
     },
   } as ICurrentUser;
@@ -45,13 +48,16 @@ function renderPreference(defaultExpanded?: boolean) {
   render(
     <Provider store={store}>
       <MantineProvider env="test">
-        <PageTocPref />
+        <PageAsidePrefs />
       </MantineProvider>
     </Provider>,
   );
   return {
     store,
     currentUser,
+    commentsToggle: screen.getByLabelText<HTMLInputElement>(
+      "Open page comments by default",
+    ),
     toggle: screen.getByLabelText<HTMLInputElement>(
       "Open page table of contents by default",
     ),
@@ -99,3 +105,39 @@ it("keeps the saved value when the request fails", async () => {
   expect(toggle.checked).toBe(true);
   expect(notifyError).toHaveBeenCalledWith(error, "Failed to update setting");
 });
+
+it.each([
+  [undefined, true],
+  [true, false],
+] as const)(
+  "saves the comments preference from %s to %s without changing the contents preference",
+  async (previous, next) => {
+    const { store, currentUser, toggle, commentsToggle } = renderPreference(
+      true,
+      previous,
+    );
+    vi.mocked(updateUser).mockResolvedValue({
+      ...currentUser.user,
+      settings: {
+        preferences: {
+          ...currentUser.user.settings.preferences,
+          openPageCommentsByDefault: next,
+        },
+      },
+    });
+
+    expect(commentsToggle.checked).toBe(previous === true);
+    fireEvent.click(commentsToggle);
+    expect(updateUser).toHaveBeenCalledWith({
+      openPageCommentsByDefault: next,
+    });
+    expect(toggle.disabled).toBe(true);
+    await waitFor(() => expect(commentsToggle.disabled).toBe(false));
+    expect(commentsToggle.checked).toBe(next);
+    expect(toggle.checked).toBe(true);
+    expect(
+      store.get(currentUserAtom)?.user.settings.preferences
+        .openPageCommentsByDefault,
+    ).toBe(next);
+  },
+);

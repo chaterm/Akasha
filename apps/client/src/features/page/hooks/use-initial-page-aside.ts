@@ -17,12 +17,13 @@ export function useInitialPageAside(
 
     // Only apply the default when entering a page; respect subsequent manual actions.
     initializedPageId.current = pageId;
-    const openToc =
-      pageId && user?.settings?.preferences?.openPageTocByDefault === true;
-    setAsideState(
-      openToc
-        ? { tab: "toc", isAsideOpen: true, focusOnOpen: false }
-        : { tab: "", isAsideOpen: false },
-    );
+    const preferences = user?.settings?.preferences;
+    if (pageId && preferences?.openPageCommentsByDefault === true) {
+      setAsideState({ tab: "comments", isAsideOpen: true, focusOnOpen: false });
+    } else if (pageId && preferences?.openPageTocByDefault === true) {
+      setAsideState({ tab: "toc", isAsideOpen: true, focusOnOpen: false });
+    } else {
+      setAsideState({ tab: "", isAsideOpen: false });
+    }
   }, [embedded, pageId, user, setAsideState]);
 }

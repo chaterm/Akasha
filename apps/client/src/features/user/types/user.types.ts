@@ -20,6 +20,7 @@ export interface IUser {
   deletedAt: Date;
   fullPageWidth: boolean;
   openPageTocByDefault?: boolean;
+  openPageCommentsByDefault?: boolean;
   editorToolbar: boolean;
   notificationPageUpdates: boolean;
   notificationPageUserMention: boolean;
@@ -41,6 +42,7 @@ export interface IUserSettings {
   preferences: {
     fullPageWidth: boolean;
     openPageTocByDefault?: boolean;
+    openPageCommentsByDefault?: boolean;
     editorToolbar: boolean;
     generalKnowledge: boolean;
   };
