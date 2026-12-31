@@ -267,3 +267,128 @@ it('uses the trusted actor for both notification and email, and keeps recipient 
     NotificationType.PAGE_USER_MENTION,
   );
 });
+
+type HistoryRow = {
+  pageId: string;
+  version: number | null;
+  diffStatus: 'ready' | 'pending';
+  diffAddedCount: number | null;
+  diffDeletedCount: number | null;
+  diffChanges: unknown[] | null;
+  updatedAt: string;
+};
+
+interface HistoryQueryBuilder {
+  select: () => HistoryQueryBuilder;
+  where: () => HistoryQueryBuilder;
+  orderBy: (column: string, direction: string) => HistoryQueryBuilder;
+  execute: () => Promise<HistoryRow[]>;
+}
+
+interface HistoryReader {
+  getLatestHistories(pageIds: string[]): Promise<
+    Map<
+      string,
+      {
+        added: number | null;
+        deleted: number | null;
+        changeCount: number | null;
+      }
+    >
+  >;
+}
+
+describe('getLatestHistories', () => {
+  function createHistoryService(rows: HistoryRow[]) {
+    const orderBy = jest.fn();
+    const builder: HistoryQueryBuilder = {
+      select: () => builder,
+      where: () => builder,
+      orderBy: (column: string, direction: string) => {
+        orderBy(column, direction);
+        return builder;
+      },
+      execute: async () => rows,
+    };
+    const db = { selectFrom: jest.fn(() => builder) };
+    const service = new PageNotificationService(
+      db as unknown as ConstructorParameters<typeof PageNotificationService>[0],
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+    ) as unknown as HistoryReader;
+    return { service, orderBy };
+  }
+
+  it('orders by updatedAt then id and keeps only ready diff data', async () => {
+    const { service, orderBy } = createHistoryService([
+      {
+        pageId: 'p1',
+        version: null,
+        diffStatus: 'ready',
+        diffAddedCount: 5,
+        diffDeletedCount: 2,
+        diffChanges: [{}, {}],
+        updatedAt: '2026-12-31T07:00:00.000Z',
+      },
+      {
+        pageId: 'p2',
+        version: null,
+        diffStatus: 'pending',
+        diffAddedCount: 0,
+        diffDeletedCount: 0,
+        diffChanges: null,
+        updatedAt: '2026-12-31T07:00:00.000Z',
+      },
+    ]);
+
+    const result = await service.getLatestHistories(['p1', 'p2']);
+
+    expect(orderBy).toHaveBeenNthCalledWith(1, 'updatedAt', 'desc');
+    expect(orderBy).toHaveBeenNthCalledWith(2, 'id', 'desc');
+    expect(result.get('p1')).toMatchObject({
+      added: 5,
+      deleted: 2,
+      changeCount: 2,
+    });
+    expect(result.get('p2')).toMatchObject({
+      added: null,
+      deleted: null,
+      changeCount: null,
+    });
+  });
+
+  it('uses only the first row per page', async () => {
+    const { service } = createHistoryService([
+      {
+        pageId: 'p1',
+        version: null,
+        diffStatus: 'ready',
+        diffAddedCount: 9,
+        diffDeletedCount: 1,
+        diffChanges: [{}],
+        updatedAt: '2026-12-31T07:10:00.000Z',
+      },
+      {
+        pageId: 'p1',
+        version: null,
+        diffStatus: 'ready',
+        diffAddedCount: 1,
+        diffDeletedCount: 0,
+        diffChanges: [],
+        updatedAt: '2026-12-31T07:00:00.000Z',
+      },
+    ]);
+
+    const result = await service.getLatestHistories(['p1']);
+    expect(result.get('p1')).toMatchObject({
+      added: 9,
+      deleted: 1,
+      changeCount: 1,
+    });
+  });
+});

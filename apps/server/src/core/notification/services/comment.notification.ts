@@ -14,6 +14,7 @@ import { CommentMentionEmail } from '@akasha/transactional/emails/comment-mentio
 import { CommentCreateEmail } from '@akasha/transactional/emails/comment-created-email';
 import { CommentResolvedEmail } from '@akasha/transactional/emails/comment-resolved-email';
 import { getPageTitle } from '../../../common/helpers';
+import { commentTextExcerpt } from './comment-excerpts';
 
 @Injectable()
 export class CommentNotificationService {
@@ -48,7 +49,16 @@ export class CommentNotificationService {
     );
     if (!context) return;
 
-    const { actor, pageTitle, commentUrl } = context;
+    const {
+      actor,
+      pageTitle,
+      commentUrl,
+      spaceName,
+      comment,
+      createdAt,
+      isReply,
+      selection,
+    } = context;
     const notifiedUserIds = new Set<string>();
     notifiedUserIds.add(actorId);
 
@@ -72,6 +82,7 @@ export class CommentNotificationService {
         ...usersWithSpaceAccess,
       ]);
     const usersWithAccess = new Set(usersWithPageAccess);
+    const nameOf = await this.getUserNames(allCandidateIds);
 
     for (const userId of mentionedUserIds) {
       if (!usersWithAccess.has(userId)) continue;
@@ -91,7 +102,16 @@ export class CommentNotificationService {
         userId,
         notification.id,
         `${actor.name} mentioned you in a comment`,
-        CommentMentionEmail({ actorName: actor.name, pageTitle, commentUrl }),
+        CommentMentionEmail({
+          actorName: actor.name,
+          pageTitle,
+          commentUrl,
+          userName: nameOf.get(userId),
+          spaceName,
+          createdAt,
+          selection,
+          excerpt: commentTextExcerpt(comment?.content, [userId]),
+        }),
         NotificationType.COMMENT_USER_MENTION,
       );
 
@@ -116,8 +136,18 @@ export class CommentNotificationService {
       await this.notificationService.queueEmail(
         recipientId,
         notification.id,
-        `${actor.name} commented on ${pageTitle}`,
-        CommentCreateEmail({ actorName: actor.name, pageTitle, commentUrl }),
+        `${actor.name} ${isReply ? 'replied to a comment on' : 'commented on'} ${pageTitle}`,
+        CommentCreateEmail({
+          actorName: actor.name,
+          pageTitle,
+          commentUrl,
+          userName: nameOf.get(recipientId),
+          spaceName,
+          createdAt,
+          isReply,
+          selection,
+          excerpt: commentTextExcerpt(comment?.content, [recipientId]),
+        }),
         NotificationType.COMMENT_CREATED,
       );
     }
@@ -144,7 +174,15 @@ export class CommentNotificationService {
     );
     if (!context) return;
 
-    const { actor, pageTitle, commentUrl } = context;
+    const {
+      actor,
+      pageTitle,
+      commentUrl,
+      spaceName,
+      comment,
+      selection,
+      resolvedAt,
+    } = context;
 
     const roles = await this.spaceMemberRepo.getUserSpaceRoles(
       commentCreatorId,
@@ -177,14 +215,34 @@ export class CommentNotificationService {
     if (!notification) return;
 
     const subject = `${actor.name} resolved a comment on ${pageTitle}`;
+    const creatorNames = await this.getUserNames([commentCreatorId]);
 
     await this.notificationService.queueEmail(
       commentCreatorId,
       notification.id,
       subject,
-      CommentResolvedEmail({ actorName: actor.name, pageTitle, commentUrl }),
+      CommentResolvedEmail({
+        actorName: actor.name,
+        pageTitle,
+        commentUrl,
+        userName: creatorNames.get(commentCreatorId),
+        spaceName,
+        resolvedAt: resolvedAt ?? notification.createdAt,
+        selection,
+        excerpt: commentTextExcerpt(comment?.content),
+      }),
       NotificationType.COMMENT_RESOLVED,
     );
+  }
+
+  private async getUserNames(userIds: string[]): Promise<Map<string, string>> {
+    if (userIds.length === 0) return new Map();
+    const users = await this.db
+      .selectFrom('users')
+      .select(['id', 'name'])
+      .where('id', 'in', userIds)
+      .execute();
+    return new Map(users.map((user) => [user.id, user.name]));
   }
 
   private async getThreadParticipantIds(
@@ -211,7 +269,7 @@ export class CommentNotificationService {
     commentId: string,
     appUrl: string,
   ) {
-    const [actor, page, space] = await Promise.all([
+    const [actor, page, space, comment] = await Promise.all([
       this.db
         .selectFrom('users')
         .select(['id', 'name'])
@@ -224,8 +282,19 @@ export class CommentNotificationService {
         .executeTakeFirst(),
       this.db
         .selectFrom('spaces')
-        .select(['id', 'slug'])
+        .select(['id', 'slug', 'name'])
         .where('id', '=', spaceId)
+        .executeTakeFirst(),
+      this.db
+        .selectFrom('comments')
+        .select([
+          'content',
+          'selection',
+          'createdAt',
+          'parentCommentId',
+          'resolvedAt',
+        ])
+        .where('id', '=', commentId)
         .executeTakeFirst(),
     ]);
 
@@ -236,6 +305,16 @@ export class CommentNotificationService {
     const pageUrl = `${appUrl}/s/${space.slug}/p/${page.slugId}`;
     const commentUrl = `${pageUrl}?commentId=${commentId}`;
 
-    return { actor, pageTitle: getPageTitle(page.title), commentUrl };
+    return {
+      actor,
+      pageTitle: getPageTitle(page.title),
+      commentUrl,
+      spaceName: space.name,
+      comment,
+      createdAt: comment?.createdAt,
+      isReply: !!comment?.parentCommentId,
+      selection: comment?.selection,
+      resolvedAt: comment?.resolvedAt ?? null,
+    };
   }
 }

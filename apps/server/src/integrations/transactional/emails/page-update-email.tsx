@@ -1,9 +1,15 @@
 import { Link, Section, Text } from 'react-email';
 import * as React from 'react';
 import { content, link, paragraph } from '../css/styles';
-import { EmailButton, getGreetingName, MailBody } from '../partials/partials';
+import {
+  ChangeSummaryCard,
+  EmailButton,
+  getGreetingName,
+  MailBody,
+  type ChangeSummary,
+} from '../partials/partials';
 
-interface Props {
+interface Props extends ChangeSummary {
   userName: string;
   actorName: string;
   pageTitle: string;
@@ -17,6 +23,10 @@ export const PageUpdateEmail = ({
   pageTitle,
   pageUrl,
   spaceName,
+  added,
+  deleted,
+  changeCount,
+  updatedAt,
 }: Props) => {
   return (
     <MailBody>
@@ -29,6 +39,12 @@ export const PageUpdateEmail = ({
           </Link>{' '}
           in the <strong>{spaceName}</strong> space.
         </Text>
+        <ChangeSummaryCard
+          added={added}
+          deleted={deleted}
+          changeCount={changeCount}
+          updatedAt={updatedAt}
+        />
       </Section>
       <EmailButton href={pageUrl}>View page</EmailButton>
     </MailBody>
