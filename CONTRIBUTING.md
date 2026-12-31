@@ -62,6 +62,24 @@ enough. `pnpm run collab:dev` runs the optional standalone collaboration server;
 
 ## Checks
 
+Use a Conventional Commits title for every PR, for example
+`fix(auth): validate session expiry`. GitHub Actions checks the title, TypeScript
+types and JavaScript/TypeScript security with CodeQL. Dependency Review fails on
+new high or critical vulnerabilities, including development dependencies.
+
+Secrets Detection checks the PR title and description, commit messages and
+every commit introduced by the PR. It rejects local environment files and key
+files. Use placeholders in `.env.example`, `.env.sample` or `.env.template`.
+These templates are still scanned. If you expose a credential, revoke or rotate
+it immediately and remove it from the PR history and description.
+
+To check your committed changes locally, install Gitleaks 8.30.1 and jq, fetch
+the target branch and run the following from the repository root.
+
+```bash
+BASE_SHA=origin/beta HEAD_SHA=HEAD bash .github/scripts/scan-secrets.sh
+```
+
 Run the checks that cover the area you changed. All of them should pass before a
 pull request is reviewed.
 

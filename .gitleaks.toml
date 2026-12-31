@@ -1,0 +1,49 @@
+title = "Akasha secret scanning"
+
+[extend]
+useDefault = true
+
+# The default generic API-key rule requires length and entropy. Also catch
+# short passwords and keys assigned as string literals, including JSON.
+[[rules]]
+id = "hardcoded-credential"
+description = "Hardcoded password, token or application secret"
+regex = '''(?i)(?:\b|_)(?:(?:db|user|admin|smtp|database)?pass(?:word|wd)|pwd|(?:app|client|jwt)?secret|(?:api|access|private|secret|account)[_-]?key|(?:access|auth|refresh)?token)["'\x60]?[ \t]*(?::[ \t]*string[ \t]*)?[:=][ \t]*["'\x60]([^"'\x60\r\n]{4,})["'\x60]'''
+secretGroup = 1
+[[rules.allowlists]]
+regexes = [
+  '''^(?:\$\{[^}]+\}|\{\{[^}]+\}\}|<[^>]+>)$''',
+  '''(?i)^(?:replace_with_[\w-]+|your[_-][\w-]+[_-]here|redacted)$''',
+  '''^(?:/?forgot-password|api_key|mfa_token|scim_token|(?:MAIL|STORAGE)_(?:DRIVER|CONFIG)_TOKEN)$''',
+]
+[[rules.allowlists]]
+description = "Localized UI labels"
+paths = ['''(?:^|/)apps/client/public/locales/[^/]+/translation\.json$''']
+
+# Unquoted dotenv, shell and configuration values. Keep environment variable
+# references and unresolved templates out of the match.
+[[rules]]
+id = "unquoted-credential"
+description = "Unquoted password, token or application secret"
+regex = '''(?im)(?:^|[ \t\x60])(?:[\w-]+[_-])?(?:password|passwd|pwd|secret|token|(?:api|access|private|secret|account)[_-]?key|密码|密钥|令牌)[ \t]*[:=：][ \t]*([^\s"'$\x60<>{}()\[\],;][^\s"'\x60<>{}()\[\],;]{3,})(?:\x60|[ \t]*(?:#.*)?\r?$)'''
+secretGroup = 1
+[[rules.allowlists]]
+regexes = [
+  '''(?i)^(?:string|boolean|undefined|none|write|read|replace_with_[\w-]+|your[_-][\w-]+[_-]here|redacted)$''',
+  '''^STRONG_DB_PASSWORD$''',
+  '''^(?:process\.env|this|config|dto|input|body|user|data|request|req)\.''',
+]
+
+[[rules]]
+id = "connection-password"
+description = "Password embedded in a connection URL"
+regex = '''(?i)\b(?:postgres(?:ql)?|mysql|mariadb|rediss?|mongodb(?:\+srv)?|amqps?|https?)://[^/\s:@]*:([^/\s@]+)@'''
+secretGroup = 1
+[[rules.allowlists]]
+regexes = ['''^(?:\$\{[^}]+\}|<[^>]+>|STRONG_DB_PASSWORD)$''']
+
+[[rules]]
+id = "authorization-header"
+description = "Literal HTTP authorization credential"
+regex = '''(?i)\bauthorization["']?[ \t]*[:=][ \t]*["']?(?:bearer|basic)[ \t]+([a-z0-9._~+/=-]{8,})'''
+secretGroup = 1
