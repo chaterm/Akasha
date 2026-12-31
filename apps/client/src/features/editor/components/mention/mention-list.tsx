@@ -1,6 +1,5 @@
 import React, {
   forwardRef,
-  useCallback,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -43,17 +42,19 @@ import { useTranslation } from "react-i18next";
 import { useQueryEmit } from "@/features/websocket/use-query-emit";
 import { extractPageSlugId } from "@/lib";
 import { AutoTooltipText } from "@/components/ui/auto-tooltip-text.tsx";
+import { recentMentionIds, rememberMention } from "./recent-mentions";
 
 const MentionList = forwardRef<any, MentionListProps>((props, ref) => {
-  const [selectedIndex, setSelectedIndex] = useState(1);
   const viewportRef = useRef<HTMLDivElement>(null);
-  const [countAnnouncement, setCountAnnouncement] = useState("");
-  const [selectionAnnouncement, setSelectionAnnouncement] = useState("");
   const { pageSlug, spaceSlug } = useParams();
   const { data: page } = usePageQuery({ pageId: extractPageSlugId(pageSlug) });
   const { data: space } = useSpaceQuery(spaceSlug);
   const [currentUser] = useAtom(currentUserAtom);
-  const [renderItems, setRenderItems] = useState<MentionSuggestionItem[]>([]);
+  const viewerId = currentUser?.user.id;
+  const recentIds = useMemo(
+    () => (!props.pageOnly && viewerId ? recentMentionIds(viewerId) : []),
+    [props.pageOnly, viewerId],
+  );
   const { t } = useTranslation();
   const [data, setData] = useAtom(treeDataAtom);
   const createPageMutation = useCreatePageMutation();
@@ -63,6 +64,11 @@ const MentionList = forwardRef<any, MentionListProps>((props, ref) => {
   const { data: suggestion, isLoading } = useSearchSuggestionsQuery({
     query: props.query,
     includeUsers: !props.pageOnly,
+    ...(!props.pageOnly && {
+      viewerId,
+      excludeDeactivatedUsers: true,
+      ...(!props.query.trim() && { recentMentionUserIds: recentIds }),
+    }),
     includePages: true,
     spaceId: space?.id,
     limit: props.query ? 10 : 5,
@@ -80,175 +86,59 @@ const MentionList = forwardRef<any, MentionListProps>((props, ref) => {
     };
   };
 
-  useEffect(() => {
-    if (suggestion && !isLoading) {
-      let items: MentionSuggestionItem[] = [];
+  const renderItems = useMemo(() => {
+    if (!suggestion || isLoading) return [];
+    let items: MentionSuggestionItem[] = [];
 
-      if (!props.pageOnly && suggestion?.users?.length > 0) {
-        items.push({ entityType: "header", label: t("People") });
+    if (!props.pageOnly && suggestion.users?.length) {
+      items.push({
+        entityType: "header",
+        label: suggestion.hasRecentMentions
+          ? t("Recently mentioned")
+          : t("People"),
+      });
 
-        items = items.concat(
-          suggestion.users.map((user) => ({
-            id: uuid7(),
-            label: user.name,
-            entityType: "user",
-            entityId: user.id,
-            avatarUrl: user.avatarUrl,
-          })),
-        );
-      }
-
-      if (suggestion?.pages?.length > 0) {
-        items.push({ entityType: "header", label: t("Pages") });
-        items = items.concat(
-          suggestion.pages.map((page) => ({
-            id: uuid7(),
-            label: page.title || t("Untitled"),
-            entityType: "page",
-            entityId: page.id,
-            slugId: page.slugId,
-            icon: page.icon,
-            spaceName: page.space?.name,
-            spaceSlug: page.space?.slug,
-          })),
-        );
-      }
-      if (!isInCommentContext && props.query) {
-        items.push(createPageItem(props.query));
-      }
-
-      setRenderItems(items);
-      //@ts-ignore
-      props.editor.storage.mentionItems = items;
-    }
-  }, [suggestion, isLoading, props.pageOnly]);
-
-  const selectItem = useCallback(
-    (index: number) => {
-      const item = renderItems?.[index];
-      if (item) {
-        if (item.entityType === "user") {
-          props.command({
-            id: item.id,
-            label: item.label,
-            entityType: "user",
-            entityId: item.entityId,
-            creatorId: currentUser?.user.id,
-          });
-        }
-        if (item.entityType === "page" && item.id !== null) {
-          props.command({
-            id: item.id,
-            label: item.label || t("Untitled"),
-            entityType: "page",
-            entityId: item.entityId,
-            slugId: item.slugId,
-            creatorId: currentUser?.user.id,
-          });
-        }
-        if (item.entityType === "page" && item.id === null) {
-          createPage(item.label);
-        }
-      }
-    },
-    [renderItems],
-  );
-
-  const upHandler = () => {
-    if (!renderItems.length) return;
-
-    let newIndex = selectedIndex;
-
-    do {
-      newIndex = (newIndex + renderItems.length - 1) % renderItems.length;
-    } while (renderItems[newIndex].entityType === "header");
-    setSelectedIndex(newIndex);
-  };
-
-  const downHandler = () => {
-    if (!renderItems.length) return;
-    let newIndex = selectedIndex;
-    do {
-      newIndex = (newIndex + 1) % renderItems.length;
-    } while (renderItems[newIndex].entityType === "header");
-    setSelectedIndex(newIndex);
-  };
-
-  const enterHandler = () => {
-    if (!renderItems.length) return;
-    if (renderItems[selectedIndex]?.entityType !== "header") {
-      selectItem(selectedIndex);
-    }
-  };
-
-  useEffect(() => {
-    setSelectedIndex(1);
-  }, [suggestion]);
-
-  const selectableCount = useMemo(
-    () => renderItems.filter((item) => item.entityType !== "header").length,
-    [renderItems],
-  );
-
-  useEffect(() => {
-    if (renderItems.length === 0) {
-      setCountAnnouncement(t("No results"));
-      return;
-    }
-    setCountAnnouncement(
-      t("{{count}} result available", { count: selectableCount }),
-    );
-  }, [renderItems.length, selectableCount, t]);
-
-  useEffect(() => {
-    const item = renderItems[selectedIndex];
-    if (!item || item.entityType === "header") {
-      setSelectionAnnouncement("");
-      return;
-    }
-    if (item.entityType === "user") {
-      setSelectionAnnouncement(`${t("People")}: ${item.label}`);
-      return;
-    }
-    if (item.entityType === "page") {
-      if (item.id === null) {
-        setSelectionAnnouncement(`${t("Create page")}: ${item.label}`);
-        return;
-      }
-      const pageLabel = item.label || t("Untitled");
-      setSelectionAnnouncement(
-        item.spaceName
-          ? `${t("Pages")}: ${pageLabel}, ${item.spaceName}`
-          : `${t("Pages")}: ${pageLabel}`,
+      items = items.concat(
+        suggestion.users.map((user) => ({
+          id: uuid7(),
+          label: user.name,
+          entityType: "user",
+          entityId: user.id,
+          avatarUrl: user.avatarUrl,
+        })),
       );
     }
-  }, [selectedIndex, renderItems, t]);
 
-  useImperativeHandle(ref, () => ({
-    onKeyDown: ({ event }) => {
-      if (event.key === "ArrowUp") {
-        upHandler();
-        return true;
-      }
+    if (suggestion?.pages?.length > 0) {
+      items.push({ entityType: "header", label: t("Pages") });
+      items = items.concat(
+        suggestion.pages.map((page) => ({
+          id: uuid7(),
+          label: page.title || t("Untitled"),
+          entityType: "page",
+          entityId: page.id,
+          slugId: page.slugId,
+          icon: page.icon,
+          spaceName: page.space?.name,
+          spaceSlug: page.space?.slug,
+        })),
+      );
+    }
+    if (!isInCommentContext && props.query) {
+      items.push(createPageItem(props.query));
+    }
 
-      if (event.key === "ArrowDown") {
-        downHandler();
-        return true;
-      }
+    return items;
+  }, [
+    suggestion,
+    isLoading,
+    props.pageOnly,
+    props.query,
+    isInCommentContext,
+    t,
+  ]);
 
-      if (event.key === "Enter") {
-        if (renderItems.length === 0) {
-          return false;
-        }
-        enterHandler();
-        return true;
-      }
-
-      return false;
-    },
-  }));
-
-  const createPage = async (title: string) => {
+  async function createPage(title: string) {
     const payload: { spaceId: string; parentPageId?: string; title: string } = {
       spaceId: space.id,
       parentPageId: page.id || null,
@@ -297,7 +187,90 @@ const MentionList = forwardRef<any, MentionListProps>((props, ref) => {
     } catch (err) {
       throw new Error("Failed to create page");
     }
+  }
+
+  function selectItem(index: number) {
+    const item = renderItems?.[index];
+    if (item) {
+      if (item.entityType === "user") {
+        props.command({
+          id: item.id,
+          label: item.label,
+          entityType: "user",
+          entityId: item.entityId,
+          creatorId: viewerId,
+        });
+        rememberMention(viewerId, item.entityId);
+      }
+      if (item.entityType === "page" && item.id !== null) {
+        props.command({
+          id: item.id,
+          label: item.label || t("Untitled"),
+          entityType: "page",
+          entityId: item.entityId,
+          slugId: item.slugId,
+          creatorId: currentUser?.user.id,
+        });
+      }
+      if (item.entityType === "page" && item.id === null) {
+        createPage(item.label);
+      }
+    }
+  }
+
+  const [selection, setSelection] = useState({ query: props.query, index: 1 });
+  if (selection.query !== props.query) {
+    setSelection({ query: props.query, index: 1 });
+  }
+  const selectedIndex =
+    renderItems[selection.index]?.entityType !== "header" &&
+    renderItems[selection.index]
+      ? selection.index
+      : renderItems.findIndex((item) => item.entityType !== "header");
+
+  const moveSelection = (step: number) => {
+    if (selectedIndex < 0) return;
+    let index = selectedIndex;
+    do {
+      index = (index + step + renderItems.length) % renderItems.length;
+    } while (renderItems[index].entityType === "header");
+    setSelection({ query: props.query, index });
   };
+
+  const selectableCount = renderItems.filter(
+    (item) => item.entityType !== "header",
+  ).length;
+  const countAnnouncement = isLoading
+    ? t("Loading…")
+    : selectableCount
+      ? t("{{count}} result available", { count: selectableCount })
+      : t("No results");
+  const selected = renderItems[selectedIndex];
+  let selectionAnnouncement = "";
+  if (selected?.entityType === "user") {
+    selectionAnnouncement = `${t("People")}: ${selected.label}`;
+  } else if (selected?.entityType === "page") {
+    const group = selected.id === null ? t("Create page") : t("Pages");
+    selectionAnnouncement = `${group}: ${selected.label || t("Untitled")}`;
+    if (selected.spaceName) selectionAnnouncement += `, ${selected.spaceName}`;
+  }
+
+  useImperativeHandle(ref, () => ({
+    itemCount: renderItems.length,
+    onKeyDown: ({ event }) => {
+      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        moveSelection(event.key === "ArrowUp" ? -1 : 1);
+        return true;
+      }
+
+      if (event.key === "Enter" && selectedIndex >= 0) {
+        selectItem(selectedIndex);
+        return true;
+      }
+
+      return false;
+    },
+  }));
 
   useEffect(() => {
     viewportRef.current
@@ -314,7 +287,7 @@ const MentionList = forwardRef<any, MentionListProps>((props, ref) => {
           {countAnnouncement}
         </VisuallyHidden>
         <Text c="dimmed" size="sm" px="sm">
-          {t("No results")}
+          {isLoading ? t("Loading…") : t("No results")}
         </Text>
       </Paper>
     );

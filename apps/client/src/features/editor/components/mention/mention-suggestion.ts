@@ -140,11 +140,8 @@ const mentionRenderItems = (options: MentionRenderOptions = {}) => {
 
       const whitespaceCount = getWhitespaceCount(props.query);
 
-      if (
-        whitespaceCount > 4 &&
-        //@ts-ignore
-        props.editor.storage.mentionItems.length === 1
-      ) {
+      const menu = component?.ref as { itemCount: number } | null;
+      if (whitespaceCount > 4 && menu?.itemCount === 1) {
         destroy();
         return;
       }

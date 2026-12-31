@@ -1,5 +1,6 @@
 import { MantineProvider } from "@mantine/core";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { recentMentionIds, rememberMention } from "./recent-mentions";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import MentionList from "./mention-list";
 
@@ -48,8 +49,9 @@ vi.mock("@/features/page/tree/atoms/tree-data-atom", () => ({
   treeDataAtom: {},
 }));
 
-describe("MentionList page-only search", () => {
+describe("MentionList", () => {
   beforeAll(() => {
+    Element.prototype.scrollIntoView = vi.fn();
     global.ResizeObserver = class ResizeObserver {
       observe() {}
       unobserve() {}
@@ -71,10 +73,81 @@ describe("MentionList page-only search", () => {
   });
 
   beforeEach(() => {
+    sessionStorage.removeItem("recent-mentions:user-1");
     mentionListMocks.searchSuggestions.mockClear();
     mentionListMocks.searchSuggestions.mockReturnValue(
       mentionListMocks.suggestionResult,
     );
+  });
+
+  it("uses recent mentions before typing and switches to all users after input", () => {
+    const recipient = "01900000-0000-7000-8000-000000000001";
+    const props = {
+      editor: { storage: {} } as any,
+      items: [] as [],
+      command: vi.fn(),
+      range: { from: 0, to: 1 },
+      text: "@",
+    };
+    const view = (query: string) => (
+      <MantineProvider>
+        <MentionList {...props} query={query} />
+      </MantineProvider>
+    );
+    mentionListMocks.searchSuggestions.mockReturnValue({
+      data: {
+        hasRecentMentions: true,
+        users: [{ id: recipient, name: "Alice" }],
+      },
+      isLoading: false,
+    });
+    const { rerender, unmount } = render(view(""));
+    expect(mentionListMocks.searchSuggestions).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        recentMentionUserIds: [],
+        excludeDeactivatedUsers: true,
+      }),
+    );
+    expect(screen.getByText("Recently mentioned")).toBeTruthy();
+    fireEvent.click(screen.getByRole("option"));
+    expect(props.command).toHaveBeenCalledWith(
+      expect.objectContaining({ entityId: recipient, entityType: "user" }),
+    );
+    expect(recentMentionIds("user-1")).toEqual([recipient]);
+    mentionListMocks.searchSuggestions.mockReturnValue({ isLoading: true });
+    rerender(view("Bo"));
+    expect(screen.queryByText("Alice")).toBeNull();
+    expect(
+      mentionListMocks.searchSuggestions.mock.lastCall[0],
+    ).not.toHaveProperty("recentMentionUserIds");
+    mentionListMocks.searchSuggestions.mockReturnValue({
+      data: { users: [{ id: "b", name: "Bob" }] },
+      isLoading: false,
+    });
+    rerender(view("Bob"));
+    expect(screen.getByText("Bob")).toBeTruthy();
+    unmount();
+    render(view(""));
+    expect(
+      mentionListMocks.searchSuggestions.mock.lastCall[0].recentMentionUserIds,
+    ).toEqual([recipient]);
+  });
+
+  it("keeps the last ten distinct selections per account", () => {
+    const ids = Array.from(
+      { length: 12 },
+      (_, i) => `01900000-0000-7000-8000-${String(i).padStart(12, "0")}`,
+    );
+    ids.forEach((id) => rememberMention("user-1", id));
+    rememberMention("user-1", ids[4]);
+    expect(recentMentionIds("user-1")).toEqual([
+      ids[4],
+      ...ids
+        .slice(2)
+        .reverse()
+        .filter((id) => id !== ids[4]),
+    ]);
+    expect(recentMentionIds("user-2")).toEqual([]);
   });
 
   it("preloads five pages and searches ten pages without users", () => {

@@ -28,6 +28,7 @@ export interface SearchSuggestionParams {
   query: string;
   includeUsers?: boolean;
   excludeDeactivatedUsers?: boolean;
+  recentMentionUserIds?: string[];
   includeGroups?: boolean;
   includePages?: boolean;
   spaceId?: string;
@@ -35,6 +36,7 @@ export interface SearchSuggestionParams {
 }
 
 export interface ISuggestionResult {
+  hasRecentMentions?: boolean;
   users?: Partial<IUser[]>;
   groups?: Partial<IGroup[]>;
   pages?: Partial<IPage[]>;
