@@ -1,6 +1,18 @@
 .env
-.env.dev
-.env.prod
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+id_rsa
+id_ed25519
+id_ecdsa
+id_dsa
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
 data
 # compiled output
 /dist
