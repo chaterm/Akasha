@@ -1,5 +1,6 @@
 import {
   ActionIcon,
+  Avatar,
   Group,
   Text,
   Tooltip,
@@ -11,7 +12,6 @@ import {
   IconFileDescription,
   IconPointFilled,
 } from "@tabler/icons-react";
-import { Avatar } from "@mantine/core";
 import { CustomAvatar } from "@/components/ui/custom-avatar";
 import { INotification } from "../types/notification.types";
 import { Trans, useTranslation } from "react-i18next";
@@ -36,6 +36,7 @@ export function NotificationItem({
   const [hovered, setHovered] = useState(false);
 
   const isUnread = !notification.readAt;
+  const pageTitle = notification.page?.title || t("Untitled");
 
   const getNotificationMessageKey = (): string => {
     switch (notification.type) {
@@ -122,23 +123,15 @@ export function NotificationItem({
         )}
 
         <div style={{ flex: 1, minWidth: 0 }}>
-          <Text size="sm" lineClamp={2}>
-            <Trans
-              i18nKey={getNotificationMessageKey()}
-              values={{ name: notification.actor?.name }}
-              components={{ bold: <Text span fw={600} /> }}
-            />
-          </Text>
-
           {notification.page && (
-            <Group gap={4} mt={2} wrap="nowrap">
+            <Group gap={4} mb={2} wrap="nowrap">
               {notification.page.icon ? (
-                <Text size="xs" style={{ flexShrink: 0 }}>
+                <Text size="sm" style={{ flexShrink: 0 }}>
                   {notification.page.icon}
                 </Text>
               ) : (
                 <IconFileDescription
-                  size={14}
+                  size={16}
                   stroke={1.5}
                   style={{
                     flexShrink: 0,
@@ -146,11 +139,27 @@ export function NotificationItem({
                   }}
                 />
               )}
-              <Text size="xs" c="dimmed" lineClamp={1}>
-                {notification.page.title || t("Untitled")}
+              <Text size="sm" fw={600} truncate="end" title={pageTitle}>
+                {pageTitle}
               </Text>
             </Group>
           )}
+
+          <Text
+            fz={notification.page ? 13 : "sm"}
+            className={notification.page ? classes.description : undefined}
+            lh={1.4}
+            lineClamp={2}
+          >
+            <Trans
+              i18nKey={getNotificationMessageKey()}
+              values={{ name: notification.actor?.name || t("Unknown user") }}
+              components={{
+                bold: <Text span inherit fw={500} />,
+                mention: <span className={classes.mention} />,
+              }}
+            />
+          </Text>
         </div>
 
         <Group gap={4} wrap="nowrap" align="center" style={{ flexShrink: 0 }}>

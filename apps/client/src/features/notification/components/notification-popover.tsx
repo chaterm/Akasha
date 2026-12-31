@@ -41,6 +41,10 @@ export function NotificationPopover() {
   const markAllRead = useMarkAllReadMutation();
 
   const unreadCount = unreadData?.count ?? 0;
+  const bellLabel =
+    unreadCount > 0
+      ? t("Notifications ({{count}} unread)", { count: unreadCount })
+      : t("Notifications");
   const isSubMenuOpen = filterMenuOpened || moreMenuOpened;
 
   const handleMarkAllRead = () => {
@@ -60,21 +64,32 @@ export function NotificationPopover() {
       closeOnEscape={!isSubMenuOpen}
     >
       <Popover.Target>
-        <Tooltip label={t("Notifications")} withArrow>
+        <Tooltip label={bellLabel} withArrow>
           <ActionIcon
             variant="subtle"
             color="dark"
-            size="sm"
-            aria-label={t("Notifications")}
+            size="md"
+            style={{ overflow: "visible" }}
+            aria-label={bellLabel}
             aria-haspopup="dialog"
             aria-expanded={opened}
             onClick={() => setOpened((o) => !o)}
           >
             <Indicator
-              offset={5}
-              color="red"
+              label={unreadCount > 99 ? "99+" : unreadCount}
+              offset={-2}
+              size={18}
+              color="red.7"
               withBorder
-              disabled={unreadCount === 0}
+              disabled={unreadCount <= 0}
+              styles={{
+                indicator: {
+                  fontSize: 10,
+                  fontWeight: 700,
+                  paddingInline: 3,
+                  fontVariantNumeric: "tabular-nums",
+                },
+              }}
             >
               <IconBell size={20} />
             </Indicator>

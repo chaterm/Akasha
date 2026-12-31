@@ -202,10 +202,8 @@ describe('PersistenceExtension', () => {
           ([job]) => job === QueueJob.PAGE_MENTION_NOTIFICATION,
         );
         expect(jobs).toHaveLength(1);
-        expect(jobs[0][1]).toMatchObject({
-          pageId: 'page-1',
-          oldMentionedUserIds: [],
-        });
+        expect(jobs[0][1].pageId).toBe('page-1');
+        expect(jobs[0][1]).not.toHaveProperty('oldMentionedUserIds');
         expect(jobs[0][1].userMentions).toEqual(
           expect.arrayContaining([
             { actorId: 'editor-a', userId: 'recipient-a', mentionId: 'm-a' },
@@ -240,6 +238,46 @@ describe('PersistenceExtension', () => {
             ],
           }),
         );
+      } finally {
+        data.document.destroy();
+      }
+    });
+
+    it('同一页再次提及同一人只通知新增位置，修改文字不重发', async () => {
+      const data = payload();
+      const { extension, knowledgeQueue, pageRepo } = createSubject(empty);
+      const storedPage = await pageRepo.findById();
+      const save = async () => {
+        await extension.onStoreDocument(data as any);
+        pageRepo.findById.mockResolvedValue({
+          ...storedPage,
+          content: TiptapTransformer.fromYdoc(data.document, 'default'),
+        });
+      };
+      try {
+        await extension.afterLoadDocument(data as any);
+        const first = withPageMentionActor(data.document, 'editor', () =>
+          addMention(data.document, 'first', 'recipient'),
+        );
+        await save();
+        withPageMentionActor(data.document, 'editor', () =>
+          addMention(data.document, 'second', 'recipient'),
+        );
+        await save();
+        withPageMentionActor(data.document, 'editor', () => {
+          const text = new Y.XmlText('更新说明');
+          (first.parent as Y.XmlElement).insert(1, [text]);
+        });
+        await save();
+
+        const jobs = knowledgeQueue.add.mock.calls
+          .filter(([job]) => job === QueueJob.PAGE_MENTION_NOTIFICATION)
+          .map(([, job]) => job.userMentions);
+        expect(jobs).toEqual([
+          [{ actorId: 'editor', userId: 'recipient', mentionId: 'first' }],
+          [{ actorId: 'editor', userId: 'recipient', mentionId: 'second' }],
+        ]);
+        expect(pageRepo.updatePage).toHaveBeenCalledTimes(3);
       } finally {
         data.document.destroy();
       }
