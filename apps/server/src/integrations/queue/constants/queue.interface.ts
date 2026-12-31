@@ -62,7 +62,9 @@ export interface ICommentResolvedNotificationJob {
 export interface IPageMentionNotificationJob {
   // Actor IDs are established by authenticated server-side edits, not document metadata.
   userMentions: { userId: string; mentionId: string; actorId: string }[];
-  oldMentionedUserIds: string[];
+  // Only legacy jobs include previously mentioned recipients. New jobs contain
+  // just the new (mentionId, userId) pairs, filtered at save time.
+  oldMentionedUserIds?: string[];
   pageId: string;
   spaceId: string;
   workspaceId: string;

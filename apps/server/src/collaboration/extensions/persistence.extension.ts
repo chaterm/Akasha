@@ -262,19 +262,25 @@ export class PersistenceExtension implements Extension {
             mention.entityId,
           ]),
         );
+        // Compare occurrences, not recipients: a new @ for the same person
+        // (or a different recipient at the same anchor) needs a new alert.
+        if (page.content) {
+          for (const { id, entityId } of extractUserMentions(
+            extractMentions(page.content),
+          )) {
+            if (persistedMentions.get(id) === entityId) {
+              persistedMentions.delete(id);
+            }
+          }
+        }
         userMentions = userMentions.filter(
           ({ mentionId, userId }) =>
             persistedMentions.get(mentionId) === userId,
         );
       }
       if (userMentions.length > 0) {
-        const oldMentions = page.content ? extractMentions(page.content) : [];
-        const oldMentionedUserIds = extractUserMentions(oldMentions).map(
-          (m) => m.entityId,
-        );
         await this.notificationQueue.add(QueueJob.PAGE_MENTION_NOTIFICATION, {
           userMentions,
-          oldMentionedUserIds,
           pageId,
           spaceId: page.spaceId,
           workspaceId: page.workspaceId,

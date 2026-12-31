@@ -5,7 +5,6 @@ import { NotificationType } from '../notification.constants';
 import { PageNotificationService } from './page.notification';
 
 const scope = {
-  oldMentionedUserIds: ['already-mentioned'],
   pageId: 'page',
   spaceId: 'space',
   workspaceId: 'workspace',
@@ -49,9 +48,9 @@ function createSubject(content: unknown = null) {
   return { service, db, notificationService, spaceMemberRepo };
 }
 
-const mention = (id: string, label: string) => ({
+const mention = (id: string, label: string, entityId = id) => ({
   type: 'mention',
-  attrs: { id, entityType: 'user', entityId: id, label },
+  attrs: { id, entityType: 'user', entityId, label },
 });
 const text = (value: string) => ({ type: 'text', text: value });
 const paragraph = (...content: unknown[]) => ({ type: 'paragraph', content });
@@ -181,6 +180,35 @@ it('omits the excerpt for missing, reassigned, duplicate or standalone mentions'
   }
 });
 
+it('sends separate notifications and excerpts for two new mentions of one recipient', async () => {
+  const userId = 'recipient';
+  const userMentions = ['first', 'second'].map((mentionId) => ({
+    userId,
+    mentionId,
+    actorId: 'authenticated-editor',
+  }));
+  const { service, notificationService } = createSubject({
+    type: 'doc',
+    content: userMentions.map(({ mentionId }) =>
+      paragraph(mention(mentionId, '小明', userId), text(mentionId)),
+    ),
+  });
+  await service.processPageMention(
+    { ...scope, userMentions },
+    'https://example.test',
+  );
+  expect(
+    notificationService.create.mock.calls.map(([n]) => n.data.mentionId),
+  ).toEqual(['first', 'second']);
+  const emails = notificationService.queueEmail.mock.calls.map(
+    ([, , , template]) => toPlainText(renderToStaticMarkup(template)),
+  );
+  expect(emails).toEqual([
+    expect.stringContaining('@小明first'),
+    expect.stringContaining('@小明second'),
+  ]);
+});
+
 it('ignores legacy page mention jobs that have no trusted actor', async () => {
   const { service, db, notificationService, spaceMemberRepo } = createSubject();
   const legacy = {
@@ -206,6 +234,7 @@ it('uses the trusted actor for both notification and email, and keeps recipient 
   const actorId = 'authenticated-editor';
   const data = {
     ...scope,
+    oldMentionedUserIds: ['already-mentioned'],
     userMentions: ['recipient', 'already-mentioned', 'no-access', actorId].map(
       (userId) => ({
         userId,

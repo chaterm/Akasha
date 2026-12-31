@@ -54,19 +54,20 @@ export class PageNotificationService {
     const { userMentions, oldMentionedUserIds, pageId, spaceId, workspaceId } =
       data;
 
-    const oldIds = new Set(oldMentionedUserIds);
+    // Jobs already queued before the rollout still contain unchanged mentions.
+    const legacyRecipients = new Set(oldMentionedUserIds);
     const newMentions = userMentions.filter(
       // Old queued jobs have only the client-supplied creatorId; do not use it.
       (m) =>
         typeof m.actorId === 'string' &&
         !!m.actorId &&
-        !oldIds.has(m.userId) &&
+        !legacyRecipients.has(m.userId) &&
         m.actorId !== m.userId,
     );
 
     if (newMentions.length === 0) return;
 
-    const candidateUserIds = newMentions.map((m) => m.userId);
+    const candidateUserIds = [...new Set(newMentions.map((m) => m.userId))];
     const usersWithSpaceAccess =
       await this.spaceMemberRepo.getUserIdsWithSpaceAccess(
         candidateUserIds,

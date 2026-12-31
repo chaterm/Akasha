@@ -10,6 +10,15 @@
   background-color: var(--mantine-color-default-hover);
 }
 
+.notificationItem .description {
+  color: light-dark(var(--mantine-color-gray-7), var(--mantine-color-dark-2));
+}
+
+.notificationItem .mention {
+  color: light-dark(var(--mantine-color-blue-8), var(--mantine-color-blue-4));
+  font-weight: 600;
+}
+
 .divider {
   border-color: light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-5));
 }
