@@ -28,14 +28,26 @@ import { IconGroupCircle } from "@/components/icons/icon-people-circle.tsx";
 import { useTranslation } from "react-i18next";
 
 interface OrgTreePickerProps {
-  value: string[];
-  onChange: (value: string[]) => void;
+  value: SelectedMember[];
+  onChange: (value: SelectedMember[]) => void;
 }
 
-interface SelectedItem {
+export interface SelectedMember {
   id: string;
   label: string;
   type: "user" | "group";
+}
+
+function memberKey({ type, id }: SelectedMember) {
+  return `${type}-${id}`;
+}
+
+function userItem({
+  id,
+  name,
+  email,
+}: Pick<IGroupTreeMember, "id" | "name" | "email">): SelectedMember {
+  return { id, type: "user", label: name?.trim() || email };
 }
 
 function filterTree(
@@ -85,7 +97,7 @@ function GroupTreeNode({
   selectedIds: Set<string>;
   expandedIds: Set<string>;
   onToggle: (id: string) => void;
-  onSelect: (id: string, type: "user" | "group") => void;
+  onSelect: (member: SelectedMember) => void;
 }) {
   const expanded = expandedIds.has(node.id);
   const checked = selectedIds.has(`group-${node.id}`);
@@ -117,7 +129,9 @@ function GroupTreeNode({
           <Checkbox
             size="xs"
             checked={checked}
-            onChange={() => onSelect(node.id, "group")}
+            onChange={() =>
+              onSelect({ id: node.id, type: "group", label: node.displayName })
+            }
             onClick={(e) => e.stopPropagation()}
           />
           <IconGroupCircle />
@@ -155,7 +169,7 @@ function GroupTreeNode({
                 <Checkbox
                   size="xs"
                   checked={selectedIds.has(`user-${user.id}`)}
-                  onChange={() => onSelect(user.id, "user")}
+                  onChange={() => onSelect(userItem(user))}
                   onClick={(e) => e.stopPropagation()}
                 />
                 <CustomAvatar
@@ -189,7 +203,7 @@ function UserSearchResults({
 }: {
   query: string;
   selectedIds: Set<string>;
-  onSelect: (id: string, type: "user" | "group") => void;
+  onSelect: (member: SelectedMember) => void;
 }) {
   const { t } = useTranslation();
   const { data, isLoading } = useSearchSuggestionsQuery({
@@ -222,7 +236,7 @@ function UserSearchResults({
             <Checkbox
               size="xs"
               checked={selectedIds.has(`user-${user.id}`)}
-              onChange={() => onSelect(user.id, "user")}
+              onChange={() => onSelect(userItem(user))}
               onClick={(e) => e.stopPropagation()}
             />
             <CustomAvatar
@@ -257,7 +271,7 @@ export function OrgTreePicker({ value, onChange }: OrgTreePickerProps) {
   const [opened, setOpened] = useState(false);
   const { data: tree, isLoading: treeLoading } = useGroupTreeQuery();
 
-  const selectedIds = useMemo(() => new Set(value), [value]);
+  const selectedIds = useMemo(() => new Set(value.map(memberKey)), [value]);
 
   const { displayTree, autoExpandedIds } = useMemo(() => {
     if (!tree) return { displayTree: [], autoExpandedIds: new Set<string>() };
@@ -274,20 +288,6 @@ export function OrgTreePicker({ value, onChange }: OrgTreePickerProps) {
     return merged;
   }, [manualExpanded, autoExpandedIds]);
 
-  const selectedItems: SelectedItem[] = useMemo(() => {
-    const items: SelectedItem[] = [];
-    for (const v of value) {
-      if (v.startsWith("group-")) {
-        const groupId = v.slice(6);
-        const label = findGroupLabel(tree ?? [], groupId);
-        items.push({ id: v, label: label ?? groupId, type: "group" });
-      } else if (v.startsWith("user-")) {
-        items.push({ id: v, label: v.slice(5), type: "user" });
-      }
-    }
-    return items;
-  }, [value, tree]);
-
   const handleToggle = useCallback((id: string) => {
     setManualExpanded((prev) => {
       const next = new Set(prev);
@@ -298,22 +298,15 @@ export function OrgTreePicker({ value, onChange }: OrgTreePickerProps) {
   }, []);
 
   const handleSelect = useCallback(
-    (id: string, type: "user" | "group") => {
-      const key = `${type}-${id}`;
-      if (selectedIds.has(key)) {
-        onChange(value.filter((v) => v !== key));
-      } else {
-        onChange([...value, key]);
-      }
+    (member: SelectedMember) => {
+      const key = memberKey(member);
+      onChange(
+        selectedIds.has(key)
+          ? value.filter((item) => memberKey(item) !== key)
+          : [...value, member],
+      );
     },
     [value, onChange, selectedIds],
-  );
-
-  const handleRemove = useCallback(
-    (id: string) => {
-      onChange(value.filter((v) => v !== id));
-    },
-    [value, onChange],
   );
 
   return (
@@ -322,11 +315,13 @@ export function OrgTreePicker({ value, onChange }: OrgTreePickerProps) {
         {t("Add members")}
       </Text>
 
-      {selectedItems.length > 0 && (
+      {value.length > 0 && (
         <Group gap={4} wrap="wrap">
-          {selectedItems.map((item) => (
+          {value.map((item) => (
             <Badge
-              key={item.id}
+              key={memberKey(item)}
+              tt="none"
+              title={item.label}
               variant="light"
               size="lg"
               leftSection={
@@ -338,7 +333,8 @@ export function OrgTreePicker({ value, onChange }: OrgTreePickerProps) {
                 <CloseButton
                   size="xs"
                   variant="transparent"
-                  onClick={() => handleRemove(item.id)}
+                  aria-label={`${t("Remove")} ${item.label}`}
+                  onClick={() => handleSelect(item)}
                 />
               }
             >
@@ -415,16 +411,4 @@ export function OrgTreePicker({ value, onChange }: OrgTreePickerProps) {
       </Popover>
     </Stack>
   );
-}
-
-function findGroupLabel(
-  nodes: IGroupTreeNode[],
-  id: string,
-): string | undefined {
-  for (const node of nodes) {
-    if (node.id === id) return node.displayName;
-    const found = findGroupLabel(node.children, id);
-    if (found) return found;
-  }
-  return undefined;
 }

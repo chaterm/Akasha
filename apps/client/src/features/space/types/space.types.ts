@@ -88,6 +88,7 @@ type Permissions = Permission[];
 
 export interface IAddSpaceMember {
   spaceId: string;
+  role: string;
   userIds?: string[];
   groupIds?: string[];
 }

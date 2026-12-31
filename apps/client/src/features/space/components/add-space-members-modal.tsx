@@ -2,7 +2,10 @@ import { Button, Divider, Group, Modal, Stack } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import React, { useId, useState } from "react";
 import { useAddSpaceMemberMutation } from "@/features/space/queries/space-query.ts";
-import { OrgTreePicker } from "@/features/space/components/org-tree-picker.tsx";
+import {
+  OrgTreePicker,
+  type SelectedMember,
+} from "@/features/space/components/org-tree-picker.tsx";
 import { SpaceMemberRole } from "@/features/space/components/space-member-role.tsx";
 import { SpaceRole } from "@/lib/types.ts";
 import { useTranslation } from "react-i18next";
@@ -18,35 +21,20 @@ export default function AddSpaceMembersModal({
   const { t } = useTranslation();
   const titleId = useId();
   const [opened, { open, close }] = useDisclosure(false);
-  const [memberIds, setMemberIds] = useState<string[]>([]);
+  const [members, setMembers] = useState<SelectedMember[]>([]);
   const [role, setRole] = useState<string>(SpaceRole.WRITER);
   const addSpaceMemberMutation = useAddSpaceMemberMutation();
 
-  const handleMultiSelectChange = (value: string[]) => {
-    setMemberIds(value);
-  };
-
-  const handleRoleSelection = (role: string) => {
-    setRole(role);
-  };
-
   const handleSubmit = async () => {
-    const userIds = memberIds
-      .map((id) => (id.startsWith("user-") ? id.split("user-")[1] : null))
-      .filter((id) => id !== null);
+    const userIds = members.filter((m) => m.type === "user").map((m) => m.id);
+    const groupIds = members.filter((m) => m.type === "group").map((m) => m.id);
 
-    const groupIds = memberIds
-      .map((id) => (id.startsWith("group-") ? id.split("group-")[1] : null))
-      .filter((id) => id !== null);
-
-    const addSpaceMember = {
-      spaceId: spaceId,
-      userIds: userIds,
-      groupIds: groupIds,
-      role: role,
-    };
-
-    await addSpaceMemberMutation.mutateAsync(addSpaceMember);
+    await addSpaceMemberMutation.mutateAsync({
+      spaceId,
+      userIds,
+      groupIds,
+      role,
+    });
     close();
   };
 
@@ -64,12 +52,9 @@ export default function AddSpaceMembersModal({
             <Divider size="xs" mb="xs" />
 
             <Stack>
-              <OrgTreePicker
-                value={memberIds}
-                onChange={handleMultiSelectChange}
-              />
+              <OrgTreePicker value={members} onChange={setMembers} />
               <SpaceMemberRole
-                onSelect={handleRoleSelection}
+                onSelect={setRole}
                 defaultRole={role}
                 allowCollaborator={allowCollaborator}
                 label={t("Select role")}
