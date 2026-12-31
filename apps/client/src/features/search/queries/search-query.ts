@@ -28,15 +28,16 @@ export function usePageSearchQuery(
 }
 
 export function useSearchSuggestionsQuery(
-  params: SearchSuggestionParams & { preload?: boolean },
+  params: SearchSuggestionParams & { preload?: boolean; viewerId?: string },
 ): UseQueryResult<ISuggestionResult, Error> {
-  const { preload, ...queryParams } = params;
+  const { preload, viewerId, ...queryParams } = params;
   return useQuery({
-    queryKey: ["search-suggestion", queryParams],
+    queryKey: ["search-suggestion", queryParams, viewerId],
     staleTime: 60 * 1000, // 1min
     queryFn: () => searchSuggestions(queryParams),
     enabled: preload || !!params.query,
-    placeholderData: keepPreviousData,
+    // A mention menu must not let Enter pick someone from the previous query.
+    placeholderData: viewerId ? undefined : keepPreviousData,
   });
 }
 

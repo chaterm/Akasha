@@ -14,13 +14,23 @@ import { NotificationRepo } from '@akasha/db/repos/notification/notification.rep
 import { SpaceMemberRepo } from '@akasha/db/repos/space/space-member.repo';
 import { PagePermissionRepo } from '@akasha/db/repos/page/page-permission.repo';
 import { WatcherRepo } from '@akasha/db/repos/watcher/watcher.repo';
+import { pageMentionExcerpts } from './page-mention-excerpts';
 import { PageUpdateEmailRateLimiter } from './page-update-email-rate-limiter';
-import { PageMentionEmail } from '@akasha/transactional/emails/page-mention-email';
+import {
+  PageMentionEmail,
+  type ExcerptPart,
+} from '@akasha/transactional/emails/page-mention-email';
 import { PageUpdateEmail } from '@akasha/transactional/emails/page-update-email';
 import { PageUpdateDigestEmail } from '@akasha/transactional/emails/page-update-digest-email';
 import { PermissionGrantedEmail } from '@akasha/transactional/emails/permission-granted-email';
 import { getPageTitle } from '../../../common/helpers';
 import { QueueJob, QueueName } from '../../../integrations/queue/constants';
+
+type PageMention = {
+  userId: string;
+  mentionId: string;
+  excerpt?: ExcerptPart[];
+};
 
 const PAGE_UPDATE_COOLDOWN_HOURS = 7;
 const DIGEST_DELAY_MS = 12 * 60 * 60 * 1000;
@@ -74,14 +84,23 @@ export class PageNotificationService {
     );
     if (accessibleMentions.length === 0) return;
 
-    const mentionsByActor = new Map<
-      string,
-      { userId: string; mentionId: string }[]
-    >();
-    for (const m of accessibleMentions) {
-      const list = mentionsByActor.get(m.actorId) || [];
-      list.push({ userId: m.userId, mentionId: m.mentionId });
-      mentionsByActor.set(m.actorId, list);
+    // Load the latest saved content once, after access checks. Do not put the
+    // page body in notification jobs or in the persistent notification data.
+    const page = await this.db
+      .selectFrom('pages')
+      .select('content')
+      .where((eb) =>
+        eb.and({ id: pageId, workspaceId, spaceId, deletedAt: null }),
+      )
+      .executeTakeFirst();
+    if (!page) return;
+    const excerpts = pageMentionExcerpts(page.content, accessibleMentions);
+
+    const mentionsByActor = new Map<string, PageMention[]>();
+    for (const { actorId, userId, mentionId } of accessibleMentions) {
+      const list = mentionsByActor.get(actorId) ?? [];
+      list.push({ userId, mentionId, excerpt: excerpts.get(mentionId) });
+      mentionsByActor.set(actorId, list);
     }
 
     for (const [actorId, mentions] of mentionsByActor) {
@@ -97,7 +116,7 @@ export class PageNotificationService {
   }
 
   private async notifyMentionedUsers(
-    mentions: { userId: string; mentionId: string }[],
+    mentions: PageMention[],
     actorId: string,
     pageId: string,
     spaceId: string,
@@ -109,7 +128,7 @@ export class PageNotificationService {
 
     const { actor, pageTitle, basePageUrl } = context;
 
-    for (const { userId, mentionId } of mentions) {
+    for (const { userId, mentionId, excerpt } of mentions) {
       const notification = await this.notificationService.create({
         userId,
         workspaceId,
@@ -121,14 +140,18 @@ export class PageNotificationService {
       });
       if (!notification) continue;
 
-      const pageUrl = `${basePageUrl}`;
       const subject = `${actor.name} mentioned you in ${pageTitle}`;
 
       await this.notificationService.queueEmail(
         userId,
         notification.id,
         subject,
-        PageMentionEmail({ actorName: actor.name, pageTitle, pageUrl }),
+        PageMentionEmail({
+          actorName: actor.name,
+          pageTitle,
+          pageUrl: basePageUrl,
+          excerpt,
+        }),
         NotificationType.PAGE_USER_MENTION,
       );
     }

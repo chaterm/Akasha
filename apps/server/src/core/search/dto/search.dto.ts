@@ -100,6 +100,12 @@ export class SearchSuggestionDTO {
   excludeDeactivatedUsers?: boolean;
 
   @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsUUID('all', { each: true })
+  recentMentionUserIds?: string[];
+
+  @IsOptional()
   @IsBoolean()
   includeGroups?: boolean;
 

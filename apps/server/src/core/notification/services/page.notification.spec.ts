@@ -1,3 +1,5 @@
+import { toPlainText } from 'react-email';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { IPageMentionNotificationJob } from '../../../integrations/queue/constants/queue.interface';
 import { NotificationType } from '../notification.constants';
 import { PageNotificationService } from './page.notification';
@@ -9,10 +11,10 @@ const scope = {
   workspaceId: 'workspace',
 };
 
-function createSubject() {
+function createSubject(content: unknown = null) {
   const rows = {
     users: { id: 'authenticated-editor', name: 'Editor' },
-    pages: { id: 'page', title: 'Draft', slugId: 'draft' },
+    pages: { id: 'page', title: 'Draft', slugId: 'draft', content },
     spaces: { id: 'space', slug: 'space', name: 'Space' },
   };
   const db = {
@@ -46,6 +48,138 @@ function createSubject() {
   );
   return { service, db, notificationService, spaceMemberRepo };
 }
+
+const mention = (id: string, label: string) => ({
+  type: 'mention',
+  attrs: { id, entityType: 'user', entityId: id, label },
+});
+const text = (value: string) => ({ type: 'text', text: value });
+const paragraph = (...content: unknown[]) => ({ type: 'paragraph', content });
+
+async function sendMentions(content: unknown[], ids: string[]) {
+  const { service, notificationService } = createSubject({
+    type: 'doc',
+    content,
+  });
+  await service.processPageMention(
+    {
+      ...scope,
+      userMentions: ids.map((userId) => ({
+        userId,
+        mentionId: userId,
+        actorId: 'authenticated-editor',
+      })),
+    },
+    'https://example.test',
+  );
+  return notificationService.queueEmail.mock.calls.map((call) => call[3]);
+}
+
+it('renders the matching item with rich text, safe HTML and a readable plain-text alternative', async () => {
+  const [first, second] = await sendMentions(
+    [
+      {
+        type: 'taskList',
+        content: [
+          {
+            type: 'taskItem',
+            attrs: { checked: false },
+            content: [
+              paragraph(
+                mention('first', '小明'),
+                text(' 请在'),
+                { ...text('周五'), marks: [{ type: 'bold' }] },
+                text('前确认。'),
+                { type: 'hardBreak' },
+                { ...text('v1.2'), marks: [{ type: 'code' }] },
+                {
+                  ...text(' <script>'),
+                  marks: [
+                    {
+                      type: 'link',
+                      attrs: { href: 'https://private.test/token' },
+                    },
+                  ],
+                },
+              ),
+            ],
+          },
+        ],
+      },
+      {
+        type: 'table',
+        content: [
+          {
+            type: 'tableRow',
+            content: [
+              {
+                type: 'tableCell',
+                content: [
+                  paragraph(mention('second', '小李'), text(' 核对预算')),
+                ],
+              },
+              { type: 'tableCell', content: [paragraph(text('相邻单元格'))] },
+            ],
+          },
+        ],
+      },
+    ],
+    ['first', 'second'],
+  );
+  const html = renderToStaticMarkup(first);
+  expect(html).toContain('background-color:#dceaff');
+  expect(html).toContain('font-weight:700');
+  expect(html).toContain('monospace');
+  expect(html).toContain('<br');
+  expect(html).toContain('&lt;script&gt;');
+  expect(html).not.toMatch(/<script>|private\.test|核对预算|相邻单元格/);
+  const plain = toPlainText(html);
+  expect(plain).toContain('☐ @小明 请在周五前确认。\nv1.2');
+  expect(plain.match(/@小明/g)).toHaveLength(1);
+  expect(plain).toContain('https://example.test/s/space/p/draft');
+  const secondHtml = renderToStaticMarkup(second);
+  expect(secondHtml).toContain('核对预算');
+  expect(secondHtml).not.toMatch(/小明|周五|相邻单元格/);
+});
+
+it('centers a long excerpt on the mention without cutting Unicode characters', async () => {
+  const [email] = await sendMentions(
+    [
+      paragraph(
+        text('开头' + '😀'.repeat(100)),
+        mention('a', '小明'),
+        text('好'.repeat(100) + '结尾'),
+      ),
+    ],
+    ['a'],
+  );
+  const html = renderToStaticMarkup(email);
+  const plain = toPlainText(html);
+  expect(plain).toContain(
+    '…' + '😀'.repeat(80) + '@小明' + '好'.repeat(80) + '…',
+  );
+  expect(html).not.toMatch(/开头|结尾|�|[\ud800-\udfff]/u);
+});
+
+it('omits the excerpt for missing, reassigned, duplicate or standalone mentions', async () => {
+  const changed = mention('a', '其他人');
+  changed.attrs.entityId = 'other';
+  const emails = await sendMentions(
+    [
+      paragraph(changed, text('不应显示')),
+      paragraph(mention('b', '乙'), text('不应显示')),
+      paragraph(mention('b', '乙'), text('另一处')),
+      paragraph(mention('c', '丙')),
+    ],
+    ['a', 'b', 'c', 'missing'],
+  );
+  expect(emails).toHaveLength(4);
+  for (const email of emails) {
+    const html = renderToStaticMarkup(email);
+    expect(html).toContain('Draft');
+    expect(html).not.toMatch(/不应显示|另一处|@丙|border-left/);
+  }
+});
 
 it('ignores legacy page mention jobs that have no trusted actor', async () => {
   const { service, db, notificationService, spaceMemberRepo } = createSubject();

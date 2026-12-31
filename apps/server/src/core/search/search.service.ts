@@ -404,7 +404,34 @@ export class SearchService {
     const limit = suggestion?.limit || 10;
     const query = suggestion.query.toLowerCase().trim();
 
-    if (suggestion.includeUsers) {
+    const recentIds = suggestion.recentMentionUserIds;
+    const showRecent =
+      suggestion.includeUsers && !query && Array.isArray(recentIds);
+    if (showRecent) {
+      // A selection can precede autosave or repeat an existing mention without
+      // generating another notification. Recheck local IDs against active users.
+      const recent = await sql`
+        WITH candidates AS (
+          SELECT user_id, created_at, NULL::bigint AS position
+          FROM notifications
+          WHERE workspace_id = ${workspaceId} AND actor_id = ${userId}
+            AND type IN ('page.user_mention', 'comment.user_mention')
+          UNION ALL
+          SELECT id, NULL, ord FROM unnest(${recentIds}::uuid[]) WITH ORDINALITY AS local(id, ord)
+        )
+        SELECT u.id, u.name, u.email, u.avatar_url
+        FROM candidates c JOIN users u ON u.id = c.user_id
+        WHERE u.workspace_id = ${workspaceId} AND u.id <> ${userId}
+          AND u.deleted_at IS NULL AND u.deactivated_at IS NULL
+        GROUP BY u.id
+        ORDER BY min(c.position) ASC NULLS LAST, max(c.created_at) DESC, u.id
+        LIMIT 10
+      `.execute(this.db);
+      users = recent.rows;
+    }
+    const hasRecentMentions = users.length > 0;
+
+    if (suggestion.includeUsers && !hasRecentMentions) {
       let userQuery = this.db
         .selectFrom('users')
         .select(['id', 'name', 'email', 'avatarUrl'])
@@ -422,9 +449,10 @@ export class SearchService {
         )
         .limit(limit);
 
-      if (suggestion.excludeDeactivatedUsers) {
+      if (suggestion.excludeDeactivatedUsers || showRecent) {
         userQuery = userQuery.where('deactivatedAt', 'is', null);
       }
+      if (showRecent) userQuery = userQuery.where('id', '!=', userId);
 
       users = await userQuery.execute();
     }
@@ -488,7 +516,7 @@ export class SearchService {
       }
     }
 
-    return { users, groups, pages };
+    return { users, groups, pages, ...(showRecent && { hasRecentMentions }) };
   }
 
   async resolvePages(pageIds: string[], userId: string, workspaceId: string) {
