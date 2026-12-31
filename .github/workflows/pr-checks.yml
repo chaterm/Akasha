@@ -1,0 +1,52 @@
+name: PR Checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  title:
+    name: PR Title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check Conventional Commits format
+        run: |
+          title=$(jq -r '.pull_request.title' "$GITHUB_EVENT_PATH")
+          pattern='^(feat|fix|test|refactor|chore|style|docs|perf|build|ci|revert)(\([^)]+\))?!?:[[:space:]]+[^[:space:]]'
+          if [[ ! "$title" =~ $pattern ]]; then
+            echo '::error::Use a Conventional Commits title such as "fix(auth): validate session expiry".'
+            exit 1
+          fi
+
+  typecheck:
+    name: TypeScript
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6.0.0
+        with:
+          node-version: 22.x
+          package-manager-cache: false
+      - name: Install locked dependencies without lifecycle scripts
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.4.0 --activate
+          pnpm install --frozen-lockfile --ignore-scripts
+      - name: Generate shared editor types
+        run: pnpm --filter ./packages/editor-ext exec tsc --emitDeclarationOnly
+      - name: Check server types
+        run: pnpm --filter ./apps/server exec tsc --project tsconfig.build.json --noEmit
+      - name: Check client types
+        run: pnpm --filter ./apps/client exec tsc --noEmit
