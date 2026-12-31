@@ -1,53 +1,26 @@
 import { Preview, Section, Text } from 'react-email';
 import * as React from 'react';
 import { content, paragraph } from '../css/styles';
-import { EmailButton, MailBody } from '../partials/partials';
+import {
+  EmailButton,
+  EmailMetaLine,
+  ExcerptText,
+  joinMeta,
+  MailBody,
+  type ExcerptPart,
+} from '../partials/partials';
+import { relativeTime } from '../utils/utils';
 
-export interface ExcerptPart {
-  text: string;
-  recipient?: boolean;
-  marks?: string[];
-}
+export type { ExcerptPart } from '../partials/partials';
 
 interface Props {
   actorName: string;
   pageTitle: string;
   pageUrl: string;
   excerpt?: ExcerptPart[];
-}
-
-function ExcerptText({ text, recipient, marks = [] }: ExcerptPart) {
-  if (recipient) {
-    return (
-      <strong style={{ color: '#1554b0', backgroundColor: '#dceaff' }}>
-        {text}
-      </strong>
-    );
-  }
-  if (text === '\n') return <br />;
-  const decoration = [
-    marks.includes('underline') && 'underline',
-    marks.includes('strike') && 'line-through',
-  ]
-    .filter(Boolean)
-    .join(' ');
-  return (
-    <span
-      style={{
-        fontWeight: marks.includes('bold') ? 700 : undefined,
-        fontStyle: marks.includes('italic') ? 'italic' : undefined,
-        textDecoration: decoration || undefined,
-        backgroundColor: marks.includes('highlight') ? '#fff1ae' : undefined,
-        ...(marks.includes('code') && {
-          fontFamily: 'Consolas, monospace',
-          backgroundColor: '#e5e9ef',
-          padding: '1px 3px',
-        }),
-      }}
-    >
-      {text}
-    </span>
-  );
+  spaceName?: string;
+  sectionTitle?: string;
+  createdAt?: Date | string | null;
 }
 
 // React Email slices the preview at 150 UTF-16 units. Keep the mention in
@@ -71,8 +44,17 @@ export const PageMentionEmail = ({
   pageTitle,
   pageUrl,
   excerpt,
+  spaceName,
+  sectionTitle,
+  createdAt,
 }: Props) => {
   const preview = excerpt?.length ? inboxPreview(excerpt) : '';
+  const relative = relativeTime(createdAt);
+  const meta = joinMeta([
+    spaceName ? `${spaceName} space` : null,
+    sectionTitle ? `in “${sectionTitle}”` : null,
+    relative,
+  ]);
   return (
     <MailBody>
       {preview && <Preview>{preview}</Preview>}
@@ -91,7 +73,7 @@ export const PageMentionEmail = ({
         <Text
           style={{
             ...paragraph,
-            margin: '0 0 12px',
+            margin: '0 0 4px',
             fontSize: '20px',
             fontWeight: 700,
             lineHeight: '28px',
@@ -100,6 +82,7 @@ export const PageMentionEmail = ({
         >
           {pageTitle}
         </Text>
+        {meta && <EmailMetaLine>{meta}</EmailMetaLine>}
         {preview && (
           <Text
             dir="auto"

@@ -14,17 +14,25 @@ import { NotificationRepo } from '@akasha/db/repos/notification/notification.rep
 import { SpaceMemberRepo } from '@akasha/db/repos/space/space-member.repo';
 import { PagePermissionRepo } from '@akasha/db/repos/page/page-permission.repo';
 import { WatcherRepo } from '@akasha/db/repos/watcher/watcher.repo';
-import { pageMentionExcerpts } from './page-mention-excerpts';
+import {
+  pageMentionExcerpts,
+  pageMentionSectionTitles,
+} from './page-mention-excerpts';
 import { PageUpdateEmailRateLimiter } from './page-update-email-rate-limiter';
 import {
   PageMentionEmail,
   type ExcerptPart,
 } from '@akasha/transactional/emails/page-mention-email';
 import { PageUpdateEmail } from '@akasha/transactional/emails/page-update-email';
-import { PageUpdateDigestEmail } from '@akasha/transactional/emails/page-update-digest-email';
+import {
+  PageUpdateDigestEmail,
+  type DigestPageUpdate,
+} from '@akasha/transactional/emails/page-update-digest-email';
+import type { ChangeSummary } from '@akasha/transactional/partials/partials';
 import { PermissionGrantedEmail } from '@akasha/transactional/emails/permission-granted-email';
 import { getPageTitle } from '../../../common/helpers';
 import { QueueJob, QueueName } from '../../../integrations/queue/constants';
+import type { PageHistoryDiffStatus } from '@akasha/db/repos/page/page-history.repo';
 
 type PageMention = {
   userId: string;
@@ -34,6 +42,9 @@ type PageMention = {
 
 const PAGE_UPDATE_COOLDOWN_HOURS = 7;
 const DIGEST_DELAY_MS = 12 * 60 * 60 * 1000;
+const DIFF_STATUS_READY: PageHistoryDiffStatus = 'ready';
+
+type HistorySummary = Required<ChangeSummary> & { updatedAt: Date | string };
 
 @Injectable()
 export class PageNotificationService {
@@ -96,6 +107,10 @@ export class PageNotificationService {
       .executeTakeFirst();
     if (!page) return;
     const excerpts = pageMentionExcerpts(page.content, accessibleMentions);
+    const sectionTitles = pageMentionSectionTitles(
+      page.content,
+      accessibleMentions,
+    );
 
     const mentionsByActor = new Map<string, PageMention[]>();
     for (const { actorId, userId, mentionId } of accessibleMentions) {
@@ -112,6 +127,7 @@ export class PageNotificationService {
         spaceId,
         workspaceId,
         appUrl,
+        sectionTitles,
       );
     }
   }
@@ -123,11 +139,12 @@ export class PageNotificationService {
     spaceId: string,
     workspaceId: string,
     appUrl: string,
+    sectionTitles: Map<string, string>,
   ) {
     const context = await this.getPageContext(actorId, pageId, spaceId, appUrl);
     if (!context) return;
 
-    const { actor, pageTitle, basePageUrl } = context;
+    const { actor, pageTitle, basePageUrl, spaceName } = context;
 
     for (const { userId, mentionId, excerpt } of mentions) {
       const notification = await this.notificationService.create({
@@ -152,6 +169,9 @@ export class PageNotificationService {
           pageTitle,
           pageUrl: basePageUrl,
           excerpt,
+          spaceName,
+          sectionTitle: sectionTitles.get(mentionId),
+          createdAt: notification.createdAt,
         }),
         NotificationType.PAGE_USER_MENTION,
       );
@@ -253,6 +273,7 @@ export class PageNotificationService {
     if (!context) return;
 
     const { actor, pageTitle, basePageUrl, spaceName } = context;
+    const history = (await this.getLatestHistories([pageId])).get(pageId);
 
     for (const userId of recipientIds) {
       const notification = await this.notificationService.create({
@@ -277,6 +298,11 @@ export class PageNotificationService {
             pageTitle,
             pageUrl: basePageUrl,
             spaceName,
+            version: history?.version,
+            added: history?.added,
+            deleted: history?.deleted,
+            changeCount: history?.changeCount,
+            updatedAt: history?.updatedAt,
           }),
           NotificationType.PAGE_UPDATED,
         );
@@ -365,6 +391,7 @@ export class PageNotificationService {
         'pages.slugId',
         'pages.spaceId',
         'spaces.slug as spaceSlug',
+        'spaces.name as spaceName',
       ])
       .where('pages.id', 'in', pageIds)
       .execute();
@@ -416,11 +443,28 @@ export class PageNotificationService {
       pageActors.set(n.pageId, names);
     }
 
-    const pageUpdates = pages.map((p) => ({
-      title: getPageTitle(p.title),
-      url: `${appUrl}/s/${p.spaceSlug}/p/${p.slugId}`,
-      updatedBy: [...(pageActors.get(p.id) ?? [])],
-    }));
+    const histories = await this.getLatestHistories(pages.map((p) => p.id));
+    const pageUpdates: DigestPageUpdate[] = pages.map((p) => {
+      const history = histories.get(p.id);
+      return {
+        title: getPageTitle(p.title),
+        url: `${appUrl}/s/${p.spaceSlug}/p/${p.slugId}`,
+        updatedBy: [...(pageActors.get(p.id) ?? [])],
+        spaceName: p.spaceName,
+        added: history?.added,
+        deleted: history?.deleted,
+        changeCount: history?.changeCount,
+        updatedAt: history?.updatedAt,
+      };
+    });
+    const hasDiff = pageUpdates.some(
+      (p) => p.added != null || p.deleted != null,
+    );
+    const totalAdded = pageUpdates.reduce((sum, p) => sum + (p.added ?? 0), 0);
+    const totalDeleted = pageUpdates.reduce(
+      (sum, p) => sum + (p.deleted ?? 0),
+      0,
+    );
 
     await this.notificationService.queueEmail(
       userId,
@@ -430,6 +474,8 @@ export class PageNotificationService {
         userName: user.name,
         pageUpdates,
         totalUpdates: pageUpdates.length,
+        totalAdded: hasDiff ? totalAdded : undefined,
+        totalDeleted: hasDiff ? totalDeleted : undefined,
       }),
       NotificationType.PAGE_UPDATED,
     );
@@ -471,5 +517,42 @@ export class PageNotificationService {
       basePageUrl,
       spaceName: space.name,
     };
+  }
+
+  private async getLatestHistories(
+    pageIds: string[],
+  ): Promise<Map<string, HistorySummary>> {
+    if (pageIds.length === 0) return new Map();
+    const rows = await this.db
+      .selectFrom('pageHistory')
+      .select([
+        'pageId',
+        'version',
+        'diffStatus',
+        'diffAddedCount',
+        'diffDeletedCount',
+        'diffChanges',
+        'updatedAt',
+      ])
+      .where('pageId', 'in', pageIds)
+      .orderBy('updatedAt', 'desc')
+      .orderBy('id', 'desc')
+      .execute();
+    const result = new Map<string, HistorySummary>();
+    for (const row of rows) {
+      if (result.has(row.pageId)) continue;
+      const ready = row.diffStatus === DIFF_STATUS_READY;
+      result.set(row.pageId, {
+        version: row.version,
+        added: ready ? row.diffAddedCount : null,
+        deleted: ready ? row.diffDeletedCount : null,
+        changeCount:
+          ready && Array.isArray(row.diffChanges)
+            ? row.diffChanges.length
+            : null,
+        updatedAt: row.updatedAt,
+      });
+    }
+    return result;
   }
 }
